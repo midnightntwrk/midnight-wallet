@@ -97,9 +97,12 @@ export class Bech32mCodec<T> {
   }
 }
 
+// The reference keeps its own copy of the SCALE compact codec rather than importing the SDK's, so the spec's vectors do
+// not depend on SDK code.
+//
 // SCALE compact encoding: the low two bits of the first byte select the mode. Modes 0b00, 0b01 and 0b10 hold the value
-// shifted left by two in 1, 2 and 4 little-endian bytes; mode 0b11 holds (byte length - 4) in the upper six bits of
-// the first byte, followed by the value's little-endian bytes, so it can carry at most 4 + 63 = 67 bytes.
+// shifted left by two in 1, 2 and 4 little-endian bytes; mode 0b11 holds (number of value bytes - 4) in the upper six
+// bits of the first byte, followed by the value's little-endian bytes, so it can carry at most 4 + 63 = 67 bytes.
 const compactLimit = 2n ** 536n;
 
 const toLittleEndian = (value: bigint): readonly number[] =>
@@ -108,22 +111,32 @@ const toLittleEndian = (value: bigint): readonly number[] =>
 const fromLittleEndian = (bytes: Uint8Array): bigint =>
   bytes.reduceRight((acc, byte) => (acc << 8n) | BigInt(byte), 0n);
 
-const padTo = (length: number, bytes: readonly number[]): readonly number[] => [
-  ...bytes,
-  ...new Array<number>(Math.max(0, length - bytes.length)).fill(0),
-];
+const toFixedLittleEndian = (value: bigint, width: number): readonly number[] =>
+  Array.from({ length: width }, (_, i) => Number((value >> BigInt(8 * i)) & 0xffn));
 
 const compactBytes = (value: bigint): readonly number[] => {
-  if (value < 2n ** 6n) return [Number(value << 2n)];
-  if (value < 2n ** 14n) return padTo(2, toLittleEndian((value << 2n) | 0b01n));
-  if (value < 2n ** 30n) return padTo(4, toLittleEndian((value << 2n) | 0b10n));
+  if (value < 2n ** 6n) return toFixedLittleEndian(value << 2n, 1);
+  if (value < 2n ** 14n) return toFixedLittleEndian((value << 2n) | 0b01n, 2);
+  if (value < 2n ** 30n) return toFixedLittleEndian((value << 2n) | 0b10n, 4);
   const valueBytes = toLittleEndian(value);
   return [((valueBytes.length - 4) << 2) | 0b11, ...valueBytes];
 };
 
-// Total encoded length announced by the first byte. Mode 0b11's length prefix is not checked for minimality, so a
-// longer-than-necessary encoding decodes to its value.
-const compactLength = (firstByte: number): number => [1, 2, 4, (firstByte >> 2) + 5][firstByte & 0b11];
+// Total encoded length announced by the first byte. No mode is checked for minimality, so a longer-than-necessary
+// encoding decodes to its value.
+const compactLength = (firstByte: number): number => {
+  switch (firstByte & 0b11) {
+    case 0b00:
+      return 1;
+    case 0b01:
+      return 2;
+    case 0b10:
+      return 4;
+    default:
+      // One prefix byte, plus the value bytes: the upper six bits hold their number minus 4.
+      return (firstByte >> 2) + 5;
+  }
+};
 
 const ScaleBigInt = {
   encode: (data: bigint): Buffer => {
@@ -133,10 +146,15 @@ const ScaleBigInt = {
     return Buffer.from(compactBytes(data));
   },
   decode: (repr: Uint8Array): bigint => {
-    if (repr.length === 0 || repr.length < compactLength(repr[0])) {
+    // An empty input has no first byte, so its mode cannot be read.
+    if (repr.length === 0) {
       throw new Error('Unexpected EOF');
     }
-    if (repr.length > compactLength(repr[0])) {
+    const length = compactLength(repr[0]);
+    if (repr.length < length) {
+      throw new Error('Unexpected EOF');
+    }
+    if (repr.length > length) {
       throw new Error('Unprocessed data left');
     }
     return (repr[0] & 0b11) === 0b11 ? fromLittleEndian(repr.subarray(1)) : fromLittleEndian(repr) >> 2n;
