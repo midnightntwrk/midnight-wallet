@@ -29,7 +29,7 @@ import type {
 } from '@midnightntwrk/wallet-sdk-indexer-client';
 import { QueryClient, SubscriptionClient } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
 import { type ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
-import { Cause, Chunk, Effect, Either, Exit, Logger, Option, Stream } from 'effect';
+import { Cause, Chunk, Effect, Either, Exit, HashMap, Logger, Option, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildDustSpend, type DustSpend, fixtureSecretKey } from './dustEvents.js';
 import { CoreWallet, PublicKey } from '../CoreWallet.js';
@@ -48,6 +48,7 @@ import {
   type CollapsedMerkleTree,
   type DustGenerationsSubscription,
   type DustNullifierTransactionsSubscription,
+  type DustProjectionsUpdate,
   type NewDustGeneration,
   DustGenerationsSyncUpdate,
   type NullifierRegularTransaction,
@@ -638,6 +639,34 @@ describe('V2 projections nullifier subscription', () => {
     expect(recorded.value?.toBlock).toBe(100);
     expect(recorded.value?.nullifierLeBytesPrefixes).toHaveLength(2);
     expect(recorded.value?.nullifierLeBytesPrefixes).toEqual(expect.arrayContaining(['12', '0c']));
+  });
+
+  it('should search from block 0 when no start is given, so a caller written before the parameter keeps its behaviour', async () => {
+    const recorded: { value?: DustNullifierTransactionsSubscriptionVariables } = {};
+    const stub = (variables: DustNullifierTransactionsSubscriptionVariables) => {
+      recorded.value = variables;
+      return Stream.empty;
+    };
+
+    const service = makeIndexerSyncService({
+      indexerClientConnection: {
+        indexerHttpUrl: 'http://localhost:8088/api/v4/graphql',
+        indexerWsUrl: 'ws://localhost:8088/api/v4/graphql/ws',
+      },
+      networkId,
+    });
+
+    await service
+      .subscribeDustNullifierTransactions([0x12n], 100, 2)
+      .pipe(
+        Stream.runDrain,
+        Effect.provideService(DustNullifierTransactions.tag, stub),
+        Effect.provide(service.connectionLayer()),
+        Effect.scoped,
+        Effect.runPromise,
+      );
+
+    expect(recorded.value?.fromBlock).toBe(0);
   });
 
   it("drops a foreign malformed transaction without letting it break this wallet's sync", async () => {
@@ -1346,8 +1375,9 @@ const emptyStateUpdate = (latestBlock: BlockData) =>
  *
  * @remarks
  *   A pass checks each nullifier up to the block it read, so a nullifier the wallet still holds afterwards was unspent at
- *   that block, and the height a projections pass records is where the next one can start. A new generation carries no
- *   height it was created at, so its nullifier is checked from block 0.
+ *   that block, and the height a projections pass records is where the next one can start. A generation past the tree
+ *   that pass synced was inserted after that block, and its first Dust is created in the same transaction, so it cannot
+ *   have been spent below that height either.
  */
 describe('V2 projections nullifier scan range', () => {
   const secretKey = DustSecretKey.fromSeed(Buffer.from(seedHex, 'hex'));
@@ -1359,40 +1389,51 @@ describe('V2 projections nullifier scan range', () => {
     throw new Error(`${name} must not be called in this scenario`);
   };
 
-  // An own coin at commitment and generation index 0 whose backing Night is never spent.
-  const heldNight = 'bb'.repeat(32);
-  const heldQdo = {
-    initialValue: 0n,
-    owner: secretKey.publicKey,
-    nonce: dustFirstNonce(heldNight, secretKey.publicKey),
-    seq: 0,
-    ctime: new Date(1_000_000_000),
-    backingNight: heldNight,
-    mtIndex: 0n,
-  };
-  const held: NewDustGeneration = {
-    dustNullifier: dustNullifier(heldQdo, secretKey),
-    genInfo: { value: 5_000_000_000_000n, owner: secretKey.publicKey, nonce: heldNight, dtime: undefined },
-    generationMtIndex: 0,
-    qdo: heldQdo,
-    transactionId: 7,
-    transactionHash: 'cd'.repeat(32),
+  const byValue = (a: bigint, b: bigint): number => (a < b ? -1 : a > b ? 1 : 0);
+
+  /** An own coin at commitment and generation index `index` whose backing Night, `backingNight`, is never spent. */
+  const ownGeneration = (index: number, backingNight: string): NewDustGeneration => {
+    const qdo = {
+      initialValue: 0n,
+      owner: secretKey.publicKey,
+      nonce: dustFirstNonce(backingNight, secretKey.publicKey),
+      seq: 0,
+      ctime: new Date(1_000_000_000),
+      backingNight,
+      mtIndex: BigInt(index),
+    };
+    return {
+      dustNullifier: dustNullifier(qdo, secretKey),
+      genInfo: { value: 5_000_000_000_000n, owner: secretKey.publicKey, nonce: backingNight, dtime: undefined },
+      generationMtIndex: index,
+      qdo,
+      transactionId: 7 + index,
+      transactionHash: 'cd'.repeat(32),
+    };
   };
 
-  /** A wallet holding {@link held}, as the synchronization named by `syncKind` left it at `lastSyncedHeight`. */
-  const holdingWallet = (syncKind: 'events' | 'projections'): CoreWallet => {
-    const utxos = DustUtxoMap.create([held]);
+  const held = ownGeneration(0, 'bb'.repeat(32));
+
+  /**
+   * A wallet holding `coins` at `lastSyncedHeight`. A projections pass records that height as its highest index; an
+   * events synchronization records its own cursor, which the test gives as `highestIndex` too when it sets one.
+   */
+  const holdingWallet = (
+    syncKind: 'events' | 'projections',
+    coins: readonly NewDustGeneration[] = [held],
+    progress: Parameters<typeof CoreWallet.updateProgress>[1] = syncKind === 'projections'
+      ? { highestIndex: BigInt(lastSyncedHeight) }
+      : { appliedIndex: 41n },
+  ): CoreWallet => {
+    const utxos = DustUtxoMap.create([...coins]);
     const withUtxos = CoreWallet.applyNewDustUtxos(CoreWallet.initEmpty(dustParameters, secretKey, networkId), utxos);
     const holding = CoreWallet.applyDustGenerations(
       CoreWallet.applyDustCommitments(withUtxos, utxos, []),
       [],
-      [held],
+      [...coins],
       [],
     );
-    return CoreWallet.updateProgress(
-      { ...holding, syncKind },
-      syncKind === 'projections' ? { highestIndex: BigInt(lastSyncedHeight) } : { appliedIndex: 41n },
-    );
+    return CoreWallet.updateProgress({ ...holding, syncKind }, progress);
   };
 
   const newRegistration: DustGenerationsSubscription = {
@@ -1409,45 +1450,28 @@ describe('V2 projections nullifier scan range', () => {
     collapsedMerkleTree: null,
   };
 
+  /** The nullifier of the Dust {@link newRegistration} creates for a wallet whose generation tree ends at index 0. */
+  const newRegistrationNullifier = (): bigint => {
+    const { newGenerations } = DustGenerationsSyncUpdate.create(
+      [newRegistration],
+      secretKey,
+      PublicKey.fromSecretKey(secretKey),
+      0n,
+    );
+    return newGenerations[0].dustNullifier;
+  };
+
   type NullifierQuery = { readonly nullifiers: readonly bigint[]; readonly fromBlock: number };
 
-  /** Runs one projections pass on `wallet` and returns the nullifier lookups it made, oldest scan start first. */
-  const nullifierQueriesOfPass = async (
+  /** Runs one projections pass on `wallet` against `indexerSyncService` and returns every update it emitted. */
+  const runPass = (
     wallet: CoreWallet,
-    generations: readonly DustGenerationsSubscription[],
-  ): Promise<readonly NullifierQuery[]> => {
-    const recorded: { queries: NullifierQuery[] } = { queries: [] };
-    const generationCount = 1 + generations.length;
-
-    const indexerSyncService: IndexerSyncService = {
-      blockData: () =>
-        Effect.succeed({
-          height: chainHeight,
-          hash: 'ab'.repeat(32),
-          protocolVersion: V9_NATIVE,
-          ledgerParameters: LedgerParameters.initialParameters(),
-          timestamp: new Date(1_700_000_100_000),
-          zswapEndIndex: 0,
-          dustCommitmentEndIndex: generationCount,
-          dustGenerationEndIndex: generationCount,
-          dustCommitmentMerkleTreeRoot: '',
-          dustGenerationMerkleTreeRoot: '',
-        }),
-      subscribeDustGenerations: () => Stream.fromIterable(generations),
-      // Nothing is spent: every lookup comes back empty, so the pass makes one round of lookups and stops.
-      subscribeDustNullifierTransactions: (nullifiers, _toBlock, _prefixLength, fromBlock = 0) => {
-        recorded.queries.push({ nullifiers: [...nullifiers], fromBlock });
-        return Stream.empty;
-      },
-      dustCommitmentMerkleTreeUpdate: (startIndex, endIndex) =>
-        Effect.succeed({ startIndex, endIndex, update: '', protocolVersion: 1 }),
-      connectionLayer: notCalled('connectionLayer'),
-      subscribeWallet: notCalled('subscribeWallet'),
-      queryClient: notCalled('queryClient'),
-    };
-
-    await doEventlessSync(wallet, secretKey, 7, indexerSyncService).pipe(
-      Stream.runDrain,
+    indexerSyncService: IndexerSyncService,
+    key: DustSecretKey = secretKey,
+  ): Promise<readonly DustProjectionsUpdate[]> =>
+    doEventlessSync(wallet, key, 7, indexerSyncService).pipe(
+      Stream.runCollect,
+      Effect.map(Chunk.toArray),
       Effect.provideService(QueryClient, { query: notCalled('QueryClient.query') }),
       Effect.provideService(SubscriptionClient, {
         subscribe: notCalled('SubscriptionClient.subscribe'),
@@ -1457,7 +1481,52 @@ describe('V2 projections nullifier scan range', () => {
       Effect.runPromise,
     );
 
-    return recorded.queries.toSorted((a, b) => a.fromBlock - b.fromBlock);
+  /**
+   * A chain at `height` whose trees end just past the wallet's, where nothing is spent: every lookup comes back empty,
+   * so a pass makes one round of lookups and stops. A lookup that starts above the block it ends at is not a range the
+   * indexer can serve, and fails the pass.
+   */
+  const unspentChain = (
+    recorded: NullifierQuery[],
+    generations: readonly DustGenerationsSubscription[],
+    treeSize: number,
+    height: number = chainHeight,
+  ): IndexerSyncService => ({
+    blockData: () =>
+      Effect.succeed({
+        height,
+        hash: 'ab'.repeat(32),
+        protocolVersion: V9_NATIVE,
+        ledgerParameters: LedgerParameters.initialParameters(),
+        timestamp: new Date(1_700_000_100_000),
+        zswapEndIndex: 0,
+        dustCommitmentEndIndex: treeSize + generations.length,
+        dustGenerationEndIndex: treeSize + generations.length,
+        dustCommitmentMerkleTreeRoot: '',
+        dustGenerationMerkleTreeRoot: '',
+      }),
+    subscribeDustGenerations: () => Stream.fromIterable(generations),
+    subscribeDustNullifierTransactions: (nullifiers, toBlock, _prefixLength, fromBlock = 0) => {
+      recorded.push({ nullifiers: [...nullifiers], fromBlock });
+      return toBlock !== null && fromBlock > toBlock
+        ? Stream.die(new Error(`lookup from block ${fromBlock} past its end at block ${toBlock}`))
+        : Stream.empty;
+    },
+    dustCommitmentMerkleTreeUpdate: (startIndex, endIndex) =>
+      Effect.succeed({ startIndex, endIndex, update: '', protocolVersion: 1 }),
+    connectionLayer: notCalled('connectionLayer'),
+    subscribeWallet: notCalled('subscribeWallet'),
+    queryClient: notCalled('queryClient'),
+  });
+
+  /** Runs one projections pass on `wallet` and returns the nullifier lookups it made, lowest `fromBlock` first. */
+  const nullifierQueriesOfPass = async (
+    wallet: CoreWallet,
+    generations: readonly DustGenerationsSubscription[],
+  ): Promise<readonly NullifierQuery[]> => {
+    const recorded: NullifierQuery[] = [];
+    await runPass(wallet, unspentChain(recorded, generations, Number(wallet.state.generatingTreeFirstFree)));
+    return recorded.toSorted((a, b) => a.fromBlock - b.fromBlock);
   };
 
   it('should look for spends of the nullifiers it holds from the height its last pass reached, so a pass does not rescan Dust history it has already checked', async () => {
@@ -1466,19 +1535,64 @@ describe('V2 projections nullifier scan range', () => {
     ]);
   });
 
-  it('should look for spends of a new generation from block 0 and of held nullifiers from the last pass, because a generation carries no height it was created at', async () => {
-    const queries = await nullifierQueriesOfPass(holdingWallet('projections'), [newRegistration]);
+  it('should look for spends of a new generation together with held nullifiers from the height the last pass reached, because a generation past the tree that pass synced was created after the block it verified', async () => {
+    const recorded: NullifierQuery[] = [];
+    const updates = await runPass(holdingWallet('projections'), unspentChain(recorded, [newRegistration], 1));
 
-    expect(queries).toHaveLength(2);
-    expect(queries[0].fromBlock).toBe(0);
-    expect(queries[0].nullifiers).toHaveLength(1);
-    expect(queries[0].nullifiers).not.toContain(held.dustNullifier);
-    expect(queries[1]).toEqual({ nullifiers: [held.dustNullifier], fromBlock: lastSyncedHeight });
+    expect(recorded).toEqual([
+      { nullifiers: [newRegistrationNullifier(), held.dustNullifier], fromBlock: lastSyncedHeight },
+    ]);
+    // Both nullifiers are work the pass does: one generation index, one commitment index, and a full commitment-space
+    // scan for each of the two nullifiers.
+    const generationEnd = 1;
+    const commitmentEnd = 1;
+    const highestRelevantIndexes = updates.flatMap((update) =>
+      update._tag === 'ProgressUpdate' && update.highestRelevantIndex !== undefined
+        ? [update.highestRelevantIndex]
+        : [],
+    );
+    expect(highestRelevantIndexes.at(-1)).toBe(generationEnd + commitmentEnd + 2 * commitmentEnd);
+  });
+
+  it('should look for spends of held nullifiers from the chain tip when the last pass reached a block the indexer no longer reports, so a lookup never starts past the block it ends at', async () => {
+    const recorded: NullifierQuery[] = [];
+    const tip = lastSyncedHeight - 1;
+
+    await runPass(holdingWallet('projections'), unspentChain(recorded, [], 1, tip));
+
+    expect(recorded).toEqual([{ nullifiers: [held.dustNullifier], fromBlock: tip }]);
+  });
+
+  it('should look for spends of a pending coin together with the coins it holds, because the transaction that spent it may never land', async () => {
+    const pending = ownGeneration(1, 'cc'.repeat(32));
+    const [, spent] = CoreWallet.spendCoins(
+      holdingWallet('projections', [held, pending]),
+      secretKey,
+      [{ token: pending.qdo, value: 1n }],
+      new Date(1_000_150_000),
+    );
+    expect(spent.pendingDust.map(({ nullifier }) => nullifier)).toEqual([pending.dustNullifier]);
+
+    const queries = await nullifierQueriesOfPass(spent, []);
+
+    expect(queries).toHaveLength(1);
+    expect(queries[0].fromBlock).toBe(lastSyncedHeight);
+    expect(queries[0].nullifiers.toSorted(byValue)).toEqual(
+      [held.dustNullifier, pending.dustNullifier].toSorted(byValue),
+    );
   });
 
   it('should look for spends of held nullifiers from block 0 when no projections pass synced the wallet, because then no height was checked up to', async () => {
-    expect(await nullifierQueriesOfPass(holdingWallet('events'), [])).toEqual([
+    const eventsSynced = holdingWallet('events', [held], { appliedIndex: 41n, highestIndex: BigInt(lastSyncedHeight) });
+
+    expect(await nullifierQueriesOfPass(eventsSynced, [])).toEqual([
       { nullifiers: [held.dustNullifier], fromBlock: 0 },
+    ]);
+  });
+
+  it('should look for spends of a new generation and of held nullifiers in one lookup from block 0 when no projections pass synced the wallet, so it asks the indexer once', async () => {
+    expect(await nullifierQueriesOfPass(holdingWallet('events'), [newRegistration])).toEqual([
+      { nullifiers: [newRegistrationNullifier(), held.dustNullifier], fromBlock: 0 },
     ]);
   });
 
@@ -1489,16 +1603,26 @@ describe('V2 projections nullifier scan range', () => {
       fixture.spend = await buildDustSpend();
     }, 120_000);
 
-    it('should look for spends of the coin a spend created from the block of that spend, because the coin cannot be spent before it exists', async () => {
-      const { holding, spendHeight, spendEventsHex, ledgerParametersHex } = fixture.spend!;
-      const spenderKey = fixtureSecretKey();
-      const [heldNullifier] = [...holding.state.nullifiers.keys()];
-      const wallet = CoreWallet.updateProgress(
-        { ...holding, syncKind: 'projections' },
-        { highestIndex: BigInt(spendHeight - 1) },
-      );
-      const recorded: { queries: NullifierQuery[] } = { queries: [] };
+    type SpendScenario = {
+      readonly wallet: CoreWallet;
+      readonly heldNullifier: bigint;
+      readonly spendHeight: number;
+      readonly spendRecord: DustNullifierTransactionsSubscription;
+      /** A record matching the held nullifier's prefix in a transaction that spends no Dust, at `blockHeight`. */
+      readonly noDustRecord: (blockHeight: number) => DustNullifierTransactionsSubscription;
+      /** A record matching the held nullifier's prefix in a regular transaction with no Dust events, at `blockHeight`. */
+      readonly noDustSpendRecord: (blockHeight: number) => DustNullifierTransactionsSubscription;
+      /** A chain where the held coin was spent once, and every lookup that includes it returns `records`. */
+      readonly chain: (
+        recorded: NullifierQuery[],
+        records: readonly DustNullifierTransactionsSubscription[],
+      ) => IndexerSyncService;
+    };
 
+    /** The fixture's wallet, as a projections pass left it the block before its spend. */
+    const spendScenario = (wallet: (holding: CoreWallet) => CoreWallet = (holding) => holding): SpendScenario => {
+      const { holding, spendHeight, spendEventsHex, ledgerParametersHex } = fixture.spend!;
+      const [heldNullifier] = [...holding.state.nullifiers.keys()];
       const spendRecord: DustNullifierTransactionsSubscription = {
         nullifierLeBytes: leBigintToHex(heldNullifier),
         commitmentLeBytes: '00'.repeat(32),
@@ -1520,8 +1644,38 @@ describe('V2 projections nullifier scan range', () => {
           zswapLedgerEvents: [],
         },
       };
-
-      const indexerSyncService: IndexerSyncService = {
+      const noDustRecord = (blockHeight: number): DustNullifierTransactionsSubscription => ({
+        nullifierLeBytes: leBigintToHex(heldNullifier),
+        commitmentLeBytes: '00'.repeat(32),
+        transactionId: 2,
+        transactionHash: '99'.repeat(32),
+        blockHeight,
+        blockHash: '88'.repeat(32),
+        transaction: {
+          __typename: 'SystemTransaction',
+          block: { protocolVersion: 1, ledgerParameters: ledgerParametersHex },
+        },
+      });
+      const noDustSpendRecord = (blockHeight: number): DustNullifierTransactionsSubscription => ({
+        nullifierLeBytes: leBigintToHex(heldNullifier),
+        commitmentLeBytes: '00'.repeat(32),
+        transactionId: 3,
+        transactionHash: '77'.repeat(32),
+        blockHeight,
+        blockHash: '66'.repeat(32),
+        transaction: {
+          __typename: 'RegularTransaction',
+          block: { protocolVersion: 1, ledgerParameters: ledgerParametersHex },
+          id: 3,
+          hash: '77'.repeat(32),
+          dustLedgerEvents: [],
+          zswapLedgerEvents: [],
+        },
+      });
+      const chain = (
+        recorded: NullifierQuery[],
+        records: readonly DustNullifierTransactionsSubscription[],
+      ): IndexerSyncService => ({
         blockData: () =>
           Effect.succeed({
             height: spendHeight + 10,
@@ -1536,34 +1690,90 @@ describe('V2 projections nullifier scan range', () => {
             dustGenerationMerkleTreeRoot: '',
           }),
         subscribeDustGenerations: () => Stream.empty,
-        // The held coin was spent once; the coin that spend created has not been spent.
         subscribeDustNullifierTransactions: (nullifiers, _toBlock, _prefixLength, fromBlock = 0) => {
-          recorded.queries.push({ nullifiers: [...nullifiers], fromBlock });
-          return nullifiers.includes(heldNullifier) ? Stream.make(spendRecord) : Stream.empty;
+          recorded.push({ nullifiers: [...nullifiers], fromBlock });
+          return nullifiers.includes(heldNullifier) ? Stream.fromIterable(records) : Stream.empty;
         },
         dustCommitmentMerkleTreeUpdate: (startIndex, endIndex) =>
           Effect.succeed({ startIndex, endIndex, update: '', protocolVersion: 1 }),
         connectionLayer: notCalled('connectionLayer'),
         subscribeWallet: notCalled('subscribeWallet'),
         queryClient: notCalled('queryClient'),
+      });
+      return {
+        wallet: CoreWallet.updateProgress(
+          { ...wallet(holding), syncKind: 'projections' },
+          { highestIndex: BigInt(spendHeight - 1) },
+        ),
+        heldNullifier,
+        spendHeight,
+        spendRecord,
+        noDustRecord,
+        noDustSpendRecord,
+        chain,
       };
+    };
 
-      await doEventlessSync(wallet, spenderKey, 7, indexerSyncService).pipe(
-        Stream.runDrain,
-        Effect.provideService(QueryClient, { query: notCalled('QueryClient.query') }),
-        Effect.provideService(SubscriptionClient, {
-          subscribe: notCalled('SubscriptionClient.subscribe'),
-          subscribeWithBackpressure: notCalled('SubscriptionClient.subscribeWithBackpressure'),
-        }),
-        Effect.scoped,
-        Effect.runPromise,
+    it('should look for spends of the coin a spend created from the lowest block among the spends that matched, because the coin cannot be spent before it exists', async () => {
+      const { wallet, heldNullifier, spendHeight, spendRecord, noDustRecord, chain } = spendScenario();
+      const recorded: NullifierQuery[] = [];
+
+      const updates = await runPass(
+        wallet,
+        chain(recorded, [spendRecord, noDustRecord(spendHeight + 5)]),
+        fixtureSecretKey(),
       );
 
-      expect(recorded.queries).toHaveLength(2);
-      expect(recorded.queries[0]).toEqual({ nullifiers: [heldNullifier], fromBlock: spendHeight - 1 });
-      expect(recorded.queries[1].nullifiers).toHaveLength(1);
-      expect(recorded.queries[1].nullifiers).not.toContain(heldNullifier);
-      expect(recorded.queries[1].fromBlock).toBe(spendHeight);
+      expect(recorded).toHaveLength(2);
+      expect(recorded[0]).toEqual({ nullifiers: [heldNullifier], fromBlock: spendHeight - 1 });
+      expect(recorded[1].nullifiers).toHaveLength(1);
+      expect(recorded[1].nullifiers).not.toContain(heldNullifier);
+      expect(recorded[1].fromBlock).toBe(spendHeight);
+
+      const [stateUpdate] = updates.flatMap((update) => (update._tag === 'StateUpdate' ? [update] : []));
+      expect(HashMap.has(stateUpdate.spentUtxos, heldNullifier)).toBe(true);
+      expect([...HashMap.keys(stateUpdate.newUtxos)]).toEqual(recorded[1].nullifiers);
+    });
+
+    it('should resolve a spend once when a lookup returns its transaction twice with another between, so the coin it created is looked for once', async () => {
+      const { wallet, spendHeight, spendRecord, noDustSpendRecord, chain } = spendScenario();
+      const recorded: NullifierQuery[] = [];
+
+      await runPass(
+        wallet,
+        chain(recorded, [spendRecord, noDustSpendRecord(spendHeight + 5), spendRecord]),
+        fixtureSecretKey(),
+      );
+
+      expect(recorded).toHaveLength(2);
+      expect(recorded[1].nullifiers).toHaveLength(1);
+    });
+
+    it('should report progress past the report before it once a round resolves a pending coin, because that coin was not yet counted as checked', async () => {
+      const spenderKey = fixtureSecretKey();
+      const { wallet, spendRecord, chain } = spendScenario((holding) => {
+        const [coin] = holding.state.utxos;
+        return CoreWallet.spendCoins(
+          holding,
+          spenderKey,
+          [{ token: coin, value: 1n }],
+          new Date(coin.ctime.getTime() + 5_000),
+        )[1];
+      });
+      expect(wallet.pendingDust).toHaveLength(1);
+      expect(wallet.state.nullifiers.size).toBe(0);
+
+      const updates = await runPass(wallet, chain([], [spendRecord]), spenderKey);
+
+      const progress = updates.flatMap((update) => (update._tag === 'ProgressUpdate' ? [update] : []));
+      const highestRelevantIndex = progress.findLast(
+        ({ highestRelevantIndex }) => highestRelevantIndex !== undefined,
+      )!.highestRelevantIndex!;
+      const applied = progress.flatMap(({ appliedIndex }) => (appliedIndex !== undefined ? [appliedIndex] : []));
+      // Reports, in order: pass start, generations done, the spend round, nullifiers done, pass end.
+      expect(applied).toHaveLength(5);
+      expect(applied[2]).toBeGreaterThan(applied[1]);
+      expect(applied[2]).toBeLessThanOrEqual(highestRelevantIndex);
     });
   });
 });
