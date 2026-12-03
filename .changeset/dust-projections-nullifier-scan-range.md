@@ -9,10 +9,13 @@ with many Dust generations on a network with a long Dust history could take long
 and each background pass took minutes. A pass now looks for spends of every nullifier it checks at the start (those the
 wallet holds, those of pending Dust, and those of new generations) in one lookup from the block the wallet's last
 projections pass reached, clamped to the chain tip the indexer reports. A generation past the tree that pass synced was
-created after that block, so it cannot have been spent below it. A wallet no projections pass has synced, such as one
-synced by events or a fresh one, still looks from block 0, because no earlier block is known to be safe. Spends of a
-coin a spend created are looked for from the lowest block among the transactions the lookup that found that spend
-returned.
+created after that block, so it cannot have been spent below it. A wallet no projections pass has synced that holds no
+Dust yet, such as a fresh one, looks from the block of its earliest new generation, which it asks the indexer for; one
+that already holds Dust, or whose indexer has no such transaction, still looks from block 0. Spends of a coin a spend
+created are looked for from the lowest block among the transactions the lookup that found that spend returned.
 
 `IndexerSyncService.subscribeDustNullifierTransactions` takes an optional fourth parameter, `fromBlock`, defaulting to
 0; an implementation that ignores it stays correct, only slower.
+
+`IndexerSyncService` gains an optional member, `transactionBlockHeight`, which `makeIndexerSyncService` implements; an
+implementation without it stays correct, and a fresh wallet's first lookup then starts at block 0.
