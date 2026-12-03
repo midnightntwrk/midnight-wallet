@@ -48,6 +48,7 @@ import {
   DustLedgerEvents,
   DustNullifierTransactions,
   DustCommitmentMerkleTreeUpdate,
+  TransactionBlockHeight,
 } from '@midnightntwrk/wallet-sdk-indexer-client';
 import {
   WsSubscriptionClient,
@@ -88,6 +89,7 @@ import {
   makeBlockDataSchema,
   type BlockData,
   type DustGenerationDtimUpdate,
+  type NewDustGeneration,
   type NullifierRegularTransaction,
   ProgressUpdate,
   StateUpdate,
@@ -766,30 +768,70 @@ type NullifierLookup = {
 const nonEmpty = <A>(items: ReadonlyArray<A>): Option.Option<Arr.NonEmptyReadonlyArray<A>> =>
   Arr.isNonEmptyReadonlyArray(items) ? Option.some(items) : Option.none();
 
+const byGenerationIndex = Order.mapInput(Order.number, ({ generationMtIndex }: NewDustGeneration) => generationMtIndex);
+
 /**
- * The lookup a pass opens its nullifier phase with: every nullifier the pass checks, from the lowest block any of them
- * could have been spent in.
+ * The lowest block any nullifier a pass opens its nullifier phase with could have been spent in.
  *
  * @remarks
  *   `highestIndex` is written only by a projections pass that verified the chain's tree roots, or restored from a
  *   snapshot such a pass wrote; until one has, it is 0. That pass checked every nullifier up to the block it records,
  *   so a nullifier the wallet still holds, or holds as pending, cannot have been spent below it. A generation past the
  *   tree that pass synced was inserted after that block, and its first Dust is created in the same transaction, so it
- *   cannot have been spent below it either. The start is clamped to the chain tip, because an indexer serving a tip
- *   below the recorded block cannot serve a range that starts above it. A wallet no projections pass has synced starts
- *   at block 0.
+ *   cannot have been spent below it either.
+ *
+ *   Without a recorded block, a wallet that holds no Dust of its own has only its new generations to check, and none of
+ *   them can be spent below the block of the earliest, which the indexer is asked for. The indexer already knows those
+ *   generations are this wallet's, because it served them for the wallet's own Dust address. A wallet holding Dust it
+ *   has no block for starts at block 0, as does one whose indexer cannot say where its earliest generation is.
+ *
+ *   The start is clamped to the chain tip, because an indexer serving a tip below a block cannot serve a range that
+ *   starts above it.
+ * @param wallet The wallet the pass started from.
+ * @param newGenerations The generations this pass found.
+ * @param tipHeight The height of the block the pass reads up to.
+ * @param indexerSyncService Where the block of the earliest new generation is looked up.
+ * @returns The height to start the opening lookup at.
+ */
+const openingLookupStart = (
+  wallet: CoreWallet,
+  newGenerations: ReadonlyArray<NewDustGeneration>,
+  tipHeight: number,
+  indexerSyncService: IndexerSyncService,
+): Effect.Effect<number, WalletError, Scope.Scope | QueryClient> => {
+  const recordedStart =
+    wallet.syncKind === 'projections' ? Math.min(Number(wallet.progress.highestIndex), tipHeight) : 0;
+  const holdsDust = wallet.state.nullifiers.size > 0 || wallet.pendingDust.length > 0;
+  const earliestGenerationHeight = Option.zipWith(
+    recordedStart > 0 || holdsDust ? Option.none() : Option.fromNullable(indexerSyncService.transactionBlockHeight),
+    nonEmpty(newGenerations),
+    (lookUpHeight, generations) => lookUpHeight(Arr.min(generations, byGenerationIndex).transactionHash),
+  );
+  return Option.match(earliestGenerationHeight, {
+    onNone: () => Effect.succeed(recordedStart),
+    onSome: Effect.map(
+      Option.match({
+        onNone: () => 0,
+        onSome: (height) => Math.min(height, tipHeight),
+      }),
+    ),
+  });
+};
+
+/**
+ * The lookup a pass opens its nullifier phase with: every nullifier the pass checks, from `fromBlock`.
+ *
  * @param wallet The wallet the pass started from.
  * @param newGenerationNullifiers The nullifiers of the generations this pass found.
- * @param tipHeight The height of the block the pass reads up to.
+ * @param fromBlock The lowest block any of them could have been spent in.
  * @returns The lookup, or none when the pass has no nullifier to check.
  */
 const openingNullifierLookup = (
   wallet: CoreWallet,
   newGenerationNullifiers: ReadonlyArray<DustNullifier>,
-  tipHeight: number,
-): Option.Option<NullifierLookup> => {
-  const fromBlock = wallet.syncKind === 'projections' ? Math.min(Number(wallet.progress.highestIndex), tipHeight) : 0;
-  return pipe(
+  fromBlock: number,
+): Option.Option<NullifierLookup> =>
+  pipe(
     [
       ...newGenerationNullifiers,
       ...wallet.state.nullifiers.keys(),
@@ -798,7 +840,6 @@ const openingNullifierLookup = (
     nonEmpty,
     Option.map((nullifiers) => ({ fromBlock, nullifiers })),
   );
-};
 
 /**
  * `records` with every record after the first of its transaction left out, in source order.
@@ -993,7 +1034,12 @@ export const doEventlessSync = (
         const nullifierLookup = openingNullifierLookup(
           state,
           dustGenerationUpdates.newGenerations.map((n) => n.dustNullifier),
-          latestBlock.height,
+          yield* openingLookupStart(
+            state,
+            dustGenerationUpdates.newGenerations,
+            latestBlock.height,
+            indexerSyncService,
+          ),
         );
         const nullifierCount = Option.match(nullifierLookup, {
           onNone: () => 0,
@@ -1359,6 +1405,21 @@ export const makeIndexerSyncService = (config: DefaultSyncConfiguration): Indexe
         }),
       );
     },
+    transactionBlockHeight: (
+      transactionHash: string,
+    ): Effect.Effect<Option.Option<number>, WalletError, Scope.Scope | QueryClient> =>
+      pipe(
+        TransactionBlockHeight.run({ transactionHash }),
+        Effect.mapError(
+          (err) => new OtherWalletError({ message: `Encountered unexpected error: ${err.message}`, cause: err }),
+        ),
+        Effect.map(({ transactions }) =>
+          pipe(
+            Arr.head(transactions),
+            Option.map(({ block }) => block.height),
+          ),
+        ),
+      ),
   };
 };
 
