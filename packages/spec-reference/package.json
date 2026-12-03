@@ -16,7 +16,6 @@
     "@noble/curves": "^1.8.1",
     "@scure/base": "^2.4.0",
     "@scure/bip32": "^2.0.1",
-    "@subsquid/scale-codec": "^4.0.1",
     "commander": "^14.0.0"
   },
   "devDependencies": {
