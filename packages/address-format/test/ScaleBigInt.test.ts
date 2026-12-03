@@ -21,7 +21,7 @@ const hex = (data: Uint8Array) => Buffer.from(data).toString('hex');
 //   0b00 - single byte, values 0 ..= 2^6 - 1
 //   0b01 - two bytes, values 2^6 ..= 2^14 - 1
 //   0b10 - four bytes, values 2^14 ..= 2^30 - 1
-//   0b11 - big integer: the upper six bits hold (byte length - 4), followed by the little-endian bytes
+//   0b11 - big integer: the upper six bits hold (number of value bytes - 4), followed by the little-endian bytes
 // Every encoding here is the canonical one: the shortest mode that fits the value.
 const canonical: ReadonlyArray<readonly [string, bigint, string]> = [
   ['zero', 0n, '00'],
@@ -55,11 +55,11 @@ describe('ScaleBigInt', () => {
     });
 
     it('should reject a negative value, because compact encoding is unsigned', () => {
-      expect(() => ScaleBigInt.encode(-1n)).toThrow();
+      expect(() => ScaleBigInt.encode(-1n)).toThrow('outside the SCALE compact range');
     });
 
     it('should reject 2^536, because the big-integer mode holds at most 67 bytes', () => {
-      expect(() => ScaleBigInt.encode(2n ** 536n)).toThrow();
+      expect(() => ScaleBigInt.encode(2n ** 536n)).toThrow('outside the SCALE compact range');
     });
   });
 
@@ -68,9 +68,25 @@ describe('ScaleBigInt', () => {
       expect(ScaleBigInt.decode(bytes(encoded))).toBe(expected);
     });
 
-    it('should round-trip every value the compact encoding can hold', () => {
+    it('should round-trip every value the compact encoding can hold, so decode inverts encode', () => {
       fc.assert(
         fc.property(fc.bigInt({ min: 0n, max: 2n ** 536n - 1n }), (value) => {
+          expect(ScaleBigInt.decode(ScaleBigInt.encode(value))).toBe(value);
+        }),
+      );
+    });
+
+    // A uniform draw over the whole range almost never lands below 2^30, so each mode's range is drawn on its own.
+    const valueInEachMode = fc.oneof(
+      fc.bigInt({ min: 0n, max: 2n ** 6n - 1n }),
+      fc.bigInt({ min: 2n ** 6n, max: 2n ** 14n - 1n }),
+      fc.bigInt({ min: 2n ** 14n, max: 2n ** 30n - 1n }),
+      fc.bigInt({ min: 2n ** 30n, max: 2n ** 32n }),
+    );
+
+    it('should round-trip values drawn from every mode, so each mode decodes what it encodes', () => {
+      fc.assert(
+        fc.property(valueInEachMode, (value) => {
           expect(ScaleBigInt.decode(ScaleBigInt.encode(value))).toBe(value);
         }),
       );
@@ -82,7 +98,7 @@ describe('ScaleBigInt', () => {
       ['a four-byte value', '0200010000'],
       ['a big-integer value', '030000004000'],
     ])('should reject %s followed by trailing bytes, so one payload maps to one value', (_, encoded) => {
-      expect(() => ScaleBigInt.decode(bytes(encoded))).toThrow();
+      expect(() => ScaleBigInt.decode(bytes(encoded))).toThrow('Unprocessed data left');
     });
 
     it.each([
@@ -92,11 +108,10 @@ describe('ScaleBigInt', () => {
       ['a four-byte big integer with three value bytes', '03000000'],
       ['a five-byte big integer with four value bytes', '0700000000'],
     ])('should reject %s, because the mode promises more bytes than are present', (_, encoded) => {
-      expect(() => ScaleBigInt.decode(bytes(encoded))).toThrow();
+      expect(() => ScaleBigInt.decode(bytes(encoded))).toThrow('Unexpected EOF');
     });
 
-    // Longer-than-necessary encodings decode to their value rather than failing. Strictly canonical decoding would
-    // reject them; accepting them keeps every payload that has decoded before decoding the same way.
+    // Longer-than-necessary encodings decode to their value: decoding does not check that the length is minimal.
     it.each([
       ['zero in the two-byte mode', '0100', 0n],
       ['zero in the four-byte mode', '02000000', 0n],
@@ -105,8 +120,11 @@ describe('ScaleBigInt', () => {
       ['zero as a five-byte big integer with a zero top byte', '070000000000', 0n],
       ['2^14 - 1 in the four-byte mode', 'feff0000', 16383n],
       ['zero as a 67-byte big integer', 'ff' + '00'.repeat(67), 0n],
-    ])('should decode %s to its value', (_, encoded, expected) => {
-      expect(ScaleBigInt.decode(bytes(encoded))).toBe(expected);
-    });
+    ])(
+      'should decode %s to its value, because decoding does not check that the length is minimal',
+      (_, encoded, expected) => {
+        expect(ScaleBigInt.decode(bytes(encoded))).toBe(expected);
+      },
+    );
   });
 });
