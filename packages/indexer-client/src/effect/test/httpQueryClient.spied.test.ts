@@ -44,4 +44,46 @@ describe('HttpQueryClient', () => {
       expect(dispose).toHaveBeenCalled();
     });
   });
+
+  describe('query', () => {
+    /** Runs one query against a server that answers every request with `status`, and returns the error it fails with. */
+    const failureFor = async (status: number, statusText: string) => {
+      const graphqlHTTP = await import('graphql-http');
+      const SpiedHttpQueryClient = await import('../HttpQueryClient.js');
+      const { parse } = await import('graphql');
+
+      vi.spyOn(graphqlHTTP, 'createClient').mockImplementationOnce(() => ({
+        subscribe: (_request: unknown, sink: { error: (error: unknown) => void }) => {
+          sink.error({ response: { status, statusText } });
+          return () => undefined;
+        },
+        dispose: () => undefined,
+        iterate: () => {
+          throw new Error('not used by a query');
+        },
+      }));
+
+      return Effect.gen(function* () {
+        const client = yield* QueryClient.QueryClient;
+        return yield* client.query(parse('{ __typename }'), {});
+      }).pipe(
+        Effect.flip,
+        Effect.provide(SpiedHttpQueryClient.layer({ url: 'http://localhost.com' })),
+        Effect.scoped,
+        Effect.runPromise,
+      );
+    };
+
+    it('should fail with a ServerError when the indexer rate-limits the request, because asking again later can succeed', async () => {
+      const error = await failureFor(429, 'Too Many Requests');
+
+      expect(error._tag).toBe('ServerError');
+    });
+
+    it('should fail with a ClientError when the indexer rejects the request itself, because asking again cannot succeed', async () => {
+      const error = await failureFor(400, 'Bad Request');
+
+      expect(error._tag).toBe('ClientError');
+    });
+  });
 });
