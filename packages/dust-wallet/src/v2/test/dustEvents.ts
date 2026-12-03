@@ -99,35 +99,15 @@ export const fixtureSecretKey = (): DustSecretKey => DustSecretKey.fromSeed(Buff
 
 export const freshWallet = (): CoreWallet => CoreWallet.initEmpty(dustParameters(), fixtureSecretKey(), NETWORK);
 
-/** A real dust chain plus the events it produced. */
-export type DustChain = {
-  /**
-   * Serialized bytes of the {@link DUST_EVENT_COUNT} real `dustInitialUtxo` events, in chain order.
-   *
-   * Bytes rather than `Event` instances on purpose: `replayEventsWithChanges` takes ownership of the events it is
-   * handed (wasm-bindgen moves them), so re-using an instance throws. Every use deserializes its own.
-   */
-  readonly eventBytes: readonly Uint8Array[];
-  /** The simulator state after the last registration. Its blocks still hold live, unconsumed `Event` instances. */
-  readonly state: V9.SimulatorState;
-  /** A time strictly after the last block, safe to value the resulting dust at. */
-  readonly syncTime: Date;
-};
-
 /**
- * Drives a real dust chain: {@link DUST_EVENT_COUNT} Night rewards, then one registration transaction per Night UTXO.
+ * Starts a V2 Dust wallet against a fresh simulator, syncing in the background, inside the caller's scope.
  *
- * @remarks
- *   Every registration block carries exactly one `dustInitialUtxo` event, so block numbers and event ids line up one to
- *   one — which is what lets the same fixture drive both the batched indexer capability and the block-granular
- *   simulator capability.
- *
- *   Each call builds a fresh chain. The simulator's blocks hold the only live `Event` instances, and replaying them
- *   consumes them, so a state cannot be shared between two tests that both apply it.
- * @param protocolVersion The version every block of this chain is stamped with. Defaults to the simulator's own
- *   default.
+ * @param protocolVersion The version every block of the simulated chain is stamped with. Defaults to the simulator's
+ *   own default.
+ * @returns The simulator, the fixture's keys, the wallet's initial state and state ref, the running wallet, and
+ *   `syncedTo`, which waits until the wallet has applied the given block.
  */
-export const buildDustChain = (protocolVersion?: ProtocolVersion.ProtocolVersion): Promise<DustChain> =>
+const startSimulatedDustWallet = (protocolVersion?: ProtocolVersion.ProtocolVersion) =>
   Effect.gen(function* () {
     const simulator = yield* V9.Simulator.init({
       networkId: NETWORK,
@@ -169,6 +149,77 @@ export const buildDustChain = (protocolVersion?: ProtocolVersion.ProtocolVersion
     const syncedTo = (blockNumber: bigint) =>
       Stream.runLast(stateRef.changes.pipe(Stream.find((wallet) => wallet.progress.appliedIndex >= blockNumber + 1n)));
 
+    return { simulator, secretKey, keystore, verifyingKey, initial, stateRef, running, syncedTo };
+  });
+
+type SimulatedDustWallet = Effect.Effect.Success<ReturnType<typeof startSimulatedDustWallet>>;
+
+/**
+ * Registers `nightUtxos` for Dust generation in one transaction, one second after the chain's current time, submits it
+ * and waits until the wallet has applied block `syncedToBlock`.
+ *
+ * @param wallet The simulated wallet that owns the Night and receives the Dust.
+ * @param nightUtxos The Night UTXOs to register.
+ * @param syncedToBlock The block the registration lands in.
+ */
+const registerForDustGeneration = (
+  { simulator, keystore, verifyingKey, initial, running, syncedTo }: SimulatedDustWallet,
+  nightUtxos: readonly UtxoWithMeta[],
+  syncedToBlock: bigint,
+) =>
+  Effect.gen(function* () {
+    const current = yield* simulator.getLatestState();
+    const registeredAt = DateOps.addSeconds(current.currentTime, 1);
+    const unsigned = yield* running.createDustGenerationTransaction(
+      registeredAt,
+      DateOps.addSeconds(registeredAt, 1),
+      nightUtxos,
+      verifyingKey,
+      new DustAddress(initial.publicKey.publicKey),
+    );
+    const signed = yield* running.addDustGenerationSignature(
+      unsigned,
+      keystore.sign(unsigned.intents!.get(1)!.signatureData(1)),
+    );
+    // The simulator takes proof-erased transactions, so erasing here is the whole of "proving" on this path — the same
+    // shortcut `makeV9SimulatorProvingServiceEffect` takes, without depending on it.
+    yield* simulator.submitTransaction(signed.eraseProofs());
+    yield* syncedTo(syncedToBlock);
+  });
+
+/** A real dust chain plus the events it produced. */
+export type DustChain = {
+  /**
+   * Serialized bytes of the {@link DUST_EVENT_COUNT} real `dustInitialUtxo` events, in chain order.
+   *
+   * Bytes rather than `Event` instances on purpose: `replayEventsWithChanges` takes ownership of the events it is
+   * handed (wasm-bindgen moves them), so re-using an instance throws. Every use deserializes its own.
+   */
+  readonly eventBytes: readonly Uint8Array[];
+  /** The simulator state after the last registration. Its blocks still hold live, unconsumed `Event` instances. */
+  readonly state: V9.SimulatorState;
+  /** A time strictly after the last block, safe to value the resulting dust at. */
+  readonly syncTime: Date;
+};
+
+/**
+ * Drives a real dust chain: {@link DUST_EVENT_COUNT} Night rewards, then one registration transaction per Night UTXO.
+ *
+ * @remarks
+ *   Every registration block carries exactly one `dustInitialUtxo` event, so block numbers and event ids line up one to
+ *   one — which is what lets the same fixture drive both the batched indexer capability and the block-granular
+ *   simulator capability.
+ *
+ *   Each call builds a fresh chain. The simulator's blocks hold the only live `Event` instances, and replaying them
+ *   consumes them, so a state cannot be shared between two tests that both apply it.
+ * @param protocolVersion The version every block of this chain is stamped with. Defaults to the simulator's own
+ *   default.
+ */
+export const buildDustChain = (protocolVersion?: ProtocolVersion.ProtocolVersion): Promise<DustChain> =>
+  Effect.gen(function* () {
+    const wallet = yield* startSimulatedDustWallet(protocolVersion);
+    const { simulator, keystore, verifyingKey, syncedTo } = wallet;
+
     yield* Effect.repeatN(simulator.rewardNight(verifyingKey, 150_000_000_000n), DUST_EVENT_COUNT - 1);
     yield* syncedTo(BigInt(DUST_EVENT_COUNT));
 
@@ -177,24 +228,7 @@ export const buildDustChain = (protocolVersion?: ProtocolVersion.ProtocolVersion
 
     yield* Effect.forEach(
       nightUtxos,
-      (utxo, index) =>
-        Effect.gen(function* () {
-          const current = yield* simulator.getLatestState();
-          const now = DateOps.addSeconds(current.currentTime, 1);
-          const unsigned = yield* running.createDustGenerationTransaction(
-            now,
-            DateOps.addSeconds(now, 1),
-            [utxo],
-            verifyingKey,
-            new DustAddress(initial.publicKey.publicKey),
-          );
-          const signature = keystore.sign(unsigned.intents!.get(1)!.signatureData(1));
-          const signed = yield* running.addDustGenerationSignature(unsigned, signature);
-          // The simulator takes proof-erased transactions, so erasing here is the whole of "proving" on this path —
-          // the same shortcut `makeV9SimulatorProvingServiceEffect` takes, without depending on it.
-          yield* simulator.submitTransaction(signed.eraseProofs());
-          yield* syncedTo(BigInt(DUST_EVENT_COUNT + index + 1));
-        }),
+      (utxo, index) => registerForDustGeneration(wallet, [utxo], BigInt(DUST_EVENT_COUNT + index + 1)),
       { discard: true },
     );
 
@@ -209,7 +243,7 @@ export type DustSpend = {
   readonly holding: CoreWallet;
   /** The height of the block whose transaction spends the coin. */
   readonly spendHeight: number;
-  /** The serialized dust events of that block, hex-encoded as the indexer serves them. */
+  /** Every ledger event of that block, serialized and hex-encoded as the indexer serves them. */
   readonly spendEventsHex: readonly string[];
   /** The ledger parameters of the block, hex-encoded as the indexer serves them. */
   readonly ledgerParametersHex: string;
@@ -221,61 +255,14 @@ export type DustSpend = {
  */
 export const buildDustSpend = (): Promise<DustSpend> =>
   Effect.gen(function* () {
-    const simulator = yield* V9.Simulator.init({ networkId: NETWORK });
-    const secretKey = fixtureSecretKey();
-    const keystore = keystoreOf(dustSeed());
-    const verifyingKey = keystore.publicKey();
-
-    const variant = new V2Builder()
-      .withTransactionType<ProofErasedTransaction>()
-      .withCoinSelectionDefaults()
-      .withTransacting(Transacting.makeSimulatorTransactingCapability)
-      .withSync(makeSimulatorSyncService, makeSimulatorSyncCapability)
-      .withCoinsAndBalancesDefaults()
-      .withKeysDefaults()
-      .withStartAuxDefaults()
-      .withSerializationDefaults()
-      .withTransactionHistory(makeSimulatorTransactionHistoryService)
-      .build({
-        simulator,
-        networkId: NETWORK,
-        costParameters: { feeBlocksMargin: 5 },
-        txHistoryStorage: new InMemoryTransactionHistoryStorage(DustTransactionHistoryEntrySchema),
-        indexerClientConnection: { indexerHttpUrl: '' },
-      });
-
-    const initial = CoreWallet.initEmpty(dustParameters(), secretKey, NETWORK);
-    const stateRef = yield* SubscriptionRef.make(initial);
-    const running = yield* variant.start({
-      stateRef,
-      activationRange: ProtocolVersion.makeRange(
-        ProtocolVersion.MinSupportedVersion,
-        ProtocolVersion.MaxSupportedVersion,
-      ),
-    });
-    yield* running.startSyncInBackground(secretKey);
-
-    const syncedTo = (blockNumber: bigint) =>
-      Stream.runLast(stateRef.changes.pipe(Stream.find((wallet) => wallet.progress.appliedIndex >= blockNumber + 1n)));
+    const wallet = yield* startSimulatedDustWallet();
+    const { simulator, secretKey, keystore, verifyingKey, stateRef, running, syncedTo } = wallet;
 
     yield* simulator.rewardNight(verifyingKey, 150_000_000_000_000n);
     yield* syncedTo(1n);
 
     const rewarded = yield* simulator.getLatestState();
-    const registeredAt = DateOps.addSeconds(rewarded.currentTime, 1);
-    const unsigned = yield* running.createDustGenerationTransaction(
-      registeredAt,
-      DateOps.addSeconds(registeredAt, 1),
-      nightWithMeta(rewarded, keystore.address()),
-      verifyingKey,
-      new DustAddress(initial.publicKey.publicKey),
-    );
-    const signed = yield* running.addDustGenerationSignature(
-      unsigned,
-      keystore.sign(unsigned.intents!.get(1)!.signatureData(1)),
-    );
-    yield* simulator.submitTransaction(signed.eraseProofs());
-    yield* syncedTo(2n);
+    yield* registerForDustGeneration(wallet, nightWithMeta(rewarded, keystore.address()), 2n);
     const holding = yield* SubscriptionRef.get(stateRef);
 
     yield* simulator.fastForward(10n);
