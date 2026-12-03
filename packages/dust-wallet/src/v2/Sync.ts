@@ -19,6 +19,7 @@ import {
   HashSet,
   Layer,
   Option,
+  Order,
   pipe,
   Schema,
   type Scope,
@@ -756,38 +757,72 @@ export const nullifierPhaseAppliedIndex = (
 ): number => generationWork + basis.commitmentWork + Math.max(basis.creditedNullifierWork, phaseProgress);
 
 /** Nullifiers whose spends are searched for in one lookup, from the block before which none of them can be spent. */
-type NullifierLookup = { readonly fromBlock: number; readonly nullifiers: ReadonlyArray<DustNullifier> };
+type NullifierLookup = {
+  readonly fromBlock: number;
+  readonly nullifiers: Arr.NonEmptyReadonlyArray<DustNullifier>;
+};
+
+/** `items` as a non-empty array, or none when it is empty. */
+const nonEmpty = <A>(items: ReadonlyArray<A>): Option.Option<Arr.NonEmptyReadonlyArray<A>> =>
+  Arr.isNonEmptyReadonlyArray(items) ? Option.some(items) : Option.none();
 
 /**
- * The lookups a pass opens its nullifier phase with.
+ * The lookup a pass opens its nullifier phase with: every nullifier the pass checks, from the lowest block any of them
+ * could have been spent in.
  *
  * @remarks
- *   A projections pass checks every nullifier up to the block it read and records that block's height, so a nullifier the
- *   wallet still holds afterwards cannot have been spent below it. A wallet no projections pass has synced has no such
- *   height, and a new generation carries no height it was created at; both are searched from block 0. Nullifiers with
- *   the same start share a lookup.
+ *   `highestIndex` is written only by a projections pass that verified the chain's tree roots, or restored from a
+ *   snapshot such a pass wrote; until one has, it is 0. That pass checked every nullifier up to the block it records,
+ *   so a nullifier the wallet still holds, or holds as pending, cannot have been spent below it. A generation past the
+ *   tree that pass synced was inserted after that block, and its first Dust is created in the same transaction, so it
+ *   cannot have been spent below it either. The start is clamped to the chain tip, because an indexer serving a tip
+ *   below the recorded block cannot serve a range that starts above it. A wallet no projections pass has synced starts
+ *   at block 0.
  * @param wallet The wallet the pass started from.
  * @param newGenerationNullifiers The nullifiers of the generations this pass found.
- * @returns One lookup per distinct start, leaving out any with no nullifiers.
+ * @param tipHeight The height of the block the pass reads up to.
+ * @returns The lookup, or none when the pass has no nullifier to check.
  */
-const openingNullifierLookups = (
+const openingNullifierLookup = (
   wallet: CoreWallet,
   newGenerationNullifiers: ReadonlyArray<DustNullifier>,
-): ReadonlyArray<NullifierLookup> => {
-  const heldFrom = wallet.syncKind === 'projections' ? Number(wallet.progress.highestIndex) : 0;
-  const held = [...wallet.state.nullifiers.keys(), ...wallet.pendingDust.map(({ nullifier }) => nullifier)];
-  const lookups: ReadonlyArray<NullifierLookup> =
-    heldFrom === 0
-      ? [{ fromBlock: 0, nullifiers: [...newGenerationNullifiers, ...held] }]
-      : [
-          { fromBlock: 0, nullifiers: newGenerationNullifiers },
-          { fromBlock: heldFrom, nullifiers: held },
-        ];
-  return lookups.filter(({ nullifiers }) => nullifiers.length > 0);
+  tipHeight: number,
+): Option.Option<NullifierLookup> => {
+  const fromBlock = wallet.syncKind === 'projections' ? Math.min(Number(wallet.progress.highestIndex), tipHeight) : 0;
+  return pipe(
+    [
+      ...newGenerationNullifiers,
+      ...wallet.state.nullifiers.keys(),
+      ...wallet.pendingDust.map(({ nullifier }) => nullifier),
+    ],
+    nonEmpty,
+    Option.map((nullifiers) => ({ fromBlock, nullifiers })),
+  );
+};
+
+/**
+ * `records` with every record after the first of its transaction left out, in source order.
+ *
+ * @remarks
+ *   The indexer returns one record per matched nullifier, so a transaction that spends several of the nullifiers looked
+ *   up comes back once for each, and not necessarily next to each other. Its spends are resolved once.
+ */
+const firstRecordPerTransaction = (
+  records: ReadonlyArray<DustNullifierTransactionsSubscription>,
+): ReadonlyArray<DustNullifierTransactionsSubscription> => {
+  const firstIndexByTransaction = Arr.reduce(records, HashMap.empty<number, number>(), (firstIndexes, record, index) =>
+    HashMap.has(firstIndexes, record.transactionId)
+      ? firstIndexes
+      : HashMap.set(firstIndexes, record.transactionId, index),
+  );
+  return Arr.filter(records, (record, index) =>
+    Option.exists(HashMap.get(firstIndexByTransaction, record.transactionId), (first) => first === index),
+  );
 };
 
 const resolveNullifierSpends = (
-  initialLookups: ReadonlyArray<NullifierLookup>,
+  initialLookup: Option.Option<NullifierLookup>,
+  nullifierCount: number,
   initialNewUtxos: DustUtxoMap,
   pendingDust: Map<DustNullifier, Dust>,
   dustState: DustLocalState,
@@ -811,86 +846,78 @@ const resolveNullifierSpends = (
   Scope.Scope | SubscriptionClient
 > => {
   const maxCommitmentEndIndex = latestBlock.dustCommitmentEndIndex - 1;
-  const initialNullifierCount = initialLookups.reduce((count, { nullifiers }) => count + nullifiers.length, 0);
   const initialSpentUtxos: DustUtxoMap = HashMap.empty();
   const prefixLength = calculatePrefixLength(anonymityLevel, maxCommitmentEndIndex, NULLIFIER_LENGTH);
-  const runLookup = ({ fromBlock, nullifiers }: NullifierLookup) =>
-    pipe(
-      Arr.isNonEmptyReadonlyArray(nullifiers)
-        ? indexerSyncService.subscribeDustNullifierTransactions(nullifiers, latestBlock.height, prefixLength, fromBlock)
-        : Stream.empty,
-      Stream.runCollect,
-      Effect.map(Chunk.toArray),
-    );
   return pipe(
     Stream.unfoldEffect(
-      [initialLookups, initialNewUtxos, initialSpentUtxos] as const,
-      ([lookups, newUtxos, spentUtxos]) => {
-        if (lookups.every(({ nullifiers }) => nullifiers.length === 0)) {
-          return Effect.succeed(Option.none());
-        }
-        return Effect.gen(function* () {
-          // A transaction that spends nullifiers from more than one lookup comes back from each of them; its spends are
-          // resolved once.
-          const nullifierTransactions = pipe(
-            yield* Effect.forEach(lookups, runLookup),
-            Arr.flatten,
-            Arr.dedupeWith((a, b) => a.transactionId === b.transactionId),
-          );
+      [initialLookup, initialNewUtxos, initialSpentUtxos] as const,
+      ([lookup, newUtxos, spentUtxos]) =>
+        Option.match(lookup, {
+          onNone: () => Effect.succeed(Option.none()),
+          onSome: ({ fromBlock, nullifiers }) =>
+            Effect.gen(function* () {
+              const nullifierTransactions = yield* pipe(
+                indexerSyncService.subscribeDustNullifierTransactions(
+                  nullifiers,
+                  latestBlock.height,
+                  prefixLength,
+                  fromBlock,
+                ),
+                Stream.runCollect,
+                Effect.map((records) => firstRecordPerTransaction(Chunk.toArray(records))),
+              );
 
-          const dustUtxoUpdates = yield* createDustUtxoUpdates(
-            dustState,
-            matchedDustSpends(nullifierTransactions),
-            secretKey,
-            newUtxos,
-            pendingDust,
-            dustGenerationUpdates.generationDtimeUpdates,
-            ledgerParametersCodecs,
-          );
+              const dustUtxoUpdates = yield* createDustUtxoUpdates(
+                dustState,
+                matchedDustSpends(nullifierTransactions),
+                secretKey,
+                newUtxos,
+                pendingDust,
+                dustGenerationUpdates.generationDtimeUpdates,
+                ledgerParametersCodecs,
+              );
 
-          // report progress
-          const freshUtxos = dustUtxoUpdates.filter((u) => !u.isSpent);
-          if (freshUtxos.length > 0) {
-            const mtIndicesSum = freshUtxos.reduce((partialSum, a) => partialSum + a.qdo.mtIndex, 0n);
-            const generationEndIndex = latestBlock.dustGenerationEndIndex - 1;
-            const progress = nullifierPhaseProgress(
-              mtIndicesSum,
-              initialNullifierCount,
-              freshUtxos.length,
-              maxCommitmentEndIndex,
-            );
+              // report progress
+              const freshUtxos = dustUtxoUpdates.filter((u) => !u.isSpent);
+              if (freshUtxos.length > 0) {
+                const mtIndicesSum = freshUtxos.reduce((partialSum, a) => partialSum + a.qdo.mtIndex, 0n);
+                const generationEndIndex = latestBlock.dustGenerationEndIndex - 1;
+                const progress = nullifierPhaseProgress(
+                  mtIndicesSum,
+                  nullifierCount,
+                  freshUtxos.length,
+                  maxCommitmentEndIndex,
+                );
 
-            // This phase runs after the generation updates, so its term sits on top of a completed generation tree and
-            // the commitment work the wallet already had. `nullifierPhaseProgress` counts this phase from zero, so on
-            // an early iteration it can still be behind the credit report 2 gave for nullifiers the wallet arrived
-            // holding; the larger of the two is the one that is true.
-            yield* Effect.promise(() =>
-              emit.single(
-                ProgressUpdate({
-                  appliedIndex: nullifierPhaseAppliedIndex(progressBasis, generationEndIndex, progress),
+                // This phase runs after the generation updates, so its term sits on top of a completed generation tree
+                // and the commitment work the wallet already had. `nullifierPhaseProgress` counts this phase from zero,
+                // so on an early iteration it can still be behind the credit report 2 gave for nullifiers the wallet
+                // arrived holding; the larger of the two is the one that is true.
+                yield* Effect.promise(() =>
+                  emit.single(
+                    ProgressUpdate({
+                      appliedIndex: nullifierPhaseAppliedIndex(progressBasis, generationEndIndex, progress),
+                    }),
+                  ),
+                );
+              }
+
+              const { nextUtxos, nextSpentUtxos } = accumulateUtxoUpdates(dustUtxoUpdates, newUtxos, spentUtxos);
+              // Every coin this round found was created by a spend in one of the transactions it returned, so none can
+              // be spent below the lowest of their blocks. Starting there tells the indexer only that block's height,
+              // one this round's own request already returned a transaction from; the start never moves below the
+              // round before it, because every block the indexer returned is at or above that round's start.
+              const nextLookup = Option.zipWith(
+                nonEmpty(freshUtxos.map((u) => u.dustNullifier)),
+                nonEmpty(nullifierTransactions.map(({ blockHeight }) => blockHeight)),
+                (nextNullifiers, heights): NullifierLookup => ({
+                  fromBlock: Arr.min(heights, Order.number),
+                  nullifiers: nextNullifiers,
                 }),
-              ),
-            );
-          }
-
-          const { nextUtxos, nextSpentUtxos } = accumulateUtxoUpdates(dustUtxoUpdates, newUtxos, spentUtxos);
-          // Every coin this round found was created by one of the spends it matched, so none can be spent below the
-          // earliest of their blocks.
-          const nextLookups: ReadonlyArray<NullifierLookup> = pipe(
-            Arr.map(nullifierTransactions, ({ blockHeight }) => blockHeight),
-            Arr.match({
-              onEmpty: () => [],
-              onNonEmpty: (heights) => [
-                {
-                  fromBlock: Math.min(...heights),
-                  nullifiers: dustUtxoUpdates.filter((u) => !u.isSpent).map((u) => u.dustNullifier),
-                },
-              ],
+              );
+              return Option.some([{ nextUtxos, nextSpentUtxos }, [nextLookup, nextUtxos, nextSpentUtxos] as const]);
             }),
-          );
-          return Option.some([{ nextUtxos, nextSpentUtxos }, [nextLookups, nextUtxos, nextSpentUtxos] as const]);
-        });
-      },
+        }),
     ),
     Stream.runCollect,
     Effect.map(Chunk.toArray),
@@ -963,14 +990,18 @@ export const doEventlessSync = (
           lastSyncedGenerationIndex,
         );
 
-        const nullifierLookups = openingNullifierLookups(
+        const nullifierLookup = openingNullifierLookup(
           state,
           dustGenerationUpdates.newGenerations.map((n) => n.dustNullifier),
+          latestBlock.height,
         );
-        const allNullifiers = nullifierLookups.flatMap(({ nullifiers }) => nullifiers);
+        const nullifierCount = Option.match(nullifierLookup, {
+          onNone: () => 0,
+          onSome: ({ nullifiers }) => nullifiers.length,
+        });
 
         const highestRelevantIndex =
-          maxGeneratingTreeIndex + maxCommitmentTreeIndex + allNullifiers.length * maxCommitmentTreeIndex;
+          maxGeneratingTreeIndex + maxCommitmentTreeIndex + nullifierCount * maxCommitmentTreeIndex;
 
         // The generation tree is now synced to the chain's end index, so its term becomes the full
         // `maxGeneratingTreeIndex`. The commitment and nullifier terms are carried across untouched — this phase did
@@ -986,7 +1017,8 @@ export const doEventlessSync = (
 
         const newUtxos = DustUtxoMap.create(dustGenerationUpdates.newGenerations);
         const { nextUtxos: finalUtxos, nextSpentUtxos: finalSpentUtxos } = yield* resolveNullifierSpends(
-          nullifierLookups,
+          nullifierLookup,
+          nullifierCount,
           newUtxos,
           CoreWallet.pendingDustToMap(state.pendingDust),
           state.state,
@@ -1017,7 +1049,7 @@ export const doEventlessSync = (
         yield* Effect.promise(() =>
           emit.single(
             ProgressUpdate({
-              appliedIndex: maxGeneratingTreeIndex + commitmentWork + allNullifiers.length * maxCommitmentTreeIndex,
+              appliedIndex: maxGeneratingTreeIndex + commitmentWork + nullifierCount * maxCommitmentTreeIndex,
             }),
           ),
         );
@@ -1097,8 +1129,23 @@ export type IndexerSyncService = {
     latestBlock: BlockData,
   ) => Stream.Stream<DustGenerationsSubscription, WalletError, Scope.Scope | SubscriptionClient>;
   /**
-   * The transactions spending any of `dustNullifiers`, in blocks from `fromBlock` (default 0) up to `toBlock` (`null`
-   * for the tip). The indexer is asked by nullifier prefix of `prefixLength` hex characters.
+   * Streams the transactions that spend any of `dustNullifiers` within a range of blocks.
+   *
+   * @remarks
+   *   The indexer is asked by nullifier prefix, so it also returns other parties' transactions; only records whose full
+   *   nullifier is one of `dustNullifiers` are passed on.
+   * @example
+   *   ```ts
+   *   const spends = indexerSyncService.subscribeDustNullifierTransactions([nullifier], latestBlock.height, 4, 169_512);
+   *   const records = yield* pipe(spends, Stream.runCollect, Effect.map(Chunk.toArray));
+   *   ```;
+   *
+   * @param dustNullifiers The nullifiers whose spends are wanted.
+   * @param toBlock The height of the last block searched, inclusive; `null` searches up to the tip.
+   * @param prefixLength How many hex characters of each nullifier's 32-byte little-endian form the indexer is sent.
+   * @param fromBlock The height of the first block searched, inclusive; defaults to 0. Raise it only for nullifiers
+   *   known to be unspent below it, because a spend below it is not returned.
+   * @returns The matching transaction records, in the order the indexer serves them.
    */
   subscribeDustNullifierTransactions: (
     dustNullifiers: Arr.NonEmptyReadonlyArray<DustNullifier>,
