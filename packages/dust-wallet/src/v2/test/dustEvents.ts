@@ -14,7 +14,10 @@ import {
   type DustParameters,
   DustSecretKey,
   Event,
+  Intent,
   LedgerParameters,
+  Transaction,
+  UnshieldedOffer,
   type ProofErasedTransaction,
   type SignatureVerifyingKey,
   type UserAddress,
@@ -198,6 +201,105 @@ export const buildDustChain = (protocolVersion?: ProtocolVersion.ProtocolVersion
     const state = yield* simulator.getLatestState();
     const eventBytes = [...V9.getBlockEventsFrom(state, 0n)].map((event) => event.serialize());
     return { eventBytes, state, syncTime: DateOps.addSeconds(state.currentTime, 2) };
+  }).pipe(Effect.scoped, Effect.runPromise);
+
+/** A real Dust spend: the wallet that made it as it stood before, and the block that carries it. */
+export type DustSpend = {
+  /** The wallet holding one registered Dust coin, synced up to the block before the spend. */
+  readonly holding: CoreWallet;
+  /** The height of the block whose transaction spends the coin. */
+  readonly spendHeight: number;
+  /** The serialized dust events of that block, hex-encoded as the indexer serves them. */
+  readonly spendEventsHex: readonly string[];
+  /** The ledger parameters of the block, hex-encoded as the indexer serves them. */
+  readonly ledgerParametersHex: string;
+};
+
+/**
+ * Drives a real Dust spend: one Night reward, its registration, ten seconds of generation, then a Night transfer whose
+ * fee the Dust coin pays.
+ */
+export const buildDustSpend = (): Promise<DustSpend> =>
+  Effect.gen(function* () {
+    const simulator = yield* V9.Simulator.init({ networkId: NETWORK });
+    const secretKey = fixtureSecretKey();
+    const keystore = keystoreOf(dustSeed());
+    const verifyingKey = keystore.publicKey();
+
+    const variant = new V2Builder()
+      .withTransactionType<ProofErasedTransaction>()
+      .withCoinSelectionDefaults()
+      .withTransacting(Transacting.makeSimulatorTransactingCapability)
+      .withSync(makeSimulatorSyncService, makeSimulatorSyncCapability)
+      .withCoinsAndBalancesDefaults()
+      .withKeysDefaults()
+      .withStartAuxDefaults()
+      .withSerializationDefaults()
+      .withTransactionHistory(makeSimulatorTransactionHistoryService)
+      .build({
+        simulator,
+        networkId: NETWORK,
+        costParameters: { feeBlocksMargin: 5 },
+        txHistoryStorage: new InMemoryTransactionHistoryStorage(DustTransactionHistoryEntrySchema),
+        indexerClientConnection: { indexerHttpUrl: '' },
+      });
+
+    const initial = CoreWallet.initEmpty(dustParameters(), secretKey, NETWORK);
+    const stateRef = yield* SubscriptionRef.make(initial);
+    const running = yield* variant.start({
+      stateRef,
+      activationRange: ProtocolVersion.makeRange(
+        ProtocolVersion.MinSupportedVersion,
+        ProtocolVersion.MaxSupportedVersion,
+      ),
+    });
+    yield* running.startSyncInBackground(secretKey);
+
+    const syncedTo = (blockNumber: bigint) =>
+      Stream.runLast(stateRef.changes.pipe(Stream.find((wallet) => wallet.progress.appliedIndex >= blockNumber + 1n)));
+
+    yield* simulator.rewardNight(verifyingKey, 150_000_000_000_000n);
+    yield* syncedTo(1n);
+
+    const rewarded = yield* simulator.getLatestState();
+    const registeredAt = DateOps.addSeconds(rewarded.currentTime, 1);
+    const unsigned = yield* running.createDustGenerationTransaction(
+      registeredAt,
+      DateOps.addSeconds(registeredAt, 1),
+      nightWithMeta(rewarded, keystore.address()),
+      verifyingKey,
+      new DustAddress(initial.publicKey.publicKey),
+    );
+    const signed = yield* running.addDustGenerationSignature(
+      unsigned,
+      keystore.sign(unsigned.intents!.get(1)!.signatureData(1)),
+    );
+    yield* simulator.submitTransaction(signed.eraseProofs());
+    yield* syncedTo(2n);
+    const holding = yield* SubscriptionRef.get(stateRef);
+
+    yield* simulator.fastForward(10n);
+    const beforeSpend = yield* simulator.getLatestState();
+    const now = beforeSpend.currentTime;
+    const ttl = DateOps.addSeconds(now, 1);
+    const night = nightWithMeta(beforeSpend, keystore.address())[0];
+    const intent = Intent.new(ttl);
+    intent.guaranteedUnshieldedOffer = UnshieldedOffer.new(
+      [{ ...night, owner: verifyingKey }],
+      [{ type: NIGHT_TOKEN_TYPE, owner: keystore.address(), value: night.value }],
+      [],
+    );
+    const transfer = Transaction.fromParts(NETWORK, undefined, undefined, intent);
+    const { transaction: feePayment } = yield* running.balanceTransactions(secretKey, [transfer], ttl, now);
+    yield* simulator.submitTransaction(transfer.merge(feePayment).eraseProofs());
+
+    const spent = yield* simulator.getLatestState();
+    return {
+      holding,
+      spendHeight: Number(V9.getLastBlock(spent).number),
+      spendEventsHex: V9.getLastBlockEvents(spent).map((event) => Buffer.from(event.serialize()).toString('hex')),
+      ledgerParametersHex: Buffer.from(spent.ledger.parameters.serialize()).toString('hex'),
+    };
   }).pipe(Effect.scoped, Effect.runPromise);
 
 /** Deserializes a fresh, unconsumed instance of the fixture event at `index`. */
