@@ -68,9 +68,11 @@ class HttpQueryClientImpl implements Context.Tag.Service<QueryClient> {
             const statusCode = error.response?.status ?? 500;
             const message = error.response?.statusText ?? 'An unknown error occurred';
 
+            // A 4xx means the request itself is wrong, so asking again cannot succeed - except 429, which says the
+            // indexer is busy: like a server error, asking again later can succeed, so callers retry it the same way.
             resume(
               Effect.fail(
-                statusCode >= 400 && statusCode < 500
+                statusCode >= 400 && statusCode < 500 && statusCode !== 429
                   ? new ClientError({ message, cause: error })
                   : new ServerError({ message }),
               ),
