@@ -326,10 +326,10 @@ const HexedEvent: Schema.Schema<LedgerEvent, string> = pipe(
  * One event of a matched transaction, still encoded.
  *
  * @remarks
- *   The nullifier lookup this arrives through searches from block zero and matches on a nullifier _prefix_ — deliberately
- *   over-fetching, for anonymity — so most of what it returns belongs to other parties, and on a chain that has forked
- *   some of it belongs to the previous ledger version. Deserializing on arrival would let either of those fail the
- *   whole lookup, and with it every dust spend this wallet ever made. See {@link readEvent}.
+ *   The nullifier lookup this arrives through can search from block zero, and it matches on a nullifier _prefix_ —
+ *   deliberately over-fetching, for anonymity — so most of what it returns belongs to other parties, and on a chain
+ *   that has forked some of it belongs to the previous ledger version. Deserializing on arrival would let either of
+ *   those fail the whole lookup, and with it every dust spend this wallet ever made. See {@link readEvent}.
  */
 export const TransactionEvent = Schema.Struct({
   id: Schema.Number,
@@ -524,7 +524,7 @@ export const readEvent = (event: { readonly raw: string }): LedgerEvent => Schem
  *
  * @remarks
  *   For sources that over-deliver by design rather than by accident — the nullifier lookup matches on a nullifier
- *   _prefix_ and searches from block zero, so it returns other parties' transactions and, on a chain that has forked,
+ *   _prefix_ and can search from block zero, so it returns other parties' transactions and, on a chain that has forked,
  *   the previous ledger version's. An event this version cannot read is by construction not one of this wallet's own
  *   spends, so it is skipped rather than raised. Use {@link readEvent} wherever the variant has already claimed the
  *   event.
