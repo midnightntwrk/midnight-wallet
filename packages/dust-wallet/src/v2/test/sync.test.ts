@@ -19,13 +19,20 @@ import {
 } from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { DustAddress } from '@midnightntwrk/wallet-sdk-address-format';
-import { BlockHash, DustLedgerEvents, DustNullifierTransactions } from '@midnightntwrk/wallet-sdk-indexer-client';
+import {
+  BlockHash,
+  DustLedgerEvents,
+  DustNullifierTransactions,
+  TransactionBlockHeight,
+} from '@midnightntwrk/wallet-sdk-indexer-client';
 import type {
   BlockHashQuery,
   BlockHashQueryVariables,
   DustLedgerEventsSubscription,
   DustLedgerEventsSubscriptionVariables,
   DustNullifierTransactionsSubscriptionVariables,
+  TransactionBlockHeightQuery,
+  TransactionBlockHeightQueryVariables,
 } from '@midnightntwrk/wallet-sdk-indexer-client';
 import { QueryClient, SubscriptionClient } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
 import { type ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
@@ -667,6 +674,43 @@ describe('V2 projections nullifier subscription', () => {
       );
 
     expect(recorded.value?.fromBlock).toBe(0);
+  });
+
+  describe('transaction block height', () => {
+    const service = makeIndexerSyncService({
+      indexerClientConnection: {
+        indexerHttpUrl: 'http://localhost:8088/api/v4/graphql',
+        indexerWsUrl: 'ws://localhost:8088/api/v4/graphql/ws',
+      },
+      networkId,
+    });
+
+    const heightServing = (
+      transactions: TransactionBlockHeightQuery['transactions'],
+      recorded: TransactionBlockHeightQueryVariables[],
+    ) => {
+      expect(service.transactionBlockHeight).toBeDefined();
+      return service.transactionBlockHeight!('41'.repeat(32)).pipe(
+        Effect.provideService(TransactionBlockHeight.tag, (variables: TransactionBlockHeightQueryVariables) => {
+          recorded.push(variables);
+          return Effect.succeed({ transactions });
+        }),
+        Effect.provide(service.queryClient()),
+        Effect.scoped,
+        Effect.runPromise,
+      );
+    };
+
+    it('should ask the indexer for the transaction by its hash and return the height of its block', async () => {
+      const recorded: TransactionBlockHeightQueryVariables[] = [];
+
+      expect(await heightServing([{ block: { height: 120_000 } }], recorded)).toEqual(Option.some(120_000));
+      expect(recorded).toEqual([{ transactionHash: '41'.repeat(32) }]);
+    });
+
+    it('should return none when the indexer has no transaction with that hash, so the caller falls back to a safe start', async () => {
+      expect(await heightServing([], [])).toEqual(Option.none());
+    });
   });
 
   it("drops a foreign malformed transaction without letting it break this wallet's sync", async () => {
@@ -1484,13 +1528,15 @@ describe('V2 projections nullifier scan range', () => {
   /**
    * A chain at `height` whose trees end just past the wallet's, where nothing is spent: every lookup comes back empty,
    * so a pass makes one round of lookups and stops. A lookup that starts above the block it ends at is not a range the
-   * indexer can serve, and fails the pass.
+   * indexer can serve, and fails the pass. A pass that looks up a transaction's block height fails unless
+   * `transactionBlockHeight` is given.
    */
   const unspentChain = (
     recorded: NullifierQuery[],
     generations: readonly DustGenerationsSubscription[],
     treeSize: number,
     height: number = chainHeight,
+    transactionBlockHeight: IndexerSyncService['transactionBlockHeight'] = notCalled('transactionBlockHeight'),
   ): IndexerSyncService => ({
     blockData: () =>
       Effect.succeed({
@@ -1517,6 +1563,7 @@ describe('V2 projections nullifier scan range', () => {
     connectionLayer: notCalled('connectionLayer'),
     subscribeWallet: notCalled('subscribeWallet'),
     queryClient: notCalled('queryClient'),
+    transactionBlockHeight,
   });
 
   /** Runs one projections pass on `wallet` and returns the nullifier lookups it made, lowest `fromBlock` first. */
@@ -1594,6 +1641,59 @@ describe('V2 projections nullifier scan range', () => {
     expect(await nullifierQueriesOfPass(holdingWallet('events'), [newRegistration])).toEqual([
       { nullifiers: [newRegistrationNullifier(), held.dustNullifier], fromBlock: 0 },
     ]);
+  });
+
+  describe('a wallet holding no Dust yet', () => {
+    const registrationAt = (index: number, backingNight: string, transactionHash: string) => ({
+      ...newRegistration,
+      commitmentMtIndex: index,
+      generationMtIndex: index,
+      backingNight,
+      transactionHash,
+    });
+    // Served out of index order, with the lowest index in the lower block, so the start cannot come from whichever
+    // registration the indexer happened to serve first.
+    const earliest = registrationAt(0, '31'.repeat(32), '41'.repeat(32));
+    const later = registrationAt(1, '32'.repeat(32), '42'.repeat(32));
+    const registrations = [later, earliest];
+    const earliestHeight = 120_000;
+    const heights = new Map([
+      [earliest.transactionHash, earliestHeight],
+      [later.transactionHash, earliestHeight + 30_000],
+    ]);
+    const registrationNullifiers = DustGenerationsSyncUpdate.create(
+      registrations,
+      secretKey,
+      PublicKey.fromSecretKey(secretKey),
+      -1n,
+    ).newGenerations.map(({ dustNullifier }) => dustNullifier);
+
+    it('should look for spends of its new generations from the block of the earliest of them, because no generation can be spent before the block that created it', async () => {
+      const recorded: NullifierQuery[] = [];
+      const asked: string[] = [];
+
+      await runPass(
+        CoreWallet.initEmpty(dustParameters, secretKey, networkId),
+        unspentChain(recorded, registrations, 0, chainHeight, (transactionHash) => {
+          asked.push(transactionHash);
+          return Effect.succeed(Option.fromNullable(heights.get(transactionHash)));
+        }),
+      );
+
+      expect(asked).toEqual([earliest.transactionHash]);
+      expect(recorded).toEqual([{ nullifiers: registrationNullifiers, fromBlock: earliestHeight }]);
+    });
+
+    it('should look for spends of its new generations from block 0 when the indexer has no transaction for the earliest of them, because then no later block is known to be safe', async () => {
+      const recorded: NullifierQuery[] = [];
+
+      await runPass(
+        CoreWallet.initEmpty(dustParameters, secretKey, networkId),
+        unspentChain(recorded, registrations, 0, chainHeight, () => Effect.succeed(Option.none())),
+      );
+
+      expect(recorded).toEqual([{ nullifiers: registrationNullifiers, fromBlock: 0 }]);
+    });
   });
 
   describe('after a spend', () => {

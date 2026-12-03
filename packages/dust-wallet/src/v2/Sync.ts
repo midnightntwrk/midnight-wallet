@@ -1159,6 +1159,23 @@ export type IndexerSyncService = {
   ) => Effect.Effect<CollapsedMerkleTree, WalletError, Scope.Scope | QueryClient>;
   queryClient: () => Layer.Layer<QueryClient, WalletError, Scope.Scope>;
   blockData: (height?: number) => Effect.Effect<BlockData, WalletError, Scope.Scope | QueryClient>;
+  /**
+   * Looks up the height of the block holding a transaction.
+   *
+   * @remarks
+   *   Optional: a projections pass uses it to start a wallet's first nullifier lookup at the block of its earliest Dust
+   *   generation. An implementation without it stays correct; that lookup then starts at block 0.
+   * @example
+   *   ```ts
+   *   const height = yield* indexerSyncService.transactionBlockHeight?.(generation.transactionHash);
+   *   ```;
+   *
+   * @param transactionHash The hex-encoded hash of the transaction.
+   * @returns The block's height, or none when the indexer has no transaction with that hash.
+   */
+  transactionBlockHeight?: (
+    transactionHash: string,
+  ) => Effect.Effect<Option.Option<number>, WalletError, Scope.Scope | QueryClient>;
 };
 
 export const makeIndexerSyncService = (config: DefaultSyncConfiguration): IndexerSyncService => {
