@@ -160,11 +160,13 @@ export const makeDefaultV2SerializationCapability = (): SerializationCapability<
 
           const withStoredExtras = (wallet: CoreWallet): CoreWallet =>
             SnapshotFormat.withUnknownFields(
-              {
-                ...wallet,
-                ...(snapshot.bookings !== undefined ? { bookings: snapshot.bookings } : {}),
-                ...(snapshot.historyBacklog !== undefined ? { historyBacklog: snapshot.historyBacklog } : {}),
-              },
+              CoreWallet.addToHistoryBacklog(
+                {
+                  ...wallet,
+                  ...(snapshot.bookings !== undefined ? { bookings: snapshot.bookings } : {}),
+                },
+                snapshot.historyBacklog ?? [],
+              ),
               unknownFields,
             );
 

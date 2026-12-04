@@ -322,9 +322,7 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
         service.getTransactionDetails(item.hash),
         Effect.flatMap((metadata) => service.put(item, metadata)),
         Effect.zipRight(
-          SubscriptionRef.update(this.#context.stateRef, (state) =>
-            CoreWallet.dropFromHistoryBacklog(state, item.hash),
-          ),
+          SubscriptionRef.update(this.#context.stateRef, (state) => CoreWallet.dropFromHistoryBacklog(state, item)),
         ),
       ),
     );

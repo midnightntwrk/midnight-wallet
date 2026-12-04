@@ -168,11 +168,13 @@ export const makeDefaultV1SerializationCapability = (): SerializationCapability<
             ),
             Either.map((wallet: CoreWallet) =>
               SnapshotFormat.withUnknownFields(
-                {
-                  ...wallet,
-                  ...(snapshot.bookings !== undefined ? { bookings: snapshot.bookings } : {}),
-                  ...(snapshot.historyBacklog !== undefined ? { historyBacklog: snapshot.historyBacklog } : {}),
-                },
+                CoreWallet.addToHistoryBacklog(
+                  {
+                    ...wallet,
+                    ...(snapshot.bookings !== undefined ? { bookings: snapshot.bookings } : {}),
+                  },
+                  snapshot.historyBacklog ?? [],
+                ),
                 unknownFields,
               ),
             ),
