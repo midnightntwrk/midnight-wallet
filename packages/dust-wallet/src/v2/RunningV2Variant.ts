@@ -342,34 +342,39 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
             ),
           ),
           Stream.mapEffect((update) =>
-            SubscriptionRef.modifyEffect(this.#context.stateRef, (state) =>
-              Effect.try({
-                try: () => {
-                  const [newState, { changes, protocolVersion }] = this.#v2Context.syncCapability.applyUpdate(
-                    state,
-                    update,
-                    this.#context.activationRange,
-                  );
-                  const items = changes.map((change) => backlogItemOf(change, protocolVersion));
-                  // Each change goes on the backlog in the update that applies it, so a snapshot of this state is never
-                  // ahead of its history.
-                  return [items, CoreWallet.addToHistoryBacklog(newState, items)] as const;
-                },
-                catch: (err) =>
-                  new OtherWalletError({
-                    message: 'Error while applying sync update',
-                    cause: err,
-                  }),
-              }),
-            ).pipe(
-              Effect.flatMap((items) =>
-                // Skip the tx-history fork entirely when there are no changes.
-                // Forking unconditionally allocates a fiber per apply call (one
-                // for every batch the sync emits, even the all-progress ones),
-                // which adds up fast during catch-up.
-                items.length === 0 ? Effect.void : Effect.forkScoped(this.#writeAll(items)),
+            // Applying an update and forking the fiber that writes its entries happen as one step: a stop between the
+            // two leaves the changes on the backlog, which the next start writes.
+            Effect.uninterruptibleMask((restore) =>
+              SubscriptionRef.modifyEffect(this.#context.stateRef, (state) =>
+                Effect.try({
+                  try: () => {
+                    const [newState, { changes, protocolVersion }] = this.#v2Context.syncCapability.applyUpdate(
+                      state,
+                      update,
+                      this.#context.activationRange,
+                    );
+                    const items = changes.map((change) => backlogItemOf(change, protocolVersion));
+                    // Each change goes on the backlog in the update that applies it, so a snapshot of this state is
+                    // never ahead of its history.
+                    return [items, CoreWallet.addToHistoryBacklog(newState, items)] as const;
+                  },
+                  catch: (err) =>
+                    new OtherWalletError({
+                      message: 'Error while applying sync update',
+                      cause: err,
+                    }),
+                }),
+              ).pipe(
+                Effect.flatMap((items) =>
+                  // Skip the tx-history fork entirely when there are no changes.
+                  // Forking unconditionally allocates a fiber per apply call (one
+                  // for every batch the sync emits, even the all-progress ones),
+                  // which adds up fast during catch-up. The forked writes stay interruptible, so a stop still cuts
+                  // them off; one cut off leaves its change on the backlog.
+                  items.length === 0 ? Effect.void : Effect.forkScoped(restore(this.#writeAll(items))),
+                ),
+                Effect.provideService(Scope.Scope, this.#scope),
               ),
-              Effect.provideService(Scope.Scope, this.#scope),
             ),
           ),
           Stream.tapError((error) => Console.error(error)),
@@ -411,9 +416,7 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
         service.getTransactionDetails(item.hash),
         Effect.flatMap((metadata) => service.put(item, metadata)),
         Effect.zipRight(
-          SubscriptionRef.update(this.#context.stateRef, (state) =>
-            CoreWallet.dropFromHistoryBacklog(state, item.hash),
-          ),
+          SubscriptionRef.update(this.#context.stateRef, (state) => CoreWallet.dropFromHistoryBacklog(state, item)),
         ),
       ),
     );
@@ -443,6 +446,11 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
           : Effect.void,
       ),
       Effect.retry({ schedule: recordRetrySchedule, while: isRetryable }),
+      Effect.onInterrupt(() =>
+        Effect.logWarning(
+          `Dust tx-history section for ${hash} not recorded when the wallet stopped; it stays on the backlog for the next start`,
+        ),
+      ),
       Effect.catchAllCause((cause) =>
         // A failure waiting cannot fix, or a defect. Surface it as a structured error carrying the tx hash.
         Effect.logError(

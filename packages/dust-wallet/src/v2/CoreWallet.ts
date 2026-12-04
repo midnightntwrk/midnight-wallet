@@ -26,8 +26,8 @@ import {
   updatedValue,
 } from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion, type SnapshotFormat, SyncProgress } from '@midnightntwrk/wallet-sdk-abstractions';
-import { Array as Arr, HashMap, Option, pipe, type Schema } from 'effect';
-import { type DustSectionSchema } from '../types/DustWalletTypes.js';
+import { Array as Arr, HashMap, Option, pipe, Schema } from 'effect';
+import { DustSectionSchema } from '../types/DustWalletTypes.js';
 import { type Dust, type PendingDust } from './types/Dust.js';
 import { type CoinWithValue } from './CoinsAndBalances.js';
 import { type NetworkId, type UnprovenDustSpend } from './types/ledger.js';
@@ -63,6 +63,11 @@ export type HistoryBacklogItem = Readonly<{
   protocolVersion: number;
   section: Schema.Schema.Type<typeof DustSectionSchema>;
 }>;
+
+/** Two backlog items are equal when they record the same section of the same transaction, applied by the same ledger. */
+const historyBacklogItemEquals = Schema.equivalence(
+  Schema.Struct({ hash: Schema.String, protocolVersion: Schema.Number, section: DustSectionSchema }),
+);
 
 /** Sets `historyBacklog`, leaving the field out altogether when it is empty: absent means the history has caught up. */
 const withHistoryBacklog = (wallet: CoreWallet, historyBacklog: readonly HistoryBacklogItem[]): CoreWallet => {
@@ -442,14 +447,22 @@ export const CoreWallet = {
   /**
    * Drops a change from the history backlog once its entry is written.
    *
+   * Only the first item equal to the written one (same hash, protocol version and section) is dropped. A transaction
+   * whose changes arrive in more than one update has one item per update, and each stays on the backlog until its own
+   * entry is written, so no section of it is lost.
+   *
    * @param wallet The wallet carrying the backlog.
-   * @param hash The transaction whose entry was written.
-   * @returns The wallet without that transaction on its backlog; the field is left out once the backlog is empty.
+   * @param written The item whose entry was written.
+   * @returns The wallet without that item on its backlog; the field is left out once the backlog is empty.
    */
-  dropFromHistoryBacklog(wallet: CoreWallet, hash: string): CoreWallet {
-    return withHistoryBacklog(
-      wallet,
-      (wallet.historyBacklog ?? []).filter((item) => item.hash !== hash),
+  dropFromHistoryBacklog(wallet: CoreWallet, written: HistoryBacklogItem): CoreWallet {
+    const backlog = wallet.historyBacklog ?? [];
+    return pipe(
+      Arr.findFirstIndex(backlog, (item) => historyBacklogItemEquals(item, written)),
+      Option.match({
+        onNone: () => wallet,
+        onSome: (index) => withHistoryBacklog(wallet, Arr.remove(backlog, index)),
+      }),
     );
   },
 
