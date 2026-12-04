@@ -49,7 +49,11 @@ import {
   type TransactionDetails,
   type TransactionHistoryService,
 } from '../TransactionHistory.js';
-import { TransactionHistoryError, TransactionLookupRefusedError } from '../WalletError.js';
+import {
+  BlocklessFinalizedEntryError,
+  TransactionHistoryError,
+  TransactionLookupRefusedError,
+} from '../WalletError.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -77,8 +81,11 @@ type Storage = InMemoryTransactionHistoryStorage<
 
 type Entry = Awaited<ReturnType<Storage['getAll']>>[number];
 
-/** What the indexer does when asked for a transaction's details. */
-type IndexerAnswer = 'answers' | 'not yet indexed' | 'refuses';
+/**
+ * What the indexer does when asked for a transaction's details. `'blockless'` is the answer for an entry known to be
+ * finalized whose block was never recorded, which no later answer can add.
+ */
+type IndexerAnswer = 'answers' | 'not yet indexed' | 'refuses' | 'blockless';
 
 /** How the indexer answers for `hash` at `nowMillis` on the (test) clock. */
 type Indexer = (hash: string, nowMillis: number) => IndexerAnswer;
@@ -97,6 +104,19 @@ const answersOnly =
 
 /** An indexer that refuses every query outright, as it does a 4xx or GraphQL error: waiting cannot change that. */
 const refusesAll: Indexer = () => 'refuses';
+
+/** An indexer whose every answer is a finalized entry with no block: waiting cannot change that either. */
+const blocklessForAll: Indexer = () => 'blockless';
+
+/** An indexer that answers the first lookup it is asked, and no lookup after it within the test. */
+const answersFirstLookupOnly = (): Indexer => {
+  // Test setup: the indexer is a plain function of the lookup, so the lookups it has seen are counted outside the Effect.
+  const asked: string[] = [];
+  return (hash) => {
+    asked.push(hash);
+    return asked.length === 1 ? 'answers' : 'not yet indexed';
+  };
+};
 
 /** One indexer lookup: which transaction, and when on the (test) clock. */
 type Lookup = { readonly hash: string; readonly atMillis: number };
@@ -126,6 +146,14 @@ const historyServiceOf = (
           Match.when('refuses', () =>
             Effect.fail(
               new TransactionLookupRefusedError({ message: `The transaction metadata query for ${hash} was refused` }),
+            ),
+          ),
+          Match.when('blockless', () =>
+            Effect.fail(
+              new BlocklessFinalizedEntryError({
+                message: `Transaction ${hash} is finalized but records no block`,
+                hash,
+              }),
             ),
           ),
           Match.exhaustive,
@@ -167,6 +195,43 @@ const backlogOf = (wallet: CoreWallet): readonly HistoryBacklogItem[] => wallet.
 
 const backlogHashesOf = (wallet: CoreWallet): readonly string[] => backlogOf(wallet).map(({ hash }) => hash);
 
+/** The state ref a variant is handed, made from the one the test observes. */
+type StateRefView = (
+  stateRef: SubscriptionRef.SubscriptionRef<CoreWallet>,
+) => Effect.Effect<SubscriptionRef.SubscriptionRef<CoreWallet>>;
+
+/**
+ * `stateRef`, with the fiber that first changes the state interrupted the moment its change is made: a sync pass
+ * stopped right after it applies an update, before it does anything else.
+ */
+const interruptingTheFirstChange: StateRefView = (stateRef) =>
+  Ref.make(false).pipe(
+    Effect.map(
+      (changed) =>
+        new Proxy(stateRef, {
+          get: (target, property): unknown =>
+            property === 'modifyEffect'
+              ? <B, E, R>(f: (wallet: CoreWallet) => Effect.Effect<readonly [B, CoreWallet], E, R>) =>
+                  target.modifyEffect(f).pipe(
+                    Effect.tap(() =>
+                      Ref.getAndSet(changed, true).pipe(
+                        Effect.flatMap((alreadyChanged) =>
+                          alreadyChanged
+                            ? Effect.void
+                            : // An interrupt signal, as a stop sends one: it lands at the fiber's next interruptible step.
+                              Effect.withFiberRuntime<void>((fiber) => {
+                                fiber.unsafeInterruptAsFork(fiber.id());
+                                return Effect.void;
+                              }),
+                        ),
+                      ),
+                    ),
+                  )
+              : Reflect.get(target, property, target),
+        }),
+    ),
+  );
+
 /**
  * A V2 variant syncing `batches` from a wallet whose snapshot carried `backlog`, its history going through `service`.
  * Each applied update yields a new state object.
@@ -177,6 +242,7 @@ const makeVariant = (
   service: TransactionHistoryService,
   changeFor: (source: string) => DustStateChanges = changeOf,
   backlog: readonly HistoryBacklogItem[] = [],
+  stateRefSeenByVariant: StateRefView = Effect.succeed,
 ) =>
   Effect.gen(function* () {
     const syncCapability: SyncCapability<CoreWallet, FakeSyncUpdate, ChangesResult> = {
@@ -192,7 +258,7 @@ const makeVariant = (
     const variant = new RunningV2Variant(
       scope,
       {
-        stateRef,
+        stateRef: yield* stateRefSeenByVariant(stateRef),
         activationRange: ProtocolVersion.makeRange(
           ProtocolVersion.MinSupportedVersion,
           ProtocolVersion.MaxSupportedVersion,
@@ -230,6 +296,8 @@ type Run = {
   readonly changeFor?: (source: string) => DustStateChanges;
   /** The storage the wallet writes through; `storage` itself unless a test fails some of its calls. */
   readonly storageSeenByWallet?: (storage: Storage) => DustHistoryStorage;
+  /** The state ref the variant is handed; the one the test observes unless a test interferes with it. */
+  readonly stateRefSeenByVariant?: StateRefView;
 };
 
 /** What a snapshot taken at one state change would be saved with, beside the hashes the history held then. */
@@ -239,7 +307,8 @@ type LogLine = { readonly level: string; readonly message: string };
 
 /**
  * Runs a V2 variant over `batches` against `storage`, recording the backlog and the history at each state change, every
- * indexer lookup and every log line, and lets `settleFor` pass on the test clock.
+ * indexer lookup and every log line, and lets `settleFor` pass on the test clock. Lines logged while the wallet runs
+ * come back as `logs`; those its stop logs, as `logsOfTheStop`.
  */
 const runVariant = ({
   storage,
@@ -250,6 +319,7 @@ const runVariant = ({
   syncRuns = 1,
   changeFor,
   storageSeenByWallet,
+  stateRefSeenByVariant,
 }: Run) => {
   // Test setup: the logger is called synchronously, so its lines are collected outside the Effect.
   const logs: LogLine[] = [];
@@ -269,6 +339,7 @@ const runVariant = ({
       historyServiceOf(storageSeenByWallet?.(storage) ?? storage, indexer, lookups),
       changeFor,
       backlog,
+      stateRefSeenByVariant,
     );
 
     // The history is read after the state change is seen, so it can only hold more than it did at that moment.
@@ -303,10 +374,12 @@ const runVariant = ({
       lookups: yield* Ref.get(lookups),
     };
 
+    // Everything logged from here on is logged by the stop.
+    const loggedBeforeStop = logs.length;
     yield* Fiber.interrupt(syncing);
     yield* Fiber.interrupt(watcher);
     yield* Scope.close(scope, Exit.void);
-    return { ...observed, logs: [...logs] };
+    return { ...observed, logs: logs.slice(0, loggedBeforeStop), logsOfTheStop: logs.slice(loggedBeforeStop) };
   }).pipe(
     Effect.provide(Layer.merge(TestContext.TestContext, Logger.replace(Logger.defaultLogger, recordingLogger))),
     Effect.runPromise,
@@ -498,32 +571,112 @@ describe('RunningV2Variant history backlog', () => {
   });
 
   it('should try a lookup the indexer cannot answer yet again about a minute later, keeping the change on the backlog meanwhile', async () => {
+    const waiting = 'cc'.repeat(32);
     const result = await runVariant({
       storage: emptyStorage(),
-      batches: [['tx']],
+      batches: [[waiting]],
       indexer: answersFrom(Duration.days(1)),
       // A minute with jitter is 48 to 72 seconds.
       settleFor: Duration.seconds(73),
     });
 
-    const times = result.lookups.filter(({ hash }) => hash === 'tx').map(({ atMillis }) => atMillis);
+    const times = result.lookups.filter(({ hash }) => hash === waiting).map(({ atMillis }) => atMillis);
     expect(times).toHaveLength(2);
     expect(times[1] - times[0]).toBeGreaterThanOrEqual(47_000);
-    expect(result.backlog).toEqual([backlogItem('tx')]);
+    expect(result.backlog).toEqual([backlogItem(waiting)]);
+    // One warning per failed lookup, each naming the transaction it is trying again for.
+    expect(result.logs.filter(({ level, message }) => level === 'WARN' && message.includes(waiting))).toHaveLength(
+      times.length,
+    );
   });
 
   it('should look a transaction up once when its lookup is refused, and keep it on the backlog for the next start', async () => {
+    const refused = 'aa'.repeat(32);
+    const result = await runVariant({
+      storage: emptyStorage(),
+      batches: [[refused]],
+      indexer: refusesAll,
+      settleFor: Duration.hours(1),
+    });
+
+    expect(result.lookups.filter(({ hash }) => hash === refused)).toHaveLength(1);
+    expect(result.backlog).toEqual([backlogItem(refused)]);
+    expect(entryOf(result.entries, refused)).toBeUndefined();
+    // The error names the transaction, so a backlog that never empties can be traced to the lookup refused for it.
+    expect(result.logs.some(({ level, message }) => level === 'ERROR' && message.includes(refused))).toBe(true);
+  });
+
+  it('should look a transaction up once when the indexer answers with no block for it, and keep it on the backlog, because waiting cannot add the block', async () => {
     const result = await runVariant({
       storage: emptyStorage(),
       batches: [['tx']],
-      indexer: refusesAll,
+      indexer: blocklessForAll,
       settleFor: Duration.hours(1),
     });
 
     expect(result.lookups.filter(({ hash }) => hash === 'tx')).toHaveLength(1);
     expect(result.backlog).toEqual([backlogItem('tx')]);
     expect(entryOf(result.entries, 'tx')).toBeUndefined();
-    expect(result.logs.some(({ level, message }) => level === 'ERROR' && message.includes('tx'))).toBe(true);
+  });
+
+  it('should keep a second backlog item for the same transaction until its own entry is written, so a transaction split across two updates loses no section', async () => {
+    // One transaction whose dust events arrive in two updates: the first carries the UTxO it received, the second the
+    // one it spent, so each update puts its own section of `tx` on the backlog.
+    const received = { receivedUtxos: [utxoOf(10n, 3n)], spentUtxos: [] };
+    const spent = { receivedUtxos: [], spentUtxos: [utxoOf(4n, 1n)] };
+    const changeFor = (label: string): DustStateChanges =>
+      label === 'tx received'
+        ? { source: 'tx', receivedUtxos: [qualifiedOutputOf(10n, 3n)], spentUtxos: [] }
+        : { source: 'tx', receivedUtxos: [], spentUtxos: [qualifiedOutputOf(4n, 1n)] };
+
+    const result = await runVariant({
+      storage: emptyStorage(),
+      batches: [['tx received'], ['tx spent']],
+      indexer: answersFirstLookupOnly(),
+      settleFor: Duration.minutes(5),
+      changeFor,
+    });
+
+    // One section is written; the other is still owed, so it is still on the backlog.
+    const written = entryOf(result.entries, 'tx')?.dust;
+    expect(written === undefined ? [] : [written]).toHaveLength(1);
+    expect(result.backlog).toHaveLength(1);
+    expect([received, spent]).toContainEqual(result.backlog[0]?.section);
+    expect(result.backlog[0]?.section).not.toEqual(written);
+    expect(result.backlog[0]?.hash).toBe('tx');
+  });
+
+  it('should start the writes of every update it applies, even when the sync pass is interrupted right after applying it', async () => {
+    const result = await runVariant({
+      storage: emptyStorage(),
+      batches: [['tx'], ['tx-after-the-stop']],
+      indexer: answersFrom(Duration.zero),
+      settleFor: Duration.hours(1),
+      stateRefSeenByVariant: interruptingTheFirstChange,
+    });
+
+    // The pass stopped right after applying the first update: the second was never applied.
+    expect(result.lookups.map(({ hash }) => hash)).not.toContain('tx-after-the-stop');
+    expect(entryOf(result.entries, 'tx')?.lifecycle).toEqual(finalizedLifecycle);
+    expect(result.backlog).toEqual([]);
+  });
+
+  it('should log each write a stop interrupts, naming its transaction', async () => {
+    const owed = ['dd'.repeat(32), 'ee'.repeat(32)];
+    const result = await runVariant({
+      storage: emptyStorage(),
+      batches: [owed],
+      indexer: answersFrom(Duration.days(1)),
+      settleFor: Duration.seconds(1),
+    });
+
+    // Both writes are still waiting to try again when the wallet stops, and both stay on the backlog.
+    expect(result.backlog.map(({ hash }) => hash)).toEqual(owed);
+    owed.forEach((hash) =>
+      expect(
+        result.logsOfTheStop.filter(({ level, message }) => level === 'WARN' && message.includes(hash)),
+      ).toHaveLength(1),
+    );
   });
 
   it('should keep a change on the backlog while its entry cannot be written, and drop it once a write succeeds', async () => {

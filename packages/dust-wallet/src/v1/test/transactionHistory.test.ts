@@ -131,10 +131,65 @@ describe('makeDefaultTransactionHistoryService.getTransactionDetails (dust)', ()
         if (Option.isSome(failure)) {
           // Its own tag, so a caller's retry policy cannot mistake it for a failure that clears by waiting.
           expect(failure.value).toBeInstanceOf(TransactionLookupRefusedError);
-          expect(failure.value).toMatchObject({ cause: clientError });
+          // The client error itself, so its status and message reach whoever logs the refusal.
+          expect(failure.value instanceof TransactionLookupRefusedError && failure.value.cause).toBe(clientError);
         }
       }
     }
+  });
+
+  it('should refuse the lookup when the indexer URL is invalid, because waiting cannot fix it', async () => {
+    const service = makeDefaultTransactionHistoryService(
+      { ...config, indexerClientConnection: { indexerHttpUrl: 'ftp://x' } },
+      () => undefined,
+    );
+
+    const program = Effect.gen(function* () {
+      const callCount = yield* Ref.make(0);
+      const fakeQuery = () => Ref.update(callCount, (n) => n + 1).pipe(Effect.as(populatedResponse));
+      const exit = yield* service
+        .getTransactionDetails(hash)
+        .pipe(Effect.provideService(TransactionHistoryDetail.tag, fakeQuery), Effect.exit);
+      return { exit, calls: yield* Ref.get(callCount), atMillis: yield* Clock.currentTimeMillis };
+    });
+
+    const result = await runToExit(program);
+
+    expect(Exit.isSuccess(result)).toBe(true);
+    if (Exit.isSuccess(result)) {
+      const { exit, calls, atMillis } = result.value;
+      // Refused before any query is sent, and at once: no part of the retry window is spent on it.
+      expect(calls).toBe(0);
+      expect(atMillis).toBe(0);
+      expect(failureOf(exit)).toBeInstanceOf(TransactionLookupRefusedError);
+    }
+  });
+
+  it('should keep trying a lookup the indexer cannot answer for about two minutes by default, then fail it as one to try again later', async () => {
+    const { transactionDetailsRetryWindow: _, ...defaultConfig } = config;
+    const service = makeDefaultTransactionHistoryService(defaultConfig, () => undefined);
+
+    const observed = await Effect.gen(function* () {
+      const fiber = yield* (
+        service
+          .getTransactionDetails(hash)
+          // The indexer never ingests the transaction.
+          .pipe(
+            Effect.provideService(TransactionHistoryDetail.tag, () => Effect.succeed(emptyResponse)),
+            Effect.fork,
+          )
+      );
+      yield* TestClock.adjust(Duration.seconds(110));
+      const at110s = yield* Fiber.poll(fiber);
+      yield* TestClock.adjust(Duration.seconds(25));
+      const at135s = yield* Fiber.poll(fiber);
+      return { at110s, at135s };
+    }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
+
+    // Still trying at 110 s, inside the two-minute window; given up by 135 s, past it and its last jittered delay.
+    expect(Option.isNone(observed.at110s)).toBe(true);
+    const failure = Option.map(observed.at135s, failureOf);
+    expect(Option.getOrUndefined(failure)).toBeInstanceOf(TransactionHistoryError);
   });
 
   it('retries a server error (indexer down, unreachable or 5xx) within the window, since it can clear by waiting', async () => {

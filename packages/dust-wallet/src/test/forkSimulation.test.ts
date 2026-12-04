@@ -52,12 +52,12 @@ import {
   Event as V9Event,
 } from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { Deferred, Effect, Option, Queue, Stream } from 'effect';
+import { Deferred, Effect, Option, Queue, Ref, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { CoreWallet as V1CoreWallet } from '../v1/CoreWallet.js';
 import { V1Tag } from '../v1/RunningV1Variant.js';
 import { DUST_EVENT_COUNT, buildDustChain, dustSeed, freshWallet as freshV1Wallet } from '../v1/test/dustEvents.js';
-import { CoreWallet as V2CoreWallet } from '../v2/CoreWallet.js';
+import { CoreWallet as V2CoreWallet, type HistoryBacklogItem as V2HistoryBacklogItem } from '../v2/CoreWallet.js';
 import { V2Tag } from '../v2/RunningV2Variant.js';
 import { dustParameters as v9DustParameters, freshWallet as freshV2Wallet } from '../v2/test/dustEvents.js';
 import { type TimelineEvent, numberedFrom, reframeAsV9 } from './forkReplay.js';
@@ -381,6 +381,72 @@ describe('a dust wallet crossing a hard fork', () => {
         expect(commitmentTreeRoot(v2State.state)).toBe(commitmentTreeRoot(expected));
         expect(balanceAt(v2State.state, chain.syncTime)).toBe(balanceAt(expected, chain.syncTime));
         expect(v2State.state.progress.appliedIndex).toBe(BigInt(replayEndId));
+      }).pipe(Effect.scoped, Effect.runPromise),
+    60_000,
+  );
+
+  it(
+    'should have the V2 variant write the history entry of every change the V1 variant still owed when it handed over',
+    async () =>
+      Effect.gen(function* () {
+        const chain = yield* Effect.promise(() => buildDustChain());
+        const replay = replayOf(chain.eventBytes);
+        const wire = yield* Queue.unbounded<readonly TimelineEvent[]>();
+        const replayed = yield* Deferred.make<readonly TimelineEvent[]>();
+        // Every entry the V2 variant writes, in the order it writes them.
+        const writtenByV2 = yield* Ref.make<readonly V2HistoryBacklogItem[]>([]);
+
+        const wallet = yield* makeForkWallet({
+          v8: Stream.fromQueue(wire),
+          replayed: Deferred.await(replayed),
+          networkId,
+          forkVersion,
+          seed: dustSeed(),
+          dustParameters: {
+            v8: V8LedgerParameters.initialParameters().dust,
+            v9: v9DustParameters(),
+          },
+          syncTime: chain.syncTime,
+          history: {
+            // The indexer never answers the V1 variant, so every change it applies is still owed at the hand-over.
+            v1: { put: () => Effect.void, getTransactionDetails: () => Effect.never },
+            v2: {
+              put: (item) => Ref.update(writtenByV2, (written) => [...written, item]),
+              getTransactionDetails: (hash) =>
+                Effect.succeed({
+                  hash,
+                  block: { hash: '', height: 0, timestamp: 0 },
+                  status: 'SUCCESS' as const,
+                  identifiers: [],
+                  fees: null,
+                }),
+            },
+          },
+        });
+        yield* Effect.addFinalizer(() => wallet.stop);
+        yield* wallet.start;
+
+        yield* Queue.offer(wire, v8History(chain.eventBytes));
+        const v1State = yield* wallet.awaitState((state) => dustCount(state.state) === DUST_EVENT_COUNT);
+        const owedByV1 = v1State.state.historyBacklog ?? [];
+        expect(owedByV1.length).toBeGreaterThan(0);
+        expect(owedByV1.every(({ protocolVersion }) => protocolVersion === v8Version)).toBe(true);
+
+        yield* Queue.offer(wire, [replay[0]]);
+        yield* Deferred.succeed(replayed, replay);
+        yield* wallet.awaitMigration;
+
+        const v2State = yield* wallet.awaitState(
+          (state) =>
+            state.version >= forkVersion &&
+            dustCount(state.state) === DUST_EVENT_COUNT &&
+            state.state.historyBacklog === undefined,
+        );
+        expect(yield* wallet.activeTag).toBe(V2Tag);
+        // Each change the V1 variant applied under ledger-v8 is written as it was owed, its ledger-v8 version kept;
+        // the V2 variant's own changes from the replay carry the fork's version, so they cannot stand in for these.
+        expect(yield* Ref.get(writtenByV2)).toEqual(expect.arrayContaining([...owedByV1]));
+        expect(v2State.state.historyBacklog).toBeUndefined();
       }).pipe(Effect.scoped, Effect.runPromise),
     60_000,
   );
