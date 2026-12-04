@@ -149,9 +149,10 @@ export class InMemoryTransactionHistoryStorage<
    * Serializes every entry, to save and later hand to `restore`.
    *
    * @remarks
-   *   Saved beside a wallet snapshot, the history is serialized after the snapshot: the wallets drop a change from their
-   *   history backlog only after writing its entry, so a history serialized after the snapshot holds every entry the
-   *   snapshot no longer owes, and a restored wallet writes the ones still on its backlog.
+   *   Saved beside wallet snapshots, the history is serialized after every snapshot of a wallet that writes to it, so the
+   *   wallet state is always saved before the history: the wallets drop a change from their history backlog only after
+   *   writing its entry, so a history serialized after the state holds every entry the state no longer owes, and a
+   *   restored wallet writes the ones still on its backlog.
    * @example
    *   ```ts
    *   const snapshot = await wallet.serializeState();
