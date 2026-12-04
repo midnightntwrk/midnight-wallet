@@ -599,19 +599,27 @@ describe('RunningV1Variant history backlog', () => {
     expect(entryOf(result.entries, refused)).toBeUndefined();
     // The error names the transaction, so a backlog that never empties can be traced to the lookup refused for it.
     expect(result.logs.some(({ level, message }) => level === 'ERROR' && message.includes(refused))).toBe(true);
+    // A refused lookup is not tried again, so no warning says it is.
+    expect(result.logs.filter(({ level, message }) => level === 'WARN' && message.includes(refused))).toHaveLength(0);
   });
 
   it('should look a transaction up once when the indexer answers with no block for it, and keep it on the backlog, because waiting cannot add the block', async () => {
+    const blockless = 'bb'.repeat(32);
     const result = await runVariant({
       storage: emptyStorage(),
-      batches: [['tx']],
+      batches: [[blockless]],
       indexer: blocklessForAll,
       settleFor: Duration.hours(1),
     });
 
-    expect(result.lookups.filter(({ hash }) => hash === 'tx')).toHaveLength(1);
-    expect(result.backlog).toEqual([backlogItem('tx')]);
-    expect(entryOf(result.entries, 'tx')).toBeUndefined();
+    expect(result.lookups.filter(({ hash }) => hash === blockless)).toHaveLength(1);
+    expect(result.backlog).toEqual([backlogItem(blockless)]);
+    expect(entryOf(result.entries, blockless)).toBeUndefined();
+    // One error names the transaction, and no warning says its lookup is tried again, because it is not.
+    expect(result.logs.filter(({ level, message }) => level === 'ERROR' && message.includes(blockless))).toHaveLength(
+      1,
+    );
+    expect(result.logs.filter(({ level, message }) => level === 'WARN' && message.includes(blockless))).toHaveLength(0);
   });
 
   it('should keep a second backlog item for the same transaction until its own entry is written, so a transaction split across two updates loses no section', async () => {
