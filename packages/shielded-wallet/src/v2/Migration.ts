@@ -14,7 +14,7 @@ import * as ledger from '@midnightntwrk/ledger-v9';
 import { type NetworkId, SnapshotFormat, type SyncProgress, WalletSeed } from '@midnightntwrk/wallet-sdk-abstractions';
 import { EitherOps, LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Effect, Either, pipe } from 'effect';
-import { CoreWallet, PublicKeys } from './CoreWallet.js';
+import { CoreWallet, type HistoryBacklogItem, PublicKeys } from './CoreWallet.js';
 import { type WalletError } from './WalletError.js';
 
 /**
@@ -97,6 +97,8 @@ export type PreviousLedgerWallet = Readonly<{
   state: Readonly<{ serialize: () => Uint8Array }>;
   /** The transaction history a 1.0.0 snapshot embedded, when the previous wallet was restored from one. */
   legacyTxHistory?: readonly string[];
+  /** The applied changes whose history entries were not written yet, when the previous wallet still owed any. */
+  historyBacklog?: readonly HistoryBacklogItem[];
   /** The snapshot fields the previous wallet was restored with and did not declare, when it carried any. */
   unknownFields?: SnapshotFormat.UnknownFields;
 }>;
@@ -151,6 +153,7 @@ export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet>
             protocolVersion: previousState.protocolVersion,
             progress: previousState.progress,
             ...(previousState.legacyTxHistory === undefined ? {} : { legacyTxHistory: previousState.legacyTxHistory }),
+            ...(previousState.historyBacklog === undefined ? {} : { historyBacklog: previousState.historyBacklog }),
           }),
           previousState.unknownFields ?? {},
         ),
