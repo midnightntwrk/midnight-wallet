@@ -116,25 +116,23 @@ export type CrossLedgerMigrationConfiguration = {
 };
 
 /**
- * The migration across a ledger-version boundary: a dustless state of this version, carrying identity and position.
+ * The migration across a ledger-version boundary: for this variant, shape parity and nothing else.
  *
  * @remarks
- *   The indexer replays the timeline after the hard fork, re-emitting the wallet's history as events of ledger-v9
- *   version. A migrated wallet therefore does not need — and must not attempt — to carry its dust: exactly the same
- *   dust is generated again by ordinary sync, from the replayed registration events, and valued against this version's
- *   parameters. Carrying it across as well would double-count what the replay is about to deliver, on top of requiring
- *   generation and commitment trees that this ledger's WASM module cannot read.
+ *   This is the oldest variant the wallet registers, and no ledger version below ledger-v8 exists to be registered under
+ *   it. Nothing can therefore ever hand a state _to_ here: this seam is never exercised by a real chain. It exists
+ *   because both twins declare the same builder surface, and a builder that could not name a cross-ledger migration
+ *   would be a different type on each side of the v9 fork.
  *
- *   So what crosses is the dust public key, the network, the protocol version that triggered the hand-over, and the
- *   cursor. Sync progress is **parked at the fork** rather than rewound: the indexer numbers the replayed events
- *   onwards from whatever id it had reached when the fork happened, never from zero, so the inherited cursor is exactly
- *   where the replay begins. A wallet that rewound to zero would wait on a stretch of the timeline this ledger
- *   version's events do not occupy.
+ *   The twin at `src/v2` is where a crossing actually happens: there the indexer replays the timeline as ledger-v9
+ *   events, so the migrated wallet starts with no dust and ordinary sync generates it again. Should this seam ever be
+ *   used, it builds the same kind of state: a fresh ledger-v8 dust state with no dust UTxOs, carrying the dust public
+ *   key, the network, the protocol version that triggered the hand-over, and the cursor. Sync progress is **parked at
+ *   the fork** rather than rewound: event ids continue across a fork rather than restarting from zero, so the inherited
+ *   cursor is exactly where reading resumes.
  *
- *   The history backlog does not cross here, unlike in the V2 variant's migration. This is the oldest variant the wallet
- *   registers, so no variant before it exists to hand it a state, let alone a backlog of owed history entries: this
- *   variant never receives a crossing on a real chain, and the seam exists only so both twins declare the same builder
- *   surface.
+ *   The history backlog does not cross here, unlike in the V2 variant's migration: no variant before this one exists to
+ *   hand it a backlog of owed history entries.
  *
  *   If the ledger team ships a byte-level translation for wallet local state, it replaces this instance without touching
  *   anything around it — that is the point of the {@link StateMigration} seam.

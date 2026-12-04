@@ -365,8 +365,8 @@ export class RunningV1Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
                 Effect.flatMap((items) =>
                   // Skip the tx-history fork entirely when there are no changes. Forking unconditionally allocates
                   // a fiber per apply call (one for every batch the sync emits, even the all-progress ones), which
-                  // adds up fast during catch-up. The forked writes stay interruptible, so a stop still cuts them
-                  // off; one cut off leaves its change on the backlog.
+                  // adds up fast during catch-up. The forked writes stay interruptible, so a stop or the hand-over
+                  // to the V2 variant at the v9 fork cuts them off, each leaving its change on the backlog.
                   items.length === 0 ? Effect.void : Effect.forkScoped(restore(this.#writeAll(items))),
                 ),
                 Effect.provideService(Scope.Scope, this.#scope),
@@ -434,7 +434,7 @@ export class RunningV1Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
       Effect.retry({ schedule: recordRetrySchedule, while: isRetryable }),
       Effect.onInterrupt(() =>
         Effect.logWarning(
-          `Dust tx-history section for ${hash} not recorded when the wallet stopped; it stays on the backlog for the next start`,
+          `Dust tx-history section for ${hash} not recorded: it was cut off when this variant stopped, because the wallet stopped or handed over to the V2 variant at the v9 fork; it stays on the backlog for the next variant or start`,
         ),
       ),
       Effect.catchAllCause((cause) =>
