@@ -15,7 +15,7 @@ import { ProtocolVersion, type SnapshotFormat, SyncProgress } from '@midnightntw
 import { LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Either, Iterable, Option, pipe, Record, Array as Arr, Schema } from 'effect';
 import { InvalidCoinHashesError, type WalletError } from './WalletError.js';
-import { ShieldedSectionSchema } from '../types/ShieldedWalletTypes.js';
+import { type HistoryBacklogItem, ShieldedSectionSchema } from '../types/ShieldedWalletTypes.js';
 
 export type PublicKeys = {
   coinPublicKey: ledger.CoinPublicKey;
@@ -86,14 +86,10 @@ export const CoinHashesMap = {
 export type Booking = Readonly<{ seen?: Date; ttl?: Date }>;
 
 /**
- * A change the wallet has applied whose history entry is not written yet: what the entry needs beyond the details the
- * indexer gives.
+ * A change the wallet has applied whose history entry is not written yet. Both variants share the package's public
+ * type, so an item carried across `forks.v9` is the same value on either side.
  */
-export type HistoryBacklogItem = Readonly<{
-  hash: string;
-  protocolVersion: number;
-  section: Schema.Schema.Type<typeof ShieldedSectionSchema>;
-}>;
+export type { HistoryBacklogItem };
 
 export type CoreWallet = Readonly<{
   state: ledger.ZswapLocalState;
@@ -134,8 +130,8 @@ export type CoreWallet = Readonly<{
   bookings?: Readonly<Record<ledger.Nonce, Booking>>;
   /**
    * The applied changes whose history entries are not written yet. The update that applies a change adds it, and a
-   * second update drops it once its entry is written, so a snapshot is never ahead of its history: each start writes
-   * whatever is still here. Absent when empty, which means the history has caught up.
+   * second update drops it once its entry is written, so a snapshot of this state lists every change whose entry is
+   * still owed: each start writes whatever is still here. Absent when empty, which means the history has caught up.
    */
   historyBacklog?: readonly HistoryBacklogItem[];
   /**
@@ -423,6 +419,12 @@ export const CoreWallet = {
   /**
    * Adds applied changes to the history backlog, after whatever is already on it.
    *
+   * @example
+   *   ```ts
+   *   const items = changes.map((change) => backlogItemOf(change, protocolVersion));
+   *   const owing = CoreWallet.addToHistoryBacklog(applied, items);
+   *   ```;
+   *
    * @param wallet The wallet that applied the changes.
    * @param items One item per applied change.
    * @returns The wallet with the items on its backlog.
@@ -438,6 +440,11 @@ export const CoreWallet = {
    *   Only the first item equal to `written` (same hash, protocol version and section) goes. A transaction can sit on the
    *   backlog more than once, one item per section it applied, and each of those stays until its own entry is written,
    *   so writing one section never takes another off the backlog unwritten.
+   * @example
+   *   ```ts
+   *   const caughtUp = CoreWallet.dropFromHistoryBacklog(wallet, writtenItem);
+   *   ```;
+   *
    * @param wallet The wallet carrying the backlog.
    * @param written The backlog item whose entry was written.
    * @returns The wallet without that one item on its backlog; the field is left out once the backlog is empty.

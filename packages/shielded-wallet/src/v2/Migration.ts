@@ -153,7 +153,7 @@ export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet>
             protocolVersion: previousState.protocolVersion,
             progress: previousState.progress,
             ...(previousState.legacyTxHistory === undefined ? {} : { legacyTxHistory: previousState.legacyTxHistory }),
-            ...(previousState.historyBacklog === undefined ? {} : { historyBacklog: previousState.historyBacklog }),
+            historyBacklog: previousState.historyBacklog,
           }),
           previousState.unknownFields ?? {},
         ),

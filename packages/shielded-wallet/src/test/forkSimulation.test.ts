@@ -64,8 +64,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { type TransactionHistory as V1TransactionHistory, V1Tag } from '../v1/index.js';
 import { CoreWallet, PublicKeys, Sync, type TransactionHistory, V2Tag, WalletError } from '../v2/index.js';
-import { type HistoryBacklogItem as V1HistoryBacklogItem } from '../v1/CoreWallet.js';
-import { type HistoryBacklogItem as V2HistoryBacklogItem } from '../v2/CoreWallet.js';
+import { type HistoryBacklogItem } from '../types/ShieldedWalletTypes.js';
 import {
   type CapturedMigration,
   type ForkWallet,
@@ -670,7 +669,7 @@ const sectionOf = (
 });
 
 /** A history write's backlog item, in the shape of the change it stands for. */
-const changesOfItem = (item: V1HistoryBacklogItem | V2HistoryBacklogItem) => ({ source: item.hash, ...item.section });
+const changesOfItem = (item: HistoryBacklogItem) => ({ source: item.hash, ...item.section });
 
 /** V1 transaction history whose every write waits for `release`, then lands in `written`. */
 const historyHeldUntil = (

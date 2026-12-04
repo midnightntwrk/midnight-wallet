@@ -117,6 +117,9 @@ export declare namespace RunningV2Variant {
  */
 const recordRetrySchedule = Schedule.spaced(Duration.minutes(1)).pipe(Schedule.jittered);
 
+/** Every way one history write can fail: a {@link TransactionHistoryError} may clear by trying again, the others cannot. */
+type HistoryWriteError = TransactionHistoryError | TransactionLookupRefusedError | BlocklessFinalizedEntryError;
+
 export const V2Tag: unique symbol = Symbol('V2');
 
 /**
@@ -166,14 +169,15 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
   // This variant's cap on concurrent tx-history writes. Each sync batch forks its own fan-out fiber, so a per-batch
   // `concurrency` limit alone would let in-flight indexer queries grow with the number of live batches while their
   // lookups retry through the indexer-lag window. Every write acquires a permit here, making the cap span every batch
-  // of this variant. Each variant has its own, so while the writes a hand-over carries are still finishing, the wallet
-  // briefly runs up to twice as many.
+  // of this variant. Each variant has its own, and the writes a hand-over carries keep retrying until they land or the
+  // wallet stops, so after a hand-over the wallet can run up to twice as many lookups, and the next variant looks up the
+  // same carried items too.
   readonly #txHistoryPermits = Effect.makeSemaphore(8).pipe(Effect.runSync);
 
   readonly state: Stream.Stream<StateChange.StateChange<CoreWallet>, WalletRuntimeError>;
   /**
-   * Writes the entries of every change the wallet's backlog carried when it started; runs at most once however often it
-   * is evaluated.
+   * Writes the entries of every change the wallet's backlog carried when this variant first started syncing; runs at
+   * most once however often it is evaluated.
    */
   readonly #writeCarriedBacklogOnce: Effect.Effect<void>;
 
@@ -229,8 +233,7 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
     return pipe(
       // The backlog is read before the sync applies anything, so a change the sync itself adds is not also read as
       // carried and looked up twice. Run once, outside the retried sync below, so a sync retry never repeats it.
-      Stream.fromEffect(this.#writeCarriedBacklogOnce),
-      Stream.drain,
+      Stream.execute(this.#writeCarriedBacklogOnce),
       Stream.concat(this.#syncUpdates(startAux)),
     );
   }
@@ -241,8 +244,8 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
       Stream.fromEffect,
       Stream.flatMap((state) => this.#v2Context.syncService.updates(state, startAux)),
       Stream.mapEffect((update) =>
-        // Applying an update and registering the fiber that writes its entries happen as one step: a stop between the
-        // two leaves the changes on the backlog, which the next start writes.
+        // Applying an update and starting the fiber that writes its entries happen as one uninterruptible step, so every
+        // applied change has its write started; a change whose write never ran stays on the backlog for the next start.
         Effect.uninterruptibleMask((restore) =>
           SubscriptionRef.modifyEffect(this.#context.stateRef, (state) =>
             Effect.try({
@@ -253,8 +256,8 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
                   this.#context.activationRange,
                 );
                 const items = changes.map((change) => backlogItemOf(change, protocolVersion));
-                // Each change goes on the backlog in the update that applies it, so a snapshot of this state is never
-                // ahead of its history.
+                // Each change goes on the backlog in the update that applies it, so a snapshot of this state lists
+                // every change whose entry is still owed.
                 return [items, CoreWallet.addToHistoryBacklog(newState, items)] as const;
               },
               catch: (err) =>
@@ -265,11 +268,8 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
             }),
           ).pipe(
             Effect.flatMap((items) =>
-              // Skip the tx-history fork entirely when there are no changes.
-              // Forking unconditionally allocates a fiber per apply call (one
-              // for every batch the sync emits, even the all-progress ones),
-              // which adds up fast during catch-up. Run beyond this variant, so writes still running when it hands over
-              // to the next one can land; one cut off by a stop leaves its change on the backlog.
+              // Skip the tx-history fork entirely when there are no changes: forking for every update would start a
+              // fiber per sync batch, even the progress-only ones, which adds up fast during catch-up.
               items.length === 0 ? Effect.void : pipe(this.#writeAll(items), restore, this.#runBeyondVariant),
             ),
           ),
@@ -291,7 +291,7 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
     );
   }
 
-  /** Forks the writes of every item the backlog carried when the wallet started. */
+  /** Forks the writes of every item the backlog carried when this variant first started syncing. */
   #writeCarriedBacklog(): Effect.Effect<void> {
     return pipe(
       SubscriptionRef.get(this.#context.stateRef),
@@ -303,8 +303,9 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
   }
 
   /**
-   * Writes the entry of each item, each in its own fiber, so one the indexer cannot answer for never holds up the rest;
-   * the cap on simultaneous lookups across batches is the variant's semaphore acquired around each write.
+   * Writes the entry of each item, each in its own fiber, so one the indexer cannot answer for holds up the rest for at
+   * most one lookup's retry window; the cap on simultaneous lookups across batches is the variant's semaphore acquired
+   * around each write.
    */
   #writeAll(items: readonly HistoryBacklogItem[]): Effect.Effect<void> {
     return Effect.forEach(items, (item) => this.#write(item), { discard: true, concurrency: 'unbounded' });
@@ -334,22 +335,12 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
    * stays on the backlog. It stops at a failure waiting cannot fix (a refused lookup, or a blockless entry); the change
    * then stays on the backlog until the wallet next starts.
    */
-  #recordWithRetries(
-    hash: string,
-    attempt: Effect.Effect<
-      void,
-      TransactionHistoryError | TransactionLookupRefusedError | BlocklessFinalizedEntryError
-    >,
-  ): Effect.Effect<void> {
-    const isRetryable = (
-      error: TransactionHistoryError | TransactionLookupRefusedError | BlocklessFinalizedEntryError,
-    ): boolean => error._tag === 'Wallet.TransactionHistory';
+  #recordWithRetries(hash: string, attempt: Effect.Effect<void, HistoryWriteError>): Effect.Effect<void> {
+    const isRetryable = (error: HistoryWriteError): boolean => error._tag === 'Wallet.TransactionHistory';
     return pipe(
       this.#txHistoryPermits.withPermits(1)(attempt),
-      Effect.tapError((error) =>
-        isRetryable(error)
-          ? Effect.logWarning(error, `Failed to record shielded tx-history section for ${hash}; trying again`)
-          : Effect.void,
+      Effect.tapErrorTag('Wallet.TransactionHistory', (error) =>
+        Effect.logWarning(error, `Failed to record shielded tx-history section for ${hash}; trying again`),
       ),
       Effect.retry({ schedule: recordRetrySchedule, while: isRetryable }),
       Effect.onInterrupt(() =>

@@ -87,9 +87,9 @@ export class TransactingError extends Data.TaggedError('Wallet.Transacting')<{
 }> {}
 
 /**
- * Reading, looking up or writing a transaction-history entry failed in a way that can clear by waiting: the indexer has
- * not ingested the transaction yet, or is down, unreachable or rate-limiting. A failure that waiting cannot clear is a
- * {@link TransactionLookupRefusedError} instead.
+ * A transaction lookup, or a read or write of the history storage, failed in a way that may clear by trying again: the
+ * indexer has not ingested the transaction yet, or is down, unreachable or rate-limiting, or the storage failed. The
+ * wallet tries again. A failure that trying again cannot clear is a {@link TransactionLookupRefusedError} instead.
  */
 export class TransactionHistoryError extends Data.TaggedError('Wallet.TransactionHistory')<{
   message: string;

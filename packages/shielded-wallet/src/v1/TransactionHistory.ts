@@ -103,6 +103,12 @@ const sectionOf = (changes: ledger.ZswapStateChanges): ShieldedSection => ({
 /**
  * What the history entry of an applied change needs beyond the details the indexer gives.
  *
+ * @example
+ *   ```ts
+ *   const [applied, { changes, protocolVersion }] = syncCapability.applyUpdate(wallet, update, activationRange);
+ *   const items = changes.map((change) => backlogItemOf(change, protocolVersion));
+ *   ```;
+ *
  * @param changes The change the wallet applied; its `source` is the transaction hash.
  * @param protocolVersion The protocol version the change was applied under.
  * @returns The change's history backlog item.
