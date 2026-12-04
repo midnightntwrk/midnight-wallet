@@ -7,9 +7,10 @@ feat(shielded-wallet,dust-wallet): never lose a tx-history entry to a failed loo
 
 The shielded and Dust wallets now keep a backlog of the changes they have applied whose history entries are not written
 yet. The update that applies a change adds it to the backlog; the wallet looks up the transaction, writes its entry, and
-only then drops it. The backlog is saved with the wallet state, so every start, including after a restore, writes what
-is still on it, and it is carried across the v9 fork. While the wallet runs, a write that fails in a way waiting can fix
-is tried again about once a minute.
+only then drops that one item, so a transaction whose changes arrive in more than one update keeps every section. The
+backlog is saved with the wallet state, so every start, including after a restore, writes what is still on it, and it
+is carried across the v9 fork. While the wallet runs, a write that fails in a way waiting can fix is tried again about
+once a minute.
 
 What apps need to know:
 
@@ -23,6 +24,8 @@ What apps need to know:
   lookup waiting cannot fix: a 4xx other than 429, a GraphQL error, an invalid indexer URL, or the simulator's "No
   transaction found". These used to fail as `TransactionHistoryError`; code that catches that tag to handle a refused
   lookup should catch the new one too. A refused change stays on the backlog and is tried again at the next start.
-- **Variant-level API** (the `./v1` and `./v2` entry points): `TransactionHistory`'s `put` now takes the backlog item,
-  `(item, metadata)`. The wallet and facade APIs most apps use are unchanged.
+- **Variant-level API** (the `./v1` and `./v2` entry points): `TransactionHistoryService.put` now takes the backlog
+  item, `(item, metadata)`, and `getTransactionDetails` can fail with `TransactionLookupRefusedError`. These entry
+  points are the low-level API most apps never call; the wallet and facade APIs they use are unchanged, which is why
+  this is a minor release.
 - The snapshot gains one optional top-level field, so the snapshot format version is unchanged and older builds keep it.
