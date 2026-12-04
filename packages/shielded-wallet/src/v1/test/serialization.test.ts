@@ -315,4 +315,17 @@ describe('V1 shielded snapshot carrying the history backlog', () => {
 
     expect('historyBacklog' in rewritten).toBe(false);
   });
+
+  it('should leave the history backlog out when a snapshot carries an empty one, so an idle wallet keeps the bytes it had', () => {
+    const withEmptyBacklog = JSON.stringify({
+      ...(JSON.parse(capability.serialize(emptyWallet())) as Record<string, unknown>),
+      historyBacklog: [],
+    });
+
+    const restored = pipe(capability.deserialize(null, withEmptyBacklog), EitherOps.getOrThrowLeft);
+    const rewritten = JSON.parse(capability.serialize(restored)) as Record<string, unknown>;
+
+    expect('historyBacklog' in restored).toBe(false);
+    expect('historyBacklog' in rewritten).toBe(false);
+  });
 });

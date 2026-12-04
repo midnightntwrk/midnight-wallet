@@ -163,6 +163,12 @@ describe('RunningV2Variant.startSync tx-history fan-out', () => {
 
   it("should keep recording history after the variant's own scope closes, when the runtime runs it beyond the variant", async () => {
     const sources = ['a1', 'a2', 'a3'];
+    // Changes the snapshot carried, still owed an entry: their writes run beyond the variant like those of new changes.
+    const carried = ['c1', 'c2'].map((hash) => ({
+      hash,
+      protocolVersion: 1,
+      section: { receivedCoins: [], spentCoins: [] },
+    }));
 
     const recorded = await Effect.gen(function* () {
       const counters: FanOutCounters = {
@@ -172,7 +178,7 @@ describe('RunningV2Variant.startSync tx-history fan-out', () => {
       };
       const secretKeys = ledger.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 1));
       const stateRef = yield* SubscriptionRef.make(
-        CoreWallet.init(new ledger.ZswapLocalState(), secretKeys, networkId),
+        CoreWallet.addToHistoryBacklog(CoreWallet.init(new ledger.ZswapLocalState(), secretKeys, networkId), carried),
       );
       const variantScope = yield* Scope.make();
       // Stands in for the runtime, which runs such work in a scope of its own that outlives the variant.
@@ -202,7 +208,7 @@ describe('RunningV2Variant.startSync tx-history fan-out', () => {
       return recordedAfterClose;
     }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
 
-    expect(recorded).toBe(sources.length);
+    expect(recorded).toBe(sources.length + carried.length);
   });
 
   it("should stop recording history when the variant's own scope closes, when no runtime runs it beyond the variant", async () => {

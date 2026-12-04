@@ -130,7 +130,10 @@ describe('makeDefaultTransactionHistoryService.getTransactionDetails', () => {
         if (Option.isSome(failure)) {
           // Its own tag, so a caller's retry policy cannot mistake it for a failure that clears by waiting.
           expect(failure.value).toBeInstanceOf(TransactionLookupRefusedError);
-          expect(failure.value).toMatchObject({ cause: clientError });
+          // The very error the query failed with, so whoever reads the log sees what the indexer said.
+          expect(failure.value instanceof TransactionLookupRefusedError ? failure.value.cause : undefined).toBe(
+            clientError,
+          );
         }
       }
     }
@@ -233,6 +236,68 @@ describe('makeDefaultTransactionHistoryService.getTransactionDetails', () => {
     const failure = failureOf(exit);
     expect(failure).toBeInstanceOf(TransactionHistoryError);
     expect(failure).toMatchObject({ cause: serverError });
+  });
+
+  it('should refuse the lookup when the indexer URL is invalid, because waiting cannot fix it', async () => {
+    const service = makeDefaultTransactionHistoryService(
+      { ...config, indexerClientConnection: { indexerHttpUrl: 'ftp://x' } },
+      () => undefined,
+    );
+
+    const program = Effect.gen(function* () {
+      const callCount = yield* Ref.make(0);
+      const fakeQuery = () => Ref.update(callCount, (n) => n + 1).pipe(Effect.as(populatedResponse));
+      const exit = yield* service
+        .getTransactionDetails(hash)
+        .pipe(Effect.provideService(TransactionHistoryDetail.tag, fakeQuery), Effect.exit);
+      const calls = yield* Ref.get(callCount);
+      return { exit, calls };
+    });
+
+    const result = await runToExit(program);
+
+    expect(Exit.isSuccess(result)).toBe(true);
+    if (Exit.isSuccess(result)) {
+      const { exit, calls } = result.value;
+      // No query can be sent to a URL the client cannot use.
+      expect(calls).toBe(0);
+      const failure = failureOf(exit);
+      // Its own tag, so no caller tries again a lookup that can never succeed.
+      expect(failure).toBeInstanceOf(TransactionLookupRefusedError);
+      expect(failure).toMatchObject({ cause: { _tag: 'InvalidProtocolSchemeError' } });
+    }
+  });
+
+  it('should keep looking a transaction up for the default two minutes while the indexer has not ingested it, and then fail so the caller tries again later', async () => {
+    const service = makeDefaultTransactionHistoryService(
+      { txHistoryStorage: config.txHistoryStorage, indexerClientConnection: config.indexerClientConnection },
+      () => undefined,
+    );
+
+    const polled = await Effect.gen(function* () {
+      const fiber = yield* (
+        service
+          .getTransactionDetails(hash)
+          // The indexer never ingests the transaction.
+          .pipe(
+            Effect.provideService(TransactionHistoryDetail.tag, () => Effect.succeed(emptyResponse)),
+            Effect.fork,
+          )
+      );
+      yield* TestClock.adjust(Duration.seconds(110));
+      const at110s = yield* Fiber.poll(fiber);
+      // The last probe of a two-minute window lands at most one capped, jittered delay (10 s * 1.2) after it closes.
+      yield* TestClock.adjust(Duration.seconds(25));
+      const at135s = yield* Fiber.poll(fiber);
+      yield* Fiber.interrupt(fiber);
+      return { at110s, at135s };
+    }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
+
+    expect(Option.isNone(polled.at110s)).toBe(true);
+    expect(Option.isSome(polled.at135s)).toBe(true);
+    if (Option.isSome(polled.at135s)) {
+      expect(failureOf(polled.at135s.value)).toBeInstanceOf(TransactionHistoryError);
+    }
   });
 });
 

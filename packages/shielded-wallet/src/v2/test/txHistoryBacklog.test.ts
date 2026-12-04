@@ -44,7 +44,11 @@ import {
   type TransactionDetails,
   type TransactionHistoryService,
 } from '../TransactionHistory.js';
-import { TransactionHistoryError, TransactionLookupRefusedError } from '../WalletError.js';
+import {
+  BlocklessFinalizedEntryError,
+  TransactionHistoryError,
+  TransactionLookupRefusedError,
+} from '../WalletError.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -72,10 +76,10 @@ type Storage = InMemoryTransactionHistoryStorage<
 type Entry = Awaited<ReturnType<Storage['getAll']>>[number];
 
 /** What the indexer does when asked for a transaction's details. */
-type IndexerAnswer = 'answers' | 'not yet indexed' | 'refuses';
+type IndexerAnswer = 'answers' | 'not yet indexed' | 'refuses' | 'blockless';
 
-/** How the indexer answers for `hash` at `nowMillis` on the (test) clock. */
-type Indexer = (hash: string, nowMillis: number) => IndexerAnswer;
+/** How the indexer answers for `hash` at `nowMillis` on the (test) clock, after `earlierLookups` lookups of it. */
+type Indexer = (hash: string, nowMillis: number, earlierLookups: number) => IndexerAnswer;
 
 /** An indexer that cannot answer for any transaction until `from`, and answers for every one from then on. */
 const answersFrom =
@@ -91,6 +95,13 @@ const answersOnly =
 
 /** An indexer that refuses every query outright, as it does a 4xx or GraphQL error: waiting cannot change that. */
 const refusesAll: Indexer = () => 'refuses';
+
+/** A source that holds a finalized entry with no block for every transaction: waiting cannot add the block. */
+const blocklessAll: Indexer = () => 'blockless';
+
+/** An indexer that answers the first lookup of each transaction, and cannot answer any later one yet. */
+const answersFirstLookupOnly: Indexer = (_hash, _nowMillis, earlierLookups) =>
+  earlierLookups === 0 ? 'answers' : 'not yet indexed';
 
 /** One indexer lookup: which transaction, and when on the (test) clock. */
 type Lookup = { readonly hash: string; readonly atMillis: number };
@@ -110,9 +121,14 @@ const historyServiceOf = (
   ),
   getTransactionDetails: (hash) =>
     Clock.currentTimeMillis.pipe(
-      Effect.tap((atMillis) => Ref.update(lookups, (all) => [...all, { hash, atMillis }])),
-      Effect.flatMap((now) =>
-        Match.value(indexer(hash, now)).pipe(
+      Effect.flatMap((atMillis) =>
+        Ref.modify(lookups, (all) => [
+          indexer(hash, atMillis, all.filter((lookup) => lookup.hash === hash).length),
+          [...all, { hash, atMillis }],
+        ]),
+      ),
+      Effect.flatMap((answer) =>
+        Match.value(answer).pipe(
           Match.when('answers', () => Effect.succeed(detailsOf(hash))),
           Match.when('not yet indexed', () =>
             Effect.fail(new TransactionHistoryError({ message: `Indexer has not yet indexed transaction ${hash}` })),
@@ -121,6 +137,9 @@ const historyServiceOf = (
             Effect.fail(
               new TransactionLookupRefusedError({ message: `The transaction metadata query for ${hash} was refused` }),
             ),
+          ),
+          Match.when('blockless', () =>
+            Effect.fail(new BlocklessFinalizedEntryError({ message: `The entry for ${hash} records no block`, hash })),
           ),
           Match.exhaustive,
         ),
@@ -462,32 +481,87 @@ describe('RunningV2Variant history backlog', () => {
   });
 
   it('should try a lookup the indexer cannot answer yet again about a minute later, keeping the change on the backlog meanwhile', async () => {
+    const tx = 'cc'.repeat(32);
     const result = await runVariant({
       storage: emptyStorage(),
-      batches: [['tx']],
+      batches: [[tx]],
       indexer: answersFrom(Duration.days(1)),
       // A minute with jitter is 48 to 72 seconds.
       settleFor: Duration.seconds(73),
     });
 
-    const times = result.lookups.filter(({ hash }) => hash === 'tx').map(({ atMillis }) => atMillis);
+    const times = result.lookups.filter(({ hash }) => hash === tx).map(({ atMillis }) => atMillis);
     expect(times).toHaveLength(2);
     expect(times[1] - times[0]).toBeGreaterThanOrEqual(47_000);
-    expect(result.backlog).toEqual([backlogItem('tx')]);
+    expect(result.backlog).toEqual([backlogItem(tx)]);
+    // Each failed lookup is logged as a warning naming its transaction, so a backlog that does not empty can be traced.
+    const retryWarnings = result.logs.filter(
+      ({ level, message }) => level === 'WARN' && message.includes(tx) && message.includes('trying again'),
+    );
+    expect(retryWarnings).toHaveLength(times.length);
   });
 
   it('should look a transaction up once when its lookup is refused, and keep it on the backlog for the next start', async () => {
+    const tx = 'aa'.repeat(32);
     const result = await runVariant({
       storage: emptyStorage(),
-      batches: [['tx']],
+      batches: [[tx]],
       indexer: refusesAll,
       settleFor: Duration.hours(1),
     });
 
+    expect(result.lookups.filter(({ hash }) => hash === tx)).toHaveLength(1);
+    expect(result.backlog).toEqual([backlogItem(tx)]);
+    expect(entryOf(result.entries, tx)).toBeUndefined();
+    // Logged as an error naming its transaction, since nothing tries it again before the wallet next starts.
+    expect(result.logs.some(({ level, message }) => level === 'ERROR' && message.includes(tx))).toBe(true);
+  });
+
+  it('should look a transaction up once when its only source holds an entry with no block, and keep it on the backlog for the next start', async () => {
+    const result = await runVariant({
+      storage: emptyStorage(),
+      batches: [['tx']],
+      indexer: blocklessAll,
+      settleFor: Duration.hours(1),
+    });
+
+    // Waiting cannot add the block, so an hour brings no second lookup.
     expect(result.lookups.filter(({ hash }) => hash === 'tx')).toHaveLength(1);
     expect(result.backlog).toEqual([backlogItem('tx')]);
     expect(entryOf(result.entries, 'tx')).toBeUndefined();
-    expect(result.logs.some(({ level, message }) => level === 'ERROR' && message.includes('tx'))).toBe(true);
+  });
+
+  it('should keep a second backlog item for the same transaction until its own entry is written, so a transaction split across two updates loses no section', async () => {
+    // One transaction whose changes arrive in two updates: the first carries what it received, the second what it spent.
+    const received = { receivedCoins: [coinOf(10n, 3n)], spentCoins: [] };
+    const spent = { receivedCoins: [], spentCoins: [coinOf(4n, 1n)] };
+    const changeFor = (source: string): ledger.ZswapStateChanges =>
+      source === 'tx received'
+        ? {
+            source: 'tx',
+            receivedCoins: [{ type: '00'.repeat(32), nonce: '01'.repeat(32), value: 10n, mt_index: 3n }],
+            spentCoins: [],
+          }
+        : {
+            source: 'tx',
+            receivedCoins: [],
+            spentCoins: [{ type: '00'.repeat(32), nonce: '01'.repeat(32), value: 4n, mt_index: 1n }],
+          };
+
+    const result = await runVariant({
+      storage: emptyStorage(),
+      batches: [['tx received'], ['tx spent']],
+      // The first lookup answers; the second waits on an indexer that cannot answer it yet.
+      indexer: answersFirstLookupOnly,
+      // Short of the minute after which the waiting lookup is tried again.
+      settleFor: Duration.seconds(10),
+      changeFor,
+    });
+
+    expect(result.lookups.map(({ hash }) => hash)).toEqual(['tx', 'tx']);
+    expect(entryOf(result.entries, 'tx')?.shielded).toEqual(received);
+    // The section still owed an entry stays on the backlog, so the next start writes it.
+    expect(result.backlog).toEqual([backlogItem('tx', spent)]);
   });
 
   it('should keep a change on the backlog while its entry cannot be written, and drop it once a write succeeds', async () => {
