@@ -38,6 +38,12 @@ const keys = {
 const dustWallet = await DustWallet(configuration).startWithKeys(keys);
 await dustWallet.start(keys);
 
+// Save the state first, then the transaction history: the wallet drops a change from its `historyBacklog` only after
+// writing that change's history entry, so a history saved after the state holds every entry the state no longer owes,
+// and a restored wallet writes the ones still on its backlog
+const serializedState = await dustWallet.serializeState();
+const serializedHistory = await configuration.txHistoryStorage.serialize();
+
 // A wallet restored from a snapshot carries no key material, so it is started with its keys again
 const restored = DustWallet(configuration).restore(serializedState);
 await restored.start(keys);
