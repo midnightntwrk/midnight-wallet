@@ -15,6 +15,7 @@ import { SnapshotFormat, type SyncProgress } from '@midnightntwrk/wallet-sdk-abs
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { OtherWalletError, type WalletError } from './WalletError.js';
 import { CoreWallet } from './CoreWallet.js';
+import { DustSectionSchema } from '../types/DustWalletTypes.js';
 import {
   FieldElementSchema,
   OffsetSchema,
@@ -90,6 +91,11 @@ const SnapshotSchema = Schema.Struct({
   // Which synchronization moved the position, because the two that this variant can run resume from different ones.
   syncKind: SyncKindSchema,
   pendingDust: Schema.Array(PendingDustSchema),
+  // The applied changes whose history entries are not written yet (see `CoreWallet.historyBacklog`), so the next start
+  // writes them. Optional: absent once the history has caught up, and from every snapshot written before it existed.
+  historyBacklog: Schema.optional(
+    Schema.Array(Schema.Struct({ hash: Schema.String, protocolVersion: Schema.Number, section: DustSectionSchema })),
+  ),
 });
 
 type Snapshot = Schema.Schema.Type<typeof SnapshotSchema>;
@@ -137,6 +143,7 @@ export const makeDefaultV2SerializationCapability = (): SerializationCapability<
         offset: offsetOf(w),
         syncKind: w.syncKind,
         pendingDust: w.pendingDust,
+        ...(w.historyBacklog !== undefined ? { historyBacklog: w.historyBacklog } : {}),
       });
 
       return SnapshotFormat.writeSnapshot(SnapshotSchema, buildSnapshot(wallet), wallet.unknownFields);
@@ -154,14 +161,17 @@ export const makeDefaultV2SerializationCapability = (): SerializationCapability<
           Either.try({
             try: () =>
               SnapshotFormat.withUnknownFields(
-                CoreWallet.restore(
-                  snapshot.state,
-                  snapshot.publicKey,
-                  [...snapshot.pendingDust],
-                  progressFromOffset(snapshot.syncKind, snapshot.offset ?? 0n),
-                  snapshot.protocolVersion,
-                  snapshot.networkId,
-                  snapshot.syncKind,
+                CoreWallet.addToHistoryBacklog(
+                  CoreWallet.restore(
+                    snapshot.state,
+                    snapshot.publicKey,
+                    [...snapshot.pendingDust],
+                    progressFromOffset(snapshot.syncKind, snapshot.offset ?? 0n),
+                    snapshot.protocolVersion,
+                    snapshot.networkId,
+                    snapshot.syncKind,
+                  ),
+                  snapshot.historyBacklog ?? [],
                 ),
                 unknownFields,
               ),

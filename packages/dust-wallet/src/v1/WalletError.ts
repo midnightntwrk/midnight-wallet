@@ -38,9 +38,31 @@ export class InsufficientFundsError extends Data.TaggedError('Wallet.Insufficien
   tokenType: string;
 }> {}
 
+/**
+ * Reading, looking up or writing a transaction-history entry failed in a way that can clear by waiting: the indexer has
+ * not ingested the transaction yet, or is down, unreachable or rate-limiting. A failure that waiting cannot clear is a
+ * {@link TransactionLookupRefusedError} instead.
+ */
 export class TransactionHistoryError extends Data.TaggedError('Wallet.TransactionHistory')<{
   message: string;
   cause?: unknown;
+}> {}
+
+/**
+ * A transaction's details were refused in a way waiting cannot change: the indexer refused the query (a 4xx response
+ * other than 429, or a GraphQL error), the indexer URL is invalid, or the only source holds no such transaction.
+ *
+ * @remarks
+ *   Its own tag, so a caller retries every {@link TransactionHistoryError} and none of these. The change stays on the
+ *   wallet's history backlog until the wallet next starts.
+ * @example
+ *   ```ts
+ *   Effect.retry(lookup, { schedule, while: (error) => error._tag === 'Wallet.TransactionHistory' });
+ *   ```;
+ */
+export class TransactionLookupRefusedError extends Data.TaggedError('Wallet.TransactionLookupRefused')<{
+  readonly message: string;
+  readonly cause?: unknown;
 }> {}
 
 /**

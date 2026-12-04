@@ -26,7 +26,8 @@ import {
   updatedValue,
 } from '@midnightntwrk/ledger-v8';
 import { ProtocolVersion, type SnapshotFormat, SyncProgress } from '@midnightntwrk/wallet-sdk-abstractions';
-import { Array as Arr, Option, pipe } from 'effect';
+import { Array as Arr, Option, pipe, type Schema } from 'effect';
+import { type DustSectionSchema } from '../types/DustWalletTypes.js';
 import { type Dust, type PendingDust } from './types/Dust.js';
 import { type CoinWithValue } from './CoinsAndBalances.js';
 import { type NetworkId, type UnprovenDustSpend } from './types/ledger.js';
@@ -43,6 +44,22 @@ export const PublicKey = {
   },
 };
 
+/**
+ * A change the wallet has applied whose history entry is not written yet: what the entry needs beyond the details the
+ * indexer gives.
+ */
+export type HistoryBacklogItem = Readonly<{
+  hash: string;
+  protocolVersion: number;
+  section: Schema.Schema.Type<typeof DustSectionSchema>;
+}>;
+
+/** Sets `historyBacklog`, leaving the field out altogether when it is empty: absent means the history has caught up. */
+const withHistoryBacklog = (wallet: CoreWallet, historyBacklog: readonly HistoryBacklogItem[]): CoreWallet => {
+  const { historyBacklog: _, ...rest } = wallet;
+  return historyBacklog.length === 0 ? rest : { ...rest, historyBacklog };
+};
+
 /** `date` truncated to whole seconds, as the ledger keeps the time a transaction declares in its `dustActions`. */
 const toWholeSeconds = (date: Date): Date => new Date(Math.floor(date.getTime() / 1000) * 1000);
 
@@ -53,6 +70,12 @@ export type CoreWallet = Readonly<{
   progress: SyncProgress.SyncProgress;
   networkId: NetworkId;
   pendingDust: Array<PendingDust>;
+  /**
+   * The applied changes whose history entries are not written yet. The update that applies a change adds it, and a
+   * second update drops it once its entry is written, so a snapshot is never ahead of its history: each start writes
+   * whatever is still here. Absent when empty, which means the history has caught up.
+   */
+  historyBacklog?: readonly HistoryBacklogItem[];
   /**
    * The snapshot fields this variant's schema does not declare, exactly as they were read, written back with the next
    * snapshot so a later release that wrote them still finds them. Absent when the snapshot carried none.
@@ -276,6 +299,31 @@ export const CoreWallet = {
       isConnected: isConnected ?? wallet.progress.isConnected,
     });
     return { ...wallet, progress: updatedProgress };
+  },
+
+  /**
+   * Adds applied changes to the history backlog, after whatever is already on it.
+   *
+   * @param wallet The wallet that applied the changes.
+   * @param items One item per applied change.
+   * @returns The wallet with the items on its backlog.
+   */
+  addToHistoryBacklog(wallet: CoreWallet, items: readonly HistoryBacklogItem[]): CoreWallet {
+    return withHistoryBacklog(wallet, [...(wallet.historyBacklog ?? []), ...items]);
+  },
+
+  /**
+   * Drops a change from the history backlog once its entry is written.
+   *
+   * @param wallet The wallet carrying the backlog.
+   * @param hash The transaction whose entry was written.
+   * @returns The wallet without that transaction on its backlog; the field is left out once the backlog is empty.
+   */
+  dropFromHistoryBacklog(wallet: CoreWallet, hash: string): CoreWallet {
+    return withHistoryBacklog(
+      wallet,
+      (wallet.historyBacklog ?? []).filter((item) => item.hash !== hash),
+    );
   },
 
   spendCoins(
