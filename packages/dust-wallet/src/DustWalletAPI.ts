@@ -185,6 +185,10 @@ export class DustWalletState<TSerialized = string> {
    *   Balances and dust already include these changes; only their history entries wait, for the indexer's details of the
    *   transaction. Empty means the history has caught up with the wallet. The list is saved with the wallet state, so
    *   the entries are still written after a restart.
+   *
+   *   A change whose lookup the indexer refuses (a 4xx other than 429, or a GraphQL error) stays on the list, and is
+   *   looked up again at each start, so nothing is dropped on a misconfigured indexer. Each refusal is logged at error
+   *   level with the transaction hash. A list that never empties therefore means a lookup the indexer keeps refusing.
    * @example
    *   ```typescript
    *   const state = await wallet.waitForSyncedState();

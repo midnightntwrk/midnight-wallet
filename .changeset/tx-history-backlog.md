@@ -14,7 +14,8 @@ is tried again about once a minute.
 What apps need to know:
 
 - **New read-only `historyBacklog`** on `ShieldedWalletState` and `DustWalletState`, a list of `HistoryBacklogItem`
-  (`{ hash, protocolVersion, section }`). Empty means the history has caught up with the wallet.
+  (`{ hash, protocolVersion, section }`). Empty means the history has caught up with the wallet. A change whose
+  lookup the indexer keeps refusing stays on it, so a list that never empties points at the error logged for its hash.
 - **Save the wallet state before the transaction history.** Saved in that order, every entry the state no longer owes is
   in the history, and a restored wallet writes the rest. Saved the other way round, an entry written in between can be
   in neither.
@@ -22,4 +23,6 @@ What apps need to know:
   lookup waiting cannot fix: a 4xx other than 429, a GraphQL error, an invalid indexer URL, or the simulator's "No
   transaction found". These used to fail as `TransactionHistoryError`; code that catches that tag to handle a refused
   lookup should catch the new one too. A refused change stays on the backlog and is tried again at the next start.
+- **Variant-level API** (the `./v1` and `./v2` entry points): `TransactionHistory`'s `put` now takes the backlog item,
+  `(item, metadata)`. The wallet and facade APIs most apps use are unchanged.
 - The snapshot gains one optional top-level field, so the snapshot format version is unchanged and older builds keep it.
