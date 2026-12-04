@@ -131,6 +131,11 @@ export type CrossLedgerMigrationConfiguration = {
  *   where the replay begins. A wallet that rewound to zero would wait on a stretch of the timeline this ledger
  *   version's events do not occupy.
  *
+ *   The history backlog does not cross here, unlike in the V2 variant's migration. This is the oldest variant the wallet
+ *   registers, so no variant before it exists to hand it a state, let alone a backlog of owed history entries: this
+ *   variant never receives a crossing on a real chain, and the seam exists only so both twins declare the same builder
+ *   surface.
+ *
  *   If the ledger team ships a byte-level translation for wallet local state, it replaces this instance without touching
  *   anything around it — that is the point of the {@link StateMigration} seam.
  * @param configuration Supplies this ledger version's dust parameters for the fresh state.

@@ -151,7 +151,7 @@ export const makeCrossLedgerMigration = (
           protocolVersion: previousState.protocolVersion,
           progress: previousState.progress,
           dustParameters: configuration.dustParameters,
-          ...(previousState.historyBacklog === undefined ? {} : { historyBacklog: previousState.historyBacklog }),
+          historyBacklog: previousState.historyBacklog,
         }),
         previousState.unknownFields ?? {},
       ),
