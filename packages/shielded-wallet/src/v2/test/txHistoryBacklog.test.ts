@@ -515,20 +515,26 @@ describe('RunningV2Variant history backlog', () => {
     expect(entryOf(result.entries, tx)).toBeUndefined();
     // Logged as an error naming its transaction, since nothing tries it again before the wallet next starts.
     expect(result.logs.some(({ level, message }) => level === 'ERROR' && message.includes(tx))).toBe(true);
+    // Never as a warning: a warning says the lookup will be tried again, and a refused one is not.
+    expect(result.logs.filter(({ level, message }) => level === 'WARN' && message.includes(tx))).toEqual([]);
   });
 
   it('should look a transaction up once when its only source holds an entry with no block, and keep it on the backlog for the next start', async () => {
+    const tx = 'bb'.repeat(32);
     const result = await runVariant({
       storage: emptyStorage(),
-      batches: [['tx']],
+      batches: [[tx]],
       indexer: blocklessAll,
       settleFor: Duration.hours(1),
     });
 
     // Waiting cannot add the block, so an hour brings no second lookup.
-    expect(result.lookups.filter(({ hash }) => hash === 'tx')).toHaveLength(1);
-    expect(result.backlog).toEqual([backlogItem('tx')]);
-    expect(entryOf(result.entries, 'tx')).toBeUndefined();
+    expect(result.lookups.filter(({ hash }) => hash === tx)).toHaveLength(1);
+    expect(result.backlog).toEqual([backlogItem(tx)]);
+    expect(entryOf(result.entries, tx)).toBeUndefined();
+    // Logged once as an error naming its transaction, and never as a warning, which would promise another try.
+    expect(result.logs.filter(({ level, message }) => level === 'ERROR' && message.includes(tx))).toHaveLength(1);
+    expect(result.logs.filter(({ level, message }) => level === 'WARN' && message.includes(tx))).toEqual([]);
   });
 
   it('should keep a second backlog item for the same transaction until its own entry is written, so a transaction split across two updates loses no section', async () => {
@@ -660,5 +666,35 @@ describe('RunningV2Variant history backlog', () => {
     expect(result.firstLookupsAfter).toBe(1);
     expect(result.entry?.lifecycle).toEqual(finalizedLifecycle);
     expect(result.backlogAfter).toEqual([]);
+  });
+});
+
+describe('CoreWallet.dropFromHistoryBacklog', () => {
+  const walletWithBacklog = (backlog: readonly HistoryBacklogItem[]): CoreWallet => ({
+    ...CoreWallet.init(new ledger.ZswapLocalState(), ledger.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 1)), networkId),
+    historyBacklog: backlog,
+  });
+
+  it('should drop only the item whose protocol version matches, because the same change under another version is a different entry still owed', () => {
+    const underV1 = backlogItem('tx');
+    const underV2 = { ...backlogItem('tx'), protocolVersion: 2 };
+
+    const dropped = CoreWallet.dropFromHistoryBacklog(walletWithBacklog([underV1, underV2]), underV2);
+
+    expect(backlogOf(dropped)).toEqual([underV1]);
+  });
+
+  it('should drop exactly one of two identical items, because each stands for an entry written once', () => {
+    const item = backlogItem('tx');
+
+    const dropped = CoreWallet.dropFromHistoryBacklog(walletWithBacklog([item, item]), item);
+
+    expect(backlogOf(dropped)).toEqual([item]);
+  });
+
+  it('should return the wallet unchanged when the written item is not on its backlog, so a write never drops another change', () => {
+    const wallet = walletWithBacklog([backlogItem('tx-owed')]);
+
+    expect(CoreWallet.dropFromHistoryBacklog(wallet, backlogItem('tx-other'))).toEqual(wallet);
   });
 });
