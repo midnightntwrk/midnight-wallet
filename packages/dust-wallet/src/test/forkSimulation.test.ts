@@ -52,16 +52,18 @@ import {
   Event as V9Event,
 } from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { Deferred, Effect, Option, Queue, Ref, Stream } from 'effect';
+import { Deferred, Duration, Effect, Option, Queue, Ref, Schedule, Stream, type Scope } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
+import { type HistoryBacklogItem } from '../types/DustWalletTypes.js';
 import { CoreWallet as V1CoreWallet } from '../v1/CoreWallet.js';
 import { V1Tag } from '../v1/RunningV1Variant.js';
+import { type TransactionHistoryService as V1TransactionHistoryService } from '../v1/TransactionHistory.js';
 import { DUST_EVENT_COUNT, buildDustChain, dustSeed, freshWallet as freshV1Wallet } from '../v1/test/dustEvents.js';
 import { CoreWallet as V2CoreWallet, type HistoryBacklogItem as V2HistoryBacklogItem } from '../v2/CoreWallet.js';
 import { V2Tag } from '../v2/RunningV2Variant.js';
 import { dustParameters as v9DustParameters, freshWallet as freshV2Wallet } from '../v2/test/dustEvents.js';
 import { type TimelineEvent, numberedFrom, reframeAsV9 } from './forkReplay.js';
-import { makeForkWallet } from './forkHarness.js';
+import { type ForkWallet, makeForkWallet } from './forkHarness.js';
 import {
   balanceAt,
   commitmentTreeRoot,
@@ -451,3 +453,159 @@ describe('a dust wallet crossing a hard fork', () => {
     60_000,
   );
 });
+
+describe('a dust wallet handing over while V1 history writes are still running', () => {
+  it(
+    'should finish each V1 history write still running at the hand-over, so every change the V1 variant applied is written exactly once and none is reported as not recorded',
+    async () =>
+      Effect.gen(function* () {
+        const logs = yield* capturedConsole;
+        // Each V1 write is held until the V2 variant is running: it is still in flight when the V1 variant closes,
+        // which is the moment a write tied to that variant's lifetime is lost.
+        const handedOver = yield* Deferred.make<void>();
+        const written = yield* Ref.make<readonly HistoryBacklogItem[]>([]);
+
+        const { wallet, owedByV1 } = yield* crossTheForkWithV1History(
+          {
+            put: (item) =>
+              Deferred.await(handedOver).pipe(Effect.zipRight(Ref.update(written, (items) => [...items, item]))),
+            getTransactionDetails: (hash) => Effect.succeed(transactionDetails(hash)),
+          },
+          // The premise: the changes are applied, and their writes are running but not done.
+          (wallet) =>
+            Effect.gen(function* () {
+              expect(yield* Ref.get(written)).toEqual([]);
+              expect(yield* wallet.activeTag).toBe(V1Tag);
+            }),
+        );
+        expect(yield* wallet.activeTag).toBe(V2Tag);
+        yield* Deferred.succeed(handedOver, undefined);
+
+        const landed = yield* atLeast(written, owedByV1.length);
+        // Every change the V1 variant owed, each once: nothing cut off, nothing written twice.
+        expect(landed).toHaveLength(owedByV1.length);
+        expect(landed).toEqual(expect.arrayContaining([...owedByV1]));
+        expect(logs.filter((line) => /not recorded/.test(line))).toHaveLength(0);
+      }).pipe(Effect.scoped, Effect.runPromise),
+    60_000,
+  );
+
+  it(
+    'should stop within the grace, reporting each V1 history write still running from before the hand-over as not recorded, because a write must not hold up the stop past the grace nor vanish unreported',
+    async () =>
+      Effect.gen(function* () {
+        const logs = yield* capturedConsole;
+        // Writes that never finish, carried past the hand-over: the V1 variant is gone, so nothing but the wallet's
+        // own lifetime bounds them.
+        const started = yield* Ref.make<readonly string[]>([]);
+
+        const { wallet, owedByV1 } = yield* crossTheForkWithV1History({
+          put: (item) => Ref.update(started, (hashes) => [...hashes, item.hash]).pipe(Effect.zipRight(Effect.never)),
+          getTransactionDetails: (hash) => Effect.succeed(transactionDetails(hash)),
+        });
+        // The premise: one write per owed change is still running after the hand-over.
+        expect(yield* atLeast(started, owedByV1.length)).toHaveLength(owedByV1.length);
+
+        const stopped = yield* wallet.stop.pipe(Effect.timeoutOption(Duration.seconds(2)));
+        expect(Option.isSome(stopped)).toBe(true);
+        expect(owedByV1.filter(({ hash }) => !loggedAsNotRecorded(logs, hash))).toEqual([]);
+      }).pipe(Effect.scoped, Effect.runPromise),
+    60_000,
+  );
+});
+
+/** A lookup that answers at once, so a history write waits on nothing but its `put`. */
+const transactionDetails = (hash: string) => ({
+  hash,
+  block: { hash: '', height: 0, timestamp: 0 },
+  status: 'SUCCESS' as const,
+  identifiers: [],
+  fees: null,
+});
+
+/**
+ * Drives a forking dust wallet whose V1 variant writes through `v1History` across the v9 fork, until the V2 variant
+ * holds the re-discovered dust.
+ *
+ * @param v1History The history the V1 variant writes through; the V2 variant's answers and writes nothing.
+ * @param whileV1Runs Checks run once the V1 variant has applied the ledger-v8 history, while the chain is still below
+ *   `forks.v9`.
+ * @returns The wallet, and the changes the V1 variant still owed a history entry for when it applied that history.
+ */
+const crossTheForkWithV1History = (
+  v1History: V1TransactionHistoryService,
+  whileV1Runs: (wallet: ForkWallet) => Effect.Effect<void> = () => Effect.void,
+) =>
+  Effect.gen(function* () {
+    const chain = yield* Effect.promise(() => buildDustChain());
+    const replay = replayOf(chain.eventBytes);
+    const wire = yield* Queue.unbounded<readonly TimelineEvent[]>();
+    const replayed = yield* Deferred.make<readonly TimelineEvent[]>();
+
+    const wallet = yield* makeForkWallet({
+      v8: Stream.fromQueue(wire),
+      replayed: Deferred.await(replayed),
+      networkId,
+      forkVersion,
+      seed: dustSeed(),
+      dustParameters: {
+        v8: V8LedgerParameters.initialParameters().dust,
+        v9: v9DustParameters(),
+      },
+      syncTime: chain.syncTime,
+      history: { v1: v1History },
+    });
+    yield* Effect.addFinalizer(() => wallet.stop);
+    yield* wallet.start;
+
+    yield* Queue.offer(wire, v8History(chain.eventBytes));
+    const v1State = yield* wallet.awaitState((state) => dustCount(state.state) === DUST_EVENT_COUNT);
+    const owedByV1 = v1State.state.historyBacklog ?? [];
+    expect(owedByV1.length).toBeGreaterThan(0);
+    yield* whileV1Runs(wallet);
+
+    yield* Queue.offer(wire, [replay[0]]);
+    yield* Deferred.succeed(replayed, replay);
+    yield* wallet.awaitMigration;
+    yield* wallet.awaitState((state) => state.version >= forkVersion && dustCount(state.state) === DUST_EVENT_COUNT);
+
+    return { wallet, owedByV1 };
+  });
+
+/**
+ * What `ref` holds, once it holds at least `count` entries or two seconds have passed.
+ *
+ * @remarks
+ *   Bounded rather than awaited, so a write that never lands fails the assertion that follows with what there was,
+ *   instead of hanging the test.
+ */
+const atLeast = <A>(ref: Ref.Ref<readonly A[]>, count: number): Effect.Effect<readonly A[]> =>
+  Ref.get(ref).pipe(
+    Effect.filterOrFail((entries) => entries.length >= count),
+    Effect.retry(Schedule.spaced(Duration.millis(10)).pipe(Schedule.upTo(Duration.seconds(2)))),
+    Effect.orElse(() => Ref.get(ref)),
+  );
+
+/**
+ * Every line written to the console for the rest of the scope, while the console itself stays quiet.
+ *
+ * @remarks
+ *   The wallet runs on its own Effect runtime behind a Promise API, so its log lines reach only the global console, not a
+ *   logger the test could provide. The array is mutated by the spies: it is test scaffolding, released with the scope.
+ */
+const capturedConsole: Effect.Effect<readonly string[], never, Scope.Scope> = Effect.acquireRelease(
+  Effect.sync(() => {
+    const lines: string[] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        lines.push(args.map(String).join(' '));
+      }),
+    );
+    return { lines, spies };
+  }),
+  ({ spies }) => Effect.sync(() => spies.forEach((spy) => spy.mockRestore())),
+).pipe(Effect.map(({ lines }) => lines));
+
+/** Whether a warning says the history section of `hash` was not recorded. */
+const loggedAsNotRecorded = (lines: readonly string[], hash: string): boolean =>
+  lines.some((line) => line.includes(hash) && /not recorded/.test(line));

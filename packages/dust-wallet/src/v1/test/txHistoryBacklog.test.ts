@@ -300,6 +300,10 @@ type Moment = { readonly backlog: readonly string[]; readonly history: readonly 
 
 type LogLine = { readonly level: string; readonly message: string };
 
+/** The lines logged at `level` that name the transaction `hash`. */
+const logsNaming = (logs: readonly LogLine[], level: string, hash: string): readonly LogLine[] =>
+  logs.filter((line) => line.level === level && line.message.includes(hash));
+
 /**
  * Runs a V1 variant over `batches` against `storage`, recording the backlog and the history at each state change, every
  * indexer lookup and every log line, and lets `settleFor` pass on the test clock. Lines logged while the wallet runs
@@ -597,10 +601,10 @@ describe('RunningV1Variant history backlog', () => {
     expect(result.lookups.filter(({ hash }) => hash === refused)).toHaveLength(1);
     expect(result.backlog).toEqual([backlogItem(refused)]);
     expect(entryOf(result.entries, refused)).toBeUndefined();
-    // The error names the transaction, so a backlog that never empties can be traced to the lookup refused for it.
-    expect(result.logs.some(({ level, message }) => level === 'ERROR' && message.includes(refused))).toBe(true);
+    // One error names the transaction, so a backlog that never empties can be traced to the lookup refused for it.
+    expect(logsNaming(result.logs, 'ERROR', refused)).toHaveLength(1);
     // A refused lookup is not tried again, so no warning says it is.
-    expect(result.logs.filter(({ level, message }) => level === 'WARN' && message.includes(refused))).toHaveLength(0);
+    expect(logsNaming(result.logs, 'WARN', refused)).toHaveLength(0);
   });
 
   it('should look a transaction up once when the indexer answers with no block for it, and keep it on the backlog, because waiting cannot add the block', async () => {
@@ -616,10 +620,8 @@ describe('RunningV1Variant history backlog', () => {
     expect(result.backlog).toEqual([backlogItem(blockless)]);
     expect(entryOf(result.entries, blockless)).toBeUndefined();
     // One error names the transaction, and no warning says its lookup is tried again, because it is not.
-    expect(result.logs.filter(({ level, message }) => level === 'ERROR' && message.includes(blockless))).toHaveLength(
-      1,
-    );
-    expect(result.logs.filter(({ level, message }) => level === 'WARN' && message.includes(blockless))).toHaveLength(0);
+    expect(logsNaming(result.logs, 'ERROR', blockless)).toHaveLength(1);
+    expect(logsNaming(result.logs, 'WARN', blockless)).toHaveLength(0);
   });
 
   it('should keep a second backlog item for the same transaction until its own entry is written, so a transaction split across two updates loses no section', async () => {

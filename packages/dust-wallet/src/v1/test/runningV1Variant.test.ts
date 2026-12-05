@@ -38,7 +38,7 @@ import {
 } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { chooseCoin, makeDefaultCoinsAndBalancesCapability } from '../CoinsAndBalances.js';
-import { CoreWallet, PublicKey } from '../CoreWallet.js';
+import { CoreWallet, type HistoryBacklogItem, PublicKey } from '../CoreWallet.js';
 import { makeDefaultKeysCapability } from '../Keys.js';
 import { StateChange, VersionChangeType } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { RunningV1Variant, syncRetrySchedule } from '../RunningV1Variant.js';
@@ -143,6 +143,57 @@ const variantContextOf = (
   };
 };
 
+/** One backlog item per hash: a change the wallet applied whose history entry is still owed. */
+const backlogItemsOf = (hashes: readonly string[]): readonly HistoryBacklogItem[] =>
+  hashes.map((hash) => ({ hash, protocolVersion: 1, section: { receivedUtxos: [], spentUtxos: [] } }));
+
+/**
+ * A variant over an empty wallet whose backlog carries `carried`, syncing `batches` and recording history through
+ * {@link trackingHistoryService}, with fresh counters to observe it by. `runBeyondVariant` is passed on only when given,
+ * so a test can stand in for the runtime or leave the variant without one.
+ */
+const fanOutVariant = ({
+  scope,
+  batches,
+  carried = [],
+  runBeyondVariant,
+}: {
+  scope: Scope.Scope;
+  batches: readonly FakeSyncUpdate[];
+  carried?: readonly HistoryBacklogItem[];
+  runBeyondVariant?: (work: Effect.Effect<void>) => Effect.Effect<void>;
+}): Effect.Effect<{
+  variant: RunningV1Variant<string, FakeSyncUpdate, FinalizedTransaction, null>;
+  counters: FanOutCounters;
+}> =>
+  Effect.gen(function* () {
+    const counters: FanOutCounters = {
+      inFlight: yield* Ref.make(0),
+      maxInFlight: yield* Ref.make(0),
+      recorded: yield* Ref.make(0),
+    };
+    const secretKey = DustSecretKey.fromSeed(Buffer.alloc(32, 1));
+    const stateRef = yield* SubscriptionRef.make(
+      CoreWallet.addToHistoryBacklog(
+        CoreWallet.initEmpty(LedgerParameters.initialParameters().dust, secretKey, networkId),
+        carried,
+      ),
+    );
+    const variant = new RunningV1Variant(
+      scope,
+      {
+        stateRef,
+        activationRange: ProtocolVersion.makeRange(
+          ProtocolVersion.MinSupportedVersion,
+          ProtocolVersion.MaxSupportedVersion,
+        ),
+        ...(runBeyondVariant === undefined ? {} : { runBeyondVariant }),
+      },
+      variantContextOf(batches, trackingHistoryService(counters)),
+    );
+    return { variant, counters };
+  });
+
 describe('RunningV1Variant.startSync tx-history fan-out', () => {
   it('caps in-flight lookups at 8 across overlapping sync batches, and still records every change', async () => {
     // Two batches of 6: each batch alone is below the fan-out limit of 8, so any excess concurrency can only come
@@ -153,27 +204,8 @@ describe('RunningV1Variant.startSync tx-history fan-out', () => {
     ];
 
     const result = await Effect.gen(function* () {
-      const counters: FanOutCounters = {
-        inFlight: yield* Ref.make(0),
-        maxInFlight: yield* Ref.make(0),
-        recorded: yield* Ref.make(0),
-      };
-      const secretKey = DustSecretKey.fromSeed(Buffer.alloc(32, 1));
-      const stateRef = yield* SubscriptionRef.make(
-        CoreWallet.initEmpty(LedgerParameters.initialParameters().dust, secretKey, networkId),
-      );
       const scope = yield* Scope.make();
-      const variant = new RunningV1Variant(
-        scope,
-        {
-          stateRef,
-          activationRange: ProtocolVersion.makeRange(
-            ProtocolVersion.MinSupportedVersion,
-            ProtocolVersion.MaxSupportedVersion,
-          ),
-        },
-        variantContextOf(batches, trackingHistoryService(counters)),
-      );
+      const { variant, counters } = yield* fanOutVariant({ scope, batches });
 
       // Drain the sync stream: both batches apply and fork their tx-history lookups into the variant scope.
       yield* variant.startSync(null).pipe(Stream.runDrain, Effect.provideService(Scope.Scope, scope));
@@ -198,91 +230,61 @@ describe('RunningV1Variant.startSync tx-history fan-out', () => {
   it("should keep recording history after the variant's own scope closes, when the runtime runs it beyond the variant", async () => {
     const sources = ['a1', 'a2', 'a3'];
     // Changes the snapshot carried, still owed an entry: their writes run beyond the variant like those of new changes.
-    const carried = ['c1', 'c2'].map((hash) => ({
-      hash,
-      protocolVersion: 1,
-      section: { receivedUtxos: [], spentUtxos: [] },
-    }));
+    const carried = backlogItemsOf(['c1', 'c2']);
 
-    const recorded = await Effect.gen(function* () {
-      const counters: FanOutCounters = {
-        inFlight: yield* Ref.make(0),
-        maxInFlight: yield* Ref.make(0),
-        recorded: yield* Ref.make(0),
-      };
-      const secretKey = DustSecretKey.fromSeed(Buffer.alloc(32, 1));
-      const stateRef = yield* SubscriptionRef.make(
-        CoreWallet.addToHistoryBacklog(
-          CoreWallet.initEmpty(LedgerParameters.initialParameters().dust, secretKey, networkId),
-          carried,
-        ),
-      );
+    const { parked, recorded } = await Effect.gen(function* () {
       const variantScope = yield* Scope.make();
       // Stands in for the runtime, which runs such work in a scope of its own that outlives the variant.
       const runtimeScope = yield* Scope.make();
-      const variant = new RunningV1Variant(
-        variantScope,
-        {
-          stateRef,
-          activationRange: ProtocolVersion.makeRange(
-            ProtocolVersion.MinSupportedVersion,
-            ProtocolVersion.MaxSupportedVersion,
-          ),
-          runBeyondVariant: (work) => Effect.forkIn(work, runtimeScope).pipe(Effect.asVoid),
-        },
-        variantContextOf([sources], trackingHistoryService(counters)),
-      );
+      const { variant, counters } = yield* fanOutVariant({
+        scope: variantScope,
+        batches: [sources],
+        carried,
+        runBeyondVariant: (work) => Effect.forkIn(work, runtimeScope).pipe(Effect.asVoid),
+      });
 
       yield* variant.startSync(null).pipe(Stream.runDrain, Effect.provideService(Scope.Scope, variantScope));
       // Every recording has started and is parked for 10s on the clock when the variant's scope closes, as it does
       // when the wallet hands over to the next variant.
       yield* TestClock.adjust(Duration.millis(1));
+      const parkedBeforeClose = yield* Ref.get(counters.inFlight);
       yield* Scope.close(variantScope, Exit.void);
       yield* TestClock.adjust(Duration.minutes(1));
       const recordedAfterClose = yield* Ref.get(counters.recorded);
 
       yield* Scope.close(runtimeScope, Exit.void);
-      return recordedAfterClose;
+      return { parked: parkedBeforeClose, recorded: recordedAfterClose };
     }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
 
+    // Every write, of new and carried changes alike, was under way when the variant's scope closed, so each one
+    // landing shows it outlived that scope rather than starting after it.
+    expect(parked).toBe(sources.length + carried.length);
     expect(recorded).toBe(sources.length + carried.length);
   });
 
   it("should stop recording history when the variant's own scope closes, when no runtime runs it beyond the variant", async () => {
     const sources = ['a1', 'a2', 'a3'];
+    // Changes the snapshot carried, still owed an entry: with no runtime, their writes are bounded by the variant's
+    // scope like those of new changes.
+    const carried = backlogItemsOf(['c1', 'c2']);
 
-    const recorded = await Effect.gen(function* () {
-      const counters: FanOutCounters = {
-        inFlight: yield* Ref.make(0),
-        maxInFlight: yield* Ref.make(0),
-        recorded: yield* Ref.make(0),
-      };
-      const secretKey = DustSecretKey.fromSeed(Buffer.alloc(32, 1));
-      const stateRef = yield* SubscriptionRef.make(
-        CoreWallet.initEmpty(LedgerParameters.initialParameters().dust, secretKey, networkId),
-      );
+    const { parked, recorded } = await Effect.gen(function* () {
       const variantScope = yield* Scope.make();
-      const variant = new RunningV1Variant(
-        variantScope,
-        {
-          stateRef,
-          activationRange: ProtocolVersion.makeRange(
-            ProtocolVersion.MinSupportedVersion,
-            ProtocolVersion.MaxSupportedVersion,
-          ),
-        },
-        variantContextOf([sources], trackingHistoryService(counters)),
-      );
+      const { variant, counters } = yield* fanOutVariant({ scope: variantScope, batches: [sources], carried });
 
       yield* variant.startSync(null).pipe(Stream.runDrain, Effect.provideService(Scope.Scope, variantScope));
       // Every recording has started and is parked for 10s on the clock when the variant's scope closes: with nothing
       // outliving the variant, that scope is all that bounds them.
       yield* TestClock.adjust(Duration.millis(1));
+      const parkedBeforeClose = yield* Ref.get(counters.inFlight);
       yield* Scope.close(variantScope, Exit.void);
       yield* TestClock.adjust(Duration.minutes(1));
-      return yield* Ref.get(counters.recorded);
+      return { parked: parkedBeforeClose, recorded: yield* Ref.get(counters.recorded) };
     }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
 
+    // Every write, of new and carried changes alike, was under way when the scope closed, so none landing afterwards
+    // shows the close cut them off rather than that they never started.
+    expect(parked).toBe(sources.length + carried.length);
     expect(recorded).toBe(0);
   });
 });

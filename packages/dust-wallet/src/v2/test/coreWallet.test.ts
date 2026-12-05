@@ -275,12 +275,31 @@ describe('CoreWallet history backlog', () => {
   const walletOwing = (items: readonly HistoryBacklogItem[]): CoreWallet =>
     CoreWallet.addToHistoryBacklog(CoreWallet.initEmpty(dustParameters, secretKey, networkId), items);
 
-  it('should drop only the item applied by the written protocol version, because the same section applied by another ledger is a different change', () => {
+  it('should drop only the item applied by the written protocol version, because the same section applied under another protocol version is a different change', () => {
     const wallet = walletOwing([itemOf('tx', 1), itemOf('tx', 2)]);
 
     const dropped = CoreWallet.dropFromHistoryBacklog(wallet, itemOf('tx', 2));
 
     expect(dropped.historyBacklog).toEqual([itemOf('tx', 1)]);
+  });
+
+  it('should drop only the item whose section matches, because another section of the same transaction is an entry still owed', () => {
+    const utxo = { initialValue: 10n, nonce: 7n, seq: 1, backingNight: 'ab'.repeat(32), mtIndex: 3n };
+    const received: HistoryBacklogItem = {
+      hash: 'tx',
+      protocolVersion: 1,
+      section: { receivedUtxos: [utxo], spentUtxos: [] },
+    };
+    const spent: HistoryBacklogItem = {
+      hash: 'tx',
+      protocolVersion: 1,
+      section: { receivedUtxos: [], spentUtxos: [utxo] },
+    };
+    const wallet = walletOwing([received, spent]);
+
+    const dropped = CoreWallet.dropFromHistoryBacklog(wallet, spent);
+
+    expect(dropped.historyBacklog).toEqual([received]);
   });
 
   it('should drop exactly one of two identical items, because each stands for an entry still to be written', () => {
