@@ -9,8 +9,9 @@ The shielded and Dust wallets now keep a backlog of the changes they have applie
 yet. The update that applies a change adds it to the backlog; the wallet looks up the transaction, writes its entry, and
 only then drops that one item, so a transaction whose changes arrive in more than one update keeps every section. The
 backlog is saved with the wallet state, so every start, including after a restore, writes what is still on it, and it
-is carried across the v9 fork. While the wallet runs, a write that fails in a way waiting can fix is tried again about
-once a minute.
+is carried across the v9 fork. In both wallets a write still running at the v9 hand-over finishes there; only stopping
+the wallet cuts one off, after a short grace, and leaves it on the backlog. While the wallet runs, a write that fails in
+a way waiting can fix is tried again about once a minute.
 
 What apps need to know:
 

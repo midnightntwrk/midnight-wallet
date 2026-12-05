@@ -219,6 +219,13 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
 > {
   __polyTag__: typeof V2Tag = V2Tag;
   readonly #scope: Scope.Scope;
+  /**
+   * Starts history work beyond this variant, through the runtime, so a write still running when this variant hands over
+   * to the next one finishes. Stopping the wallet gives that work a short grace to land, then interrupts the rest; each
+   * interrupted write is logged. A context built outside the runtime does not offer this, and falls back to the
+   * variant's own scope.
+   */
+  readonly #runBeyondVariant: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly #context: Variant.VariantContext<CoreWallet>;
   readonly #v2Context: RunningV2Variant.Context<TSerialized, TSyncUpdate, TTransaction, TStartAux>;
   // Variant-wide cap on concurrent tx-history lookups. Each sync batch forks its own fan-out fiber, so a per-batch
@@ -254,6 +261,7 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
     v2Context: RunningV2Variant.Context<TSerialized, TSyncUpdate, TTransaction, TStartAux>,
   ) {
     this.#scope = scope;
+    this.#runBeyondVariant = context.runBeyondVariant ?? ((work) => Effect.forkIn(work, scope).pipe(Effect.asVoid));
     this.#context = context;
     this.#v2Context = v2Context;
     this.#syncLock = Effect.runSync(Ref.make(false));
@@ -294,8 +302,8 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
     // client layers take `Scope` as an input requirement rather than discharging one of their own — so a pass drained
     // straight into the variant scope leaves its clients open there until the wallet stops, one more set per repeat.
     // Scoping here closes them as the pass ends, on success, failure or interruption alike, and before any retry delay.
-    // The tx-history fan-out `startSync` forks is deliberately unaffected: it is pinned to the variant scope
-    // explicitly, and none of its work needs a client this scope holds.
+    // The tx-history fan-out `startSync` forks is deliberately unaffected: it runs beyond the variant, or in the
+    // variant scope when no runtime offers that, and none of its work needs a client this scope holds.
     const pass = this.startSync(startAux).pipe(Stream.runScoped(Sink.drain), Effect.scoped);
 
     // Retrying the drained pass rather than the stream keeps the scope inside the retry: a failed attempt gives its
@@ -373,11 +381,10 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
                 Effect.flatMap((items) =>
                   // Skip the tx-history fork entirely when there are no changes. Forking unconditionally allocates
                   // a fiber per apply call (one for every batch the sync emits, even the all-progress ones), which
-                  // adds up fast during catch-up. The forked writes stay interruptible, so a stop or a hand-over
-                  // to another variant cuts them off, each leaving its change on the backlog.
-                  items.length === 0 ? Effect.void : Effect.forkScoped(restore(this.#writeAll(items))),
+                  // adds up fast during catch-up. The forked writes stay interruptible, so stopping the wallet cuts
+                  // them off, each leaving its change on the backlog.
+                  items.length === 0 ? Effect.void : pipe(this.#writeAll(items), restore, this.#runBeyondVariant),
                 ),
-                Effect.provideService(Scope.Scope, this.#scope),
               ),
             ),
           ),
@@ -394,7 +401,7 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
       SubscriptionRef.get(this.#context.stateRef),
       Effect.flatMap((state) => {
         const carried = state.historyBacklog ?? [];
-        return carried.length === 0 ? Effect.void : Effect.forkIn(this.#writeAll(carried), this.#scope);
+        return carried.length === 0 ? Effect.void : this.#runBeyondVariant(this.#writeAll(carried));
       }),
       Effect.asVoid,
     );
@@ -442,7 +449,7 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
       Effect.retry({ schedule: recordRetrySchedule, while: isRetryable }),
       Effect.onInterrupt(() =>
         Effect.logWarning(
-          `Dust tx-history section for ${hash} not recorded: it was cut off when this variant stopped, because the wallet stopped or handed over to another variant; it stays on the backlog for the next variant or start`,
+          `Dust tx-history section for ${hash} not recorded when the wallet stopped; it stays on the backlog for the next start`,
         ),
       ),
       Effect.catchAllCause((cause) =>
