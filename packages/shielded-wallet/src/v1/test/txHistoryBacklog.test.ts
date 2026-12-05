@@ -314,6 +314,10 @@ const runVariant = ({
 const entryOf = (entries: readonly Entry[], hash: string): Entry | undefined =>
   entries.find((entry) => entry.hash === hash);
 
+/** The log lines at `level` that name the transaction `hash`. */
+const logsNaming = (logs: readonly LogLine[], level: string, hash: string): readonly LogLine[] =>
+  logs.filter((line) => line.level === level && line.message.includes(hash));
+
 const emptyStorage = (): Storage => new InMemoryTransactionHistoryStorage(ShieldedTransactionHistoryEntrySchema);
 
 const backlogItem = (hash: string, section: HistoryBacklogItem['section'] = emptySection): HistoryBacklogItem => ({
@@ -513,10 +517,11 @@ describe('RunningV1Variant history backlog', () => {
     expect(result.lookups.filter(({ hash }) => hash === tx)).toHaveLength(1);
     expect(result.backlog).toEqual([backlogItem(tx)]);
     expect(entryOf(result.entries, tx)).toBeUndefined();
-    // Logged as an error naming its transaction, since nothing tries it again before the wallet next starts.
-    expect(result.logs.some(({ level, message }) => level === 'ERROR' && message.includes(tx))).toBe(true);
+    // Logged once as an error naming its transaction, since nothing tries it again before the wallet next starts or the
+    // V2 variant takes over.
+    expect(logsNaming(result.logs, 'ERROR', tx)).toHaveLength(1);
     // Never as a warning: a warning says the lookup will be tried again, and a refused one is not.
-    expect(result.logs.filter(({ level, message }) => level === 'WARN' && message.includes(tx))).toEqual([]);
+    expect(logsNaming(result.logs, 'WARN', tx)).toHaveLength(0);
   });
 
   it('should look a transaction up once when its only source holds an entry with no block, and keep it on the backlog for the next start', async () => {
@@ -533,8 +538,8 @@ describe('RunningV1Variant history backlog', () => {
     expect(result.backlog).toEqual([backlogItem(tx)]);
     expect(entryOf(result.entries, tx)).toBeUndefined();
     // Logged once as an error naming its transaction, and never as a warning, which would promise another try.
-    expect(result.logs.filter(({ level, message }) => level === 'ERROR' && message.includes(tx))).toHaveLength(1);
-    expect(result.logs.filter(({ level, message }) => level === 'WARN' && message.includes(tx))).toEqual([]);
+    expect(logsNaming(result.logs, 'ERROR', tx)).toHaveLength(1);
+    expect(logsNaming(result.logs, 'WARN', tx)).toHaveLength(0);
   });
 
   it('should keep a second backlog item for the same transaction until its own entry is written, so a transaction split across two updates loses no section', async () => {
@@ -676,12 +681,21 @@ describe('CoreWallet.dropFromHistoryBacklog', () => {
   });
 
   it('should drop only the item whose protocol version matches, because the same change under another version is a different entry still owed', () => {
-    const underV1 = backlogItem('tx');
-    const underV2 = { ...backlogItem('tx'), protocolVersion: 2 };
+    const atVersion1 = backlogItem('tx');
+    const atVersion2 = { ...backlogItem('tx'), protocolVersion: 2 };
 
-    const dropped = CoreWallet.dropFromHistoryBacklog(walletWithBacklog([underV1, underV2]), underV2);
+    const dropped = CoreWallet.dropFromHistoryBacklog(walletWithBacklog([atVersion1, atVersion2]), atVersion2);
 
-    expect(backlogOf(dropped)).toEqual([underV1]);
+    expect(backlogOf(dropped)).toEqual([atVersion1]);
+  });
+
+  it('should drop only the item whose section matches, because another section of the same transaction is an entry still owed', () => {
+    const received = backlogItem('tx', { receivedCoins: [coinOf(10n, 3n)], spentCoins: [] });
+    const spent = backlogItem('tx', { receivedCoins: [], spentCoins: [coinOf(4n, 1n)] });
+
+    const dropped = CoreWallet.dropFromHistoryBacklog(walletWithBacklog([received, spent]), spent);
+
+    expect(backlogOf(dropped)).toEqual([received]);
   });
 
   it('should drop exactly one of two identical items, because each stands for an entry written once', () => {
@@ -695,6 +709,6 @@ describe('CoreWallet.dropFromHistoryBacklog', () => {
   it('should return the wallet unchanged when the written item is not on its backlog, so a write never drops another change', () => {
     const wallet = walletWithBacklog([backlogItem('tx-owed')]);
 
-    expect(CoreWallet.dropFromHistoryBacklog(wallet, backlogItem('tx-other'))).toEqual(wallet);
+    expect(CoreWallet.dropFromHistoryBacklog(wallet, backlogItem('tx-other'))).toBe(wallet);
   });
 });
