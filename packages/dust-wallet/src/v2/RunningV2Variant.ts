@@ -156,9 +156,9 @@ export declare namespace RunningV2Variant {
 /**
  * How often a change's history entry is attempted again after an attempt gave up: its lookup outlasted
  * `getTransactionDetails`' own retry window, or the write failed. The change stays on the backlog meanwhile; the
- * attempts keep going for as long as the variant runs. An attempt holds a lookup permit for the whole lookup, its own
- * retry window included, and releases it between attempts, so a change the indexer cannot answer for yet holds none
- * while it waits here.
+ * attempts keep going until the wallet stops, past a hand-over to the next variant when the runtime runs them. An
+ * attempt holds a lookup permit for the whole lookup, its own retry window included, and releases it between attempts,
+ * so a change the indexer cannot answer for yet holds none while it waits here.
  */
 const recordRetrySchedule = Schedule.spaced(Duration.minutes(1)).pipe(Schedule.jittered);
 
@@ -228,9 +228,12 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
   readonly #runBeyondVariant: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly #context: Variant.VariantContext<CoreWallet>;
   readonly #v2Context: RunningV2Variant.Context<TSerialized, TSyncUpdate, TTransaction, TStartAux>;
-  // Variant-wide cap on concurrent tx-history lookups. Each sync batch forks its own fan-out fiber, so a per-batch
+  // This variant's cap on concurrent tx-history writes. Each sync batch forks its own fan-out fiber, so a per-batch
   // `concurrency` limit alone would let in-flight indexer queries grow with the number of live batches while their
-  // lookups retry through the indexer-lag window. Every lookup acquires a permit here, making the cap global.
+  // lookups retry through the indexer-lag window. Every write acquires a permit here, making the cap span every batch
+  // of this variant. Each variant has its own, and the writes a hand-over carries keep retrying until they land or the
+  // wallet stops, so after a hand-over the wallet can run up to twice as many lookups, and the next variant looks up the
+  // same carried items too.
   readonly #txHistoryPermits = Effect.makeSemaphore(8).pipe(Effect.runSync);
 
   readonly state: Stream.Stream<StateChange.StateChange<CoreWallet>, WalletRuntimeError>;

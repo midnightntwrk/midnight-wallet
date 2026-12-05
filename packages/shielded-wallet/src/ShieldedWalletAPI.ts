@@ -192,11 +192,11 @@ export class ShieldedWalletState<TSerialized = string> {
    *   the entries are still written after a restart.
    *
    *   A change whose lookup is refused (a 4xx other than 429, a GraphQL error, or an invalid indexer URL) stays on the
-   *   list until the wallet next starts or the V2 variant takes over at the v9 fork, either of which looks it up again,
-   *   so nothing is dropped on a misconfigured indexer. Each refusal is logged at error level with the transaction
-   *   hash. While the indexer is down, or the history storage fails a write, the change stays on the list and is tried
-   *   again about once a minute, each failed attempt logged as a warning with the hash. A list that never empties
-   *   therefore points at the errors or warnings logged for its hashes.
+   *   list until the wallet next starts, or, for a change refused before the v9 fork, until the V2 variant takes over;
+   *   either looks it up again, so nothing is dropped on a misconfigured indexer. Each refusal is logged at error level
+   *   with the transaction hash. While the indexer is down, or the history storage fails a write, the change stays on
+   *   the list and is tried again about once a minute, each failed attempt logged as a warning with the hash. A list
+   *   that never empties therefore points at the errors or warnings logged for its hashes.
    * @example
    *   ```typescript
    *   const state = await wallet.waitForSyncedState();

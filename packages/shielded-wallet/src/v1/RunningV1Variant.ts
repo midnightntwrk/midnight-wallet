@@ -333,7 +333,7 @@ export class RunningV1Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
    * Runs one history write for `hash` under a lookup permit, trying it again while it fails in a way waiting can fix
    * (an indexer outage longer than getTransactionDetails' retry window, or a failed write): until it lands, the change
    * stays on the backlog. It stops at a failure waiting cannot fix (a refused lookup, or a blockless entry); the change
-   * then stays on the backlog until the wallet next starts.
+   * then stays on the backlog until the wallet next starts or the V2 variant takes over at the v9 fork.
    */
   #recordWithRetries(hash: string, attempt: Effect.Effect<void, HistoryWriteError>): Effect.Effect<void> {
     const isRetryable = (error: HistoryWriteError): boolean => error._tag === 'Wallet.TransactionHistory';
@@ -352,7 +352,7 @@ export class RunningV1Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
         // A failure waiting cannot fix, or a defect. Surface it as a structured error carrying the tx hash.
         Effect.logError(
           cause,
-          `Failed to record shielded tx-history section for ${hash} and will not try again until the wallet next starts; it stays on the backlog`,
+          `Failed to record shielded tx-history section for ${hash} and will not try again until the wallet next starts or the V2 variant takes over; it stays on the backlog`,
         ),
       ),
     );

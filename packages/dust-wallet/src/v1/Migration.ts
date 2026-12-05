@@ -131,8 +131,7 @@ export type CrossLedgerMigrationConfiguration = {
  *   the fork** rather than rewound: event ids continue across a fork rather than restarting from zero, so the inherited
  *   cursor is exactly where reading resumes.
  *
- *   The history backlog does not cross here, unlike in the V2 variant's migration: no variant before this one exists to
- *   hand it a backlog of owed history entries.
+ *   Unlike the V2 variant's migration, this one carries no history backlog.
  *
  *   If the ledger team ships a byte-level translation for wallet local state, it replaces this instance without touching
  *   anything around it — that is the point of the {@link StateMigration} seam.
