@@ -368,3 +368,29 @@ describe('V2 dust snapshot field bounds', () => {
     expect(restored.networkId).toBe('my-custom-network');
   });
 });
+
+describe('V2 dust snapshot carrying the history backlog', () => {
+  const capability = makeDefaultV2SerializationCapability();
+  const secretKey = DustSecretKey.fromSeed(Buffer.from(seedHex, 'hex'));
+  const emptyWallet = () => CoreWallet.initEmpty(dustParameters, secretKey, networkId);
+  const utxo = { initialValue: 10n, nonce: 7n, seq: 1, backingNight: 'ab'.repeat(32), mtIndex: 3n };
+  const historyBacklog = [
+    { hash: 'aa'.repeat(32), protocolVersion: 9_000_000, section: { receivedUtxos: [utxo], spentUtxos: [] } },
+    { hash: 'bb'.repeat(32), protocolVersion: 9_000_000, section: { receivedUtxos: [], spentUtxos: [utxo] } },
+  ];
+
+  it('should restore every change whose history entry was not written yet, so the next start writes it', () => {
+    const restored = pipe(
+      capability.deserialize(null, capability.serialize({ ...emptyWallet(), historyBacklog })),
+      EitherOps.getOrThrowLeft,
+    );
+
+    expect(restored.historyBacklog).toEqual(historyBacklog);
+  });
+
+  it('should write no field for a wallet whose history has caught up, so its snapshot keeps the bytes it had', () => {
+    const rewritten = JSON.parse(capability.serialize(emptyWallet())) as Record<string, unknown>;
+
+    expect('historyBacklog' in rewritten).toBe(false);
+  });
+});

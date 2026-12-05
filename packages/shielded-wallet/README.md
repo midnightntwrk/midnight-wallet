@@ -67,6 +67,18 @@ const shieldedWallet = await ShieldedWallet(configuration).startWithSeed(seed);
 await shieldedWallet.start(keys);
 ```
 
+### Saving State and History
+
+Save the wallet state first, then the transaction history. The wallet drops a change from its `historyBacklog` only
+after writing that change's history entry, so a history saved after the state holds every entry the state no longer
+owes, and a restored wallet writes the ones still on its backlog. Saved the other way round, the wallet can write an
+entry and drop it from the backlog in between, and neither saved string holds it.
+
+```typescript
+const serializedState = await shieldedWallet.serializeState();
+const serializedHistory = await configuration.txHistoryStorage.serialize();
+```
+
 ### Restoring from Serialized State
 
 ```typescript

@@ -145,6 +145,22 @@ export class InMemoryTransactionHistoryStorage<
     this.#envelopeUnknownFields = {};
   }
 
+  /**
+   * Serializes every entry, to save and later hand to `restore`.
+   *
+   * @remarks
+   *   Saved beside wallet snapshots, the history is serialized after every snapshot of a wallet that writes to it, so the
+   *   wallet state is always saved before the history: the wallets drop a change from their history backlog only after
+   *   writing its entry, so a history serialized after the state holds every entry the state no longer owes, and a
+   *   restored wallet writes the ones still on its backlog.
+   * @example
+   *   ```ts
+   *   const snapshot = await wallet.serializeState();
+   *   const history = await txHistoryStorage.serialize();
+   *   ```;
+   *
+   * @returns The serialized history.
+   */
   serialize(): Promise<SerializedTransactionHistory> {
     const allEntries = [...this.#storage.values()];
     const encoded = Schema.encodeSync(Schema.Array(this.#schema))(allEntries);

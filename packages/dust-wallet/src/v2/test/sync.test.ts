@@ -31,7 +31,7 @@ import { QueryClient, SubscriptionClient } from '@midnightntwrk/wallet-sdk-index
 import { type ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
 import { Cause, Chunk, Effect, Either, Exit, Logger, Option, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { CoreWallet, PublicKey } from '../CoreWallet.js';
+import { CoreWallet, type HistoryBacklogItem, PublicKey } from '../CoreWallet.js';
 import {
   createDustUtxoUpdates,
   doEventlessSync,
@@ -182,6 +182,34 @@ describe('V2 projections sync capability', () => {
     expect(result.changes).toEqual([]);
     expect(state.state.syncTime).toEqual(inputSyncTime);
     expect(state.state.serialize()).toEqual(serializedInput);
+  });
+
+  it('should keep the history backlog through a projections update that changes nothing the wallet owns, because the entries it lists are still owed', () => {
+    const secretKey = DustSecretKey.fromSeed(Buffer.from(seedHex, 'hex'));
+    const owed: readonly HistoryBacklogItem[] = [
+      { hash: 'aa'.repeat(32), protocolVersion: 3, section: { receivedUtxos: [], spentUtxos: [] } },
+      { hash: 'bb'.repeat(32), protocolVersion: 3, section: { receivedUtxos: [], spentUtxos: [] } },
+    ];
+    const owing: CoreWallet = { ...CoreWallet.initEmpty(dustParameters, secretKey, networkId), historyBacklog: owed };
+    const timestamp = new Date('2026-07-14T10:00:00.000Z');
+
+    const [afterState, stateResult] = makeEventLessSyncCapability().applyUpdate(
+      owing,
+      projectionUpdate(timestamp),
+      fullSpan,
+    );
+    const [afterProgress, progressResult] = makeEventLessSyncCapability().applyUpdate(
+      owing,
+      ProgressUpdate({ appliedIndex: 3, highestRelevantIndex: 5 }),
+      fullSpan,
+    );
+
+    expect(stateResult.changes).toEqual([]);
+    expect(afterState.state.syncTime).toEqual(timestamp);
+    expect(afterState.historyBacklog).toEqual(owed);
+    expect(progressResult.changes).toEqual([]);
+    expect(afterProgress.progress.appliedIndex).toBe(3n);
+    expect(afterProgress.historyBacklog).toEqual(owed);
   });
 
   it('does not annotate a protocol version, because a projections update carries none', () => {

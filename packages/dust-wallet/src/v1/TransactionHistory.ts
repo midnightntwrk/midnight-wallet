@@ -12,10 +12,11 @@
 // limitations under the License.
 import { type TransactionHistoryStorage } from '@midnightntwrk/wallet-sdk-abstractions';
 import type * as ledger from '@midnightntwrk/ledger-v8';
-import { Duration, Array as EArray, Effect, Schedule, type Schema } from 'effect';
+import { Duration, Array as EArray, Effect, Match, Schedule, type Schema } from 'effect';
 import { TransactionHistoryDetail } from '@midnightntwrk/wallet-sdk-indexer-client';
 import { HttpQueryClient } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
-import { BlocklessFinalizedEntryError, TransactionHistoryError } from './WalletError.js';
+import { BlocklessFinalizedEntryError, TransactionHistoryError, TransactionLookupRefusedError } from './WalletError.js';
+import { type HistoryBacklogItem } from './CoreWallet.js';
 
 import {
   type DustSectionSchema,
@@ -50,9 +51,12 @@ export type DefaultTransactionHistoryConfiguration = {
   txHistoryStorage: DustHistoryStorage;
   indexerClientConnection: { indexerHttpUrl: string };
   /**
-   * How long to keep re-querying the indexer for a transaction's details before giving up, when the WS event arrives
-   * ahead of HTTP ingestion. This is a bounded window, not a guarantee: if the indexer lags beyond it the dust section
-   * is lost (the change is not re-processed, even across restarts) and the failure is logged. Default: 2 minutes.
+   * How long one lookup keeps re-querying the indexer for a transaction's details before giving up, when the WS event
+   * arrives ahead of HTTP ingestion or the indexer is briefly down. A lookup that gives up is logged and tried again
+   * later; its change stays on the wallet's history backlog meanwhile, so it is looked up after a restart too. A lookup
+   * that waiting cannot fix (an invalid indexer URL, a 4xx response other than 429, or a GraphQL error) is not retried
+   * within the window or later in the same run; its change stays on the backlog until the wallet next starts. Default:
+   * 2 minutes.
    */
   transactionDetailsRetryWindow?: Duration.DurationInput;
 };
@@ -75,14 +79,18 @@ export type TransactionDetails = {
 };
 
 export type TransactionHistoryService = {
-  put(
-    changes: ledger.DustStateChanges,
-    metadata: TransactionDetails,
-    protocolVersion: number,
-  ): Effect.Effect<void, TransactionHistoryError>;
+  /**
+   * Writes the history entry of an applied change, once its details are known. Writing the same entry twice leaves the
+   * history as one write does, so a change whose entry was written but not yet dropped from the backlog is safe to
+   * write again.
+   */
+  put(item: HistoryBacklogItem, metadata: TransactionDetails): Effect.Effect<void, TransactionHistoryError>;
   getTransactionDetails(
     hash: TransactionHistoryStorage.TransactionHash,
-  ): Effect.Effect<TransactionDetails, TransactionHistoryError | BlocklessFinalizedEntryError>;
+  ): Effect.Effect<
+    TransactionDetails,
+    TransactionHistoryError | TransactionLookupRefusedError | BlocklessFinalizedEntryError
+  >;
 };
 
 const convertQualifiedDustOutput = (utxo: ledger.QualifiedDustOutput) => ({
@@ -93,25 +101,44 @@ const convertQualifiedDustOutput = (utxo: ledger.QualifiedDustOutput) => ({
   mtIndex: utxo.mtIndex,
 });
 
-const convertUpdateToFinalizedInput = (
-  changes: ledger.DustStateChanges,
-  metadata: TransactionDetails,
-  protocolVersion: number,
-): DustFinalizedInput => ({
+const sectionOf = (changes: ledger.DustStateChanges): DustSection => ({
+  receivedUtxos: changes.receivedUtxos.map(convertQualifiedDustOutput),
+  spentUtxos: changes.spentUtxos.map(convertQualifiedDustOutput),
+});
+
+/**
+ * What the history entry of an applied change needs beyond the details the indexer gives.
+ *
+ * @example
+ *   ```ts
+ *   const [applied, { changes, protocolVersion }] = syncCapability.applyUpdate(wallet, update, activationRange);
+ *   const items = changes.map((change) => backlogItemOf(change, protocolVersion));
+ *   ```;
+ *
+ * @param changes The change the wallet applied; its `source` is the transaction hash.
+ * @param protocolVersion The protocol version the change was applied under.
+ * @returns The change's history backlog item.
+ */
+export const backlogItemOf = (changes: ledger.DustStateChanges, protocolVersion: number): HistoryBacklogItem => ({
   hash: changes.source,
   protocolVersion,
+  section: sectionOf(changes),
+});
+
+const blockOf = (metadata: TransactionDetails): TransactionHistoryStorage.FinalizedBlock => ({
+  hash: metadata.block.hash,
+  height: metadata.block.height,
+  timestamp: new Date(metadata.block.timestamp),
+});
+
+const convertUpdateToFinalizedInput = (item: HistoryBacklogItem, metadata: TransactionDetails): DustFinalizedInput => ({
+  hash: item.hash,
+  protocolVersion: item.protocolVersion,
   status: metadata.status,
   identifiers: metadata.identifiers,
   fees: metadata.fees,
-  finalizedBlock: {
-    hash: metadata.block.hash,
-    height: metadata.block.height,
-    timestamp: new Date(metadata.block.timestamp),
-  },
-  dust: {
-    receivedUtxos: changes.receivedUtxos.map(convertQualifiedDustOutput),
-    spentUtxos: changes.spentUtxos.map(convertQualifiedDustOutput),
-  } satisfies DustSection,
+  finalizedBlock: blockOf(metadata),
+  dust: item.section,
 });
 
 const gotFinalizedDust = (
@@ -133,16 +160,12 @@ export const makeDefaultTransactionHistoryService = (
   const retryWindow = config.transactionDetailsRetryWindow ?? Duration.minutes(2);
 
   return {
-    put: (
-      changes: ledger.DustStateChanges,
-      metadata: TransactionDetails,
-      protocolVersion: number,
-    ): Effect.Effect<void, TransactionHistoryError> =>
-      gotFinalizedDust(txHistoryStorage, convertUpdateToFinalizedInput(changes, metadata, protocolVersion)),
+    put: (item: HistoryBacklogItem, metadata: TransactionDetails): Effect.Effect<void, TransactionHistoryError> =>
+      gotFinalizedDust(txHistoryStorage, convertUpdateToFinalizedInput(item, metadata)),
 
     getTransactionDetails: (
       hash: TransactionHistoryStorage.TransactionHash,
-    ): Effect.Effect<TransactionDetails, TransactionHistoryError> =>
+    ): Effect.Effect<TransactionDetails, TransactionHistoryError | TransactionLookupRefusedError> =>
       Effect.gen(function* () {
         const statusQuery = yield* TransactionHistoryDetail;
         const result = yield* statusQuery({ transactionHash: hash });
@@ -179,26 +202,40 @@ export const makeDefaultTransactionHistoryService = (
         // at 10s (`either` takes the earlier of the two schedules) so probes keep landing every ≤10s late in the
         // window — uncapped doubling would leave minute-long gaps and overshoot the window. Jitter the delays so a
         // batch of concurrent lookups that all hit the indexer-lag race don't retry in lockstep against an
-        // already-behind indexer. Beyond the window we give up — the change is not re-processed, so the caller logs
-        // the loss. Only the typed "not yet indexed" failure is transient; anything else (bad URL, 4xx, schema
-        // mismatch) cannot succeed by waiting, so it fails fast instead of holding a fan-out slot for the whole
-        // window.
+        // already-behind indexer. Two failures are transient: the typed "not yet indexed" one, and a `ServerError`
+        // (indexer down, unreachable, 5xx or rate-limiting with 429), which clears once the indexer is back. Beyond the
+        // window they surface as a `TransactionHistoryError`, which the caller tries again later. The others cannot
+        // succeed by waiting: an invalid indexer URL, and a `ClientError` (any other 4xx, or a GraphQL error). They
+        // fail fast, as a `TransactionLookupRefusedError` that no caller retries, instead of holding a lookup permit for
+        // the whole window. Errors are told apart by tag, so a second copy of the networking module cannot turn a
+        // transient one into a permanent one.
         Effect.retry({
           schedule: Schedule.exponential(Duration.seconds(1)).pipe(
             Schedule.either(Schedule.spaced(Duration.seconds(10))),
             Schedule.jittered,
             Schedule.upTo(retryWindow),
           ),
-          while: (error) => error instanceof TransactionHistoryError,
+          while: (error) => error._tag === 'Wallet.TransactionHistory' || error._tag === 'ServerError',
         }),
-        // Let our own "not yet indexed" error through untouched; only wrap the indexer query's ClientError/ServerError.
-        Effect.mapError((error) =>
-          error instanceof TransactionHistoryError
-            ? error
-            : new TransactionHistoryError({
+        Effect.mapError(
+          Match.valueTags({
+            'Wallet.TransactionHistory': (error) => error,
+            ServerError: (error) =>
+              new TransactionHistoryError({
                 message: `Failed to fetch transaction metadata for ${hash}`,
                 cause: error,
               }),
+            ClientError: (error) =>
+              new TransactionLookupRefusedError({
+                message: `The transaction metadata query for ${hash} failed and will not be retried`,
+                cause: error,
+              }),
+            InvalidProtocolSchemeError: (error) =>
+              new TransactionLookupRefusedError({
+                message: `The indexer URL is invalid, so the transaction metadata query for ${hash} failed and will not be retried`,
+                cause: error,
+              }),
+          }),
         ),
       ),
   };
@@ -211,18 +248,17 @@ export const makeSimulatorTransactionHistoryService = (
   const txHistoryStorage = config.txHistoryStorage;
 
   return {
-    put: (
-      changes: ledger.DustStateChanges,
-      metadata: TransactionDetails,
-      protocolVersion: number,
-    ): Effect.Effect<void, TransactionHistoryError> => {
-      const input = convertUpdateToFinalizedInput(changes, metadata, protocolVersion);
+    put: (item: HistoryBacklogItem, metadata: TransactionDetails): Effect.Effect<void, TransactionHistoryError> => {
+      const input = convertUpdateToFinalizedInput(item, metadata);
       return gotFinalizedDust(txHistoryStorage, { ...input, timestamp: input.finalizedBlock.timestamp });
     },
 
     getTransactionDetails: (
       hash: TransactionHistoryStorage.TransactionHash,
-    ): Effect.Effect<TransactionDetails, TransactionHistoryError | BlocklessFinalizedEntryError> =>
+    ): Effect.Effect<
+      TransactionDetails,
+      TransactionHistoryError | TransactionLookupRefusedError | BlocklessFinalizedEntryError
+    > =>
       Effect.tryPromise({
         try: () => txHistoryStorage.get(hash),
         catch: (e) =>
@@ -232,10 +268,10 @@ export const makeSimulatorTransactionHistoryService = (
         // finalized entry restored from a history written before the lifecycle field existed, which records no block.
         // This service backs the simulator, where storage is the only source, so neither case can be repaired here.
         Effect.flatMap(
-          (entry): Effect.Effect<TransactionDetails, TransactionHistoryError | BlocklessFinalizedEntryError> =>
+          (entry): Effect.Effect<TransactionDetails, TransactionLookupRefusedError | BlocklessFinalizedEntryError> =>
             !isFinalized(entry)
               ? Effect.fail(
-                  new TransactionHistoryError({ message: `No transaction found in storage for hash: ${hash}` }),
+                  new TransactionLookupRefusedError({ message: `No transaction found in storage for hash: ${hash}` }),
                 )
               : entry.lifecycle.finalizedBlock === undefined
                 ? Effect.fail(

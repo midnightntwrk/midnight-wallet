@@ -33,7 +33,10 @@ await txHistoryStorage.gotFinalized({
   finalizedBlock: { hash: 'block-hash', height: 42, timestamp: new Date('2026-04-01T00:00:00.000Z') },
 });
 
-// Save this string wherever the wallet snapshot is saved.
+// Save this string wherever the wallet snapshots are saved, serializing it after every snapshot of a wallet that writes
+// to it, so the wallet state is always saved before the history: the wallets drop a change from their history backlog
+// only after writing its entry, so a history serialized after the state holds every entry the state no longer owes, and
+// a restored wallet writes the ones still on its backlog.
 const savedHistory = await txHistoryStorage.serialize();
 // #endregion persist
 

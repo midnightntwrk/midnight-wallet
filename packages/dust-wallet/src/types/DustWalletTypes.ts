@@ -216,6 +216,23 @@ export const DustSectionSchema = Schema.Struct({
 
 type DustSection = Schema.Schema.Type<typeof DustSectionSchema>;
 
+/**
+ * A change the wallet has applied whose transaction-history entry is not written yet.
+ *
+ * @remarks
+ *   The wallet writes the entry once the indexer has given the transaction's details; until then the change is listed
+ *   here, and saved with the wallet state, so a restart still writes it. `section` is what the change did to this
+ *   wallet's dust, which is known without the indexer.
+ */
+export type HistoryBacklogItem = Readonly<{
+  /** The transaction's hash. */
+  hash: string;
+  /** The protocol version of the ledger that applied the change. */
+  protocolVersion: number;
+  /** The dust UTXOs the change gave this wallet and the ones it spent. */
+  section: DustSection;
+}>;
+
 const utxoEquals = Schema.equivalence(DustUtxoInfoSchema);
 
 /**

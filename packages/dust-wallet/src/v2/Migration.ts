@@ -13,7 +13,7 @@
 import { type DustParameters, DustSecretKey } from '@midnightntwrk/ledger-v9';
 import { SnapshotFormat, type SyncProgress, WalletSeed } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Effect } from 'effect';
-import { CoreWallet } from './CoreWallet.js';
+import { CoreWallet, type HistoryBacklogItem } from './CoreWallet.js';
 import { type NetworkId } from './types/ledger.js';
 import { type WalletError } from './WalletError.js';
 
@@ -99,6 +99,8 @@ export type PreviousLedgerWallet = Readonly<{
   networkId: string;
   protocolVersion: bigint;
   progress: SyncProgress.SyncProgressData;
+  /** The applied changes whose history entries were not written yet, when the previous wallet still owed any. */
+  historyBacklog?: readonly HistoryBacklogItem[];
   /** The snapshot fields the previous wallet was restored with and did not declare, when it carried any. */
   unknownFields?: SnapshotFormat.UnknownFields;
 }>;
@@ -125,11 +127,11 @@ export type CrossLedgerMigrationConfiguration = {
  *   parameters. Carrying it across as well would double-count what the replay is about to deliver, on top of requiring
  *   generation and commitment trees that this ledger's WASM module cannot read.
  *
- *   So what crosses is the dust public key, the network, the protocol version that triggered the hand-over, and the
- *   cursor. Sync progress is **parked at the fork** rather than rewound: the indexer numbers the replayed events
- *   onwards from whatever id it had reached when the fork happened, never from zero, so the inherited cursor is exactly
- *   where the replay begins. A wallet that rewound to zero would wait on a stretch of the timeline this ledger
- *   version's events do not occupy.
+ *   So what crosses is the dust public key, the network, the protocol version that triggered the hand-over, the cursor,
+ *   and the history backlog (the applied changes whose history entries are still owed). Sync progress is **parked at
+ *   the fork** rather than rewound: the indexer numbers the replayed events onwards from whatever id it had reached
+ *   when the fork happened, never from zero, so the inherited cursor is exactly where the replay begins. A wallet that
+ *   rewound to zero would wait on a stretch of the timeline this ledger version's events do not occupy.
  *
  *   If the ledger team ships a byte-level translation for wallet local state, it replaces this instance without touching
  *   anything around it — that is the point of the {@link StateMigration} seam.
@@ -149,6 +151,7 @@ export const makeCrossLedgerMigration = (
           protocolVersion: previousState.protocolVersion,
           progress: previousState.progress,
           dustParameters: configuration.dustParameters,
+          historyBacklog: previousState.historyBacklog,
         }),
         previousState.unknownFields ?? {},
       ),

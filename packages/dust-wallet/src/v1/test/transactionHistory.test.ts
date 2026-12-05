@@ -15,7 +15,7 @@ import {
   type TransactionHistoryStorage,
 } from '@midnightntwrk/wallet-sdk-abstractions';
 import { TransactionHistoryDetail, type TransactionHistoryDetailQuery } from '@midnightntwrk/wallet-sdk-indexer-client';
-import { ClientError } from '@midnightntwrk/wallet-sdk-utilities/networking';
+import { ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
 import { Cause, Clock, Duration, Effect, Exit, Fiber, Option, Ref, TestClock, TestContext } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
@@ -25,7 +25,11 @@ import {
   type DefaultTransactionHistoryConfiguration,
   type DustHistoryStorage,
 } from '../TransactionHistory.js';
-import { BlocklessFinalizedEntryError, TransactionHistoryError } from '../WalletError.js';
+import {
+  BlocklessFinalizedEntryError,
+  TransactionHistoryError,
+  TransactionLookupRefusedError,
+} from '../WalletError.js';
 
 const hash = 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204';
 
@@ -96,7 +100,7 @@ describe('makeDefaultTransactionHistoryService.getTransactionDetails (dust)', ()
     }
   });
 
-  it('fails fast on errors other than the not-yet-indexed case, instead of retrying through the window', async () => {
+  it('fails fast on a client error (4xx or GraphQL), as a refused lookup, instead of retrying through the window', async () => {
     const service = makeDefaultTransactionHistoryService(config, () => undefined);
     // A permanent failure (bad URL, 4xx, schema mismatch): waiting cannot turn it into a success, so the
     // retry-for-indexer-lag schedule must not engage for it.
@@ -125,9 +129,100 @@ describe('makeDefaultTransactionHistoryService.getTransactionDetails (dust)', ()
         const failure = Cause.failureOption(exit.cause);
         expect(Option.isSome(failure)).toBe(true);
         if (Option.isSome(failure)) {
-          expect(failure.value).toBeInstanceOf(TransactionHistoryError);
-          expect(failure.value.cause).toBe(clientError);
+          // Its own tag, so a caller's retry policy cannot mistake it for a failure that clears by waiting.
+          expect(failure.value).toBeInstanceOf(TransactionLookupRefusedError);
+          // The client error itself, so its status and message reach whoever logs the refusal.
+          expect(failure.value instanceof TransactionLookupRefusedError && failure.value.cause).toBe(clientError);
         }
+      }
+    }
+  });
+
+  it('should refuse the lookup when the indexer URL is invalid, because waiting cannot fix it', async () => {
+    const service = makeDefaultTransactionHistoryService(
+      { ...config, indexerClientConnection: { indexerHttpUrl: 'ftp://x' } },
+      () => undefined,
+    );
+
+    const program = Effect.gen(function* () {
+      const callCount = yield* Ref.make(0);
+      const fakeQuery = () => Ref.update(callCount, (n) => n + 1).pipe(Effect.as(populatedResponse));
+      const exit = yield* service
+        .getTransactionDetails(hash)
+        .pipe(Effect.provideService(TransactionHistoryDetail.tag, fakeQuery), Effect.exit);
+      return { exit, calls: yield* Ref.get(callCount), atMillis: yield* Clock.currentTimeMillis };
+    });
+
+    const result = await runToExit(program);
+
+    expect(Exit.isSuccess(result)).toBe(true);
+    if (Exit.isSuccess(result)) {
+      const { exit, calls, atMillis } = result.value;
+      // Refused before any query is sent, and at once: no part of the retry window is spent on it.
+      expect(calls).toBe(0);
+      expect(atMillis).toBe(0);
+      expect(failureOf(exit)).toBeInstanceOf(TransactionLookupRefusedError);
+    }
+  });
+
+  it('should keep trying a lookup the indexer cannot answer for about two minutes by default, then fail it as one to try again later', async () => {
+    const { transactionDetailsRetryWindow: _, ...defaultConfig } = config;
+    const service = makeDefaultTransactionHistoryService(defaultConfig, () => undefined);
+
+    const observed = await Effect.gen(function* () {
+      const fiber = yield* (
+        service
+          .getTransactionDetails(hash)
+          // The indexer never ingests the transaction.
+          .pipe(
+            Effect.provideService(TransactionHistoryDetail.tag, () => Effect.succeed(emptyResponse)),
+            Effect.fork,
+          )
+      );
+      yield* TestClock.adjust(Duration.seconds(110));
+      const at110s = yield* Fiber.poll(fiber);
+      yield* TestClock.adjust(Duration.seconds(25));
+      const at135s = yield* Fiber.poll(fiber);
+      return { at110s, at135s };
+    }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
+
+    // Still trying at 110 s, inside the two-minute window; given up by 135 s, past it and its last jittered delay.
+    expect(Option.isNone(observed.at110s)).toBe(true);
+    const failure = Option.map(observed.at135s, failureOf);
+    expect(Option.getOrUndefined(failure)).toBeInstanceOf(TransactionHistoryError);
+  });
+
+  it('retries a server error (indexer down, unreachable or 5xx) within the window, since it can clear by waiting', async () => {
+    const service = makeDefaultTransactionHistoryService(config, () => undefined);
+    // A transient failure: the indexer is briefly down. Waiting can turn it into a success, so the retry schedule
+    // must engage for it exactly as it does for a transaction the indexer has not yet ingested.
+    const serverError = new ServerError({ message: 'HTTP 503: Service Unavailable' });
+
+    const program = Effect.gen(function* () {
+      const callCount = yield* Ref.make(0);
+      const fakeQuery = () =>
+        Ref.getAndUpdate(callCount, (n) => n + 1).pipe(
+          Effect.flatMap((n) => (n < 2 ? Effect.fail(serverError) : Effect.succeed(populatedResponse))),
+        );
+      const exit = yield* service
+        .getTransactionDetails(hash)
+        .pipe(Effect.provideService(TransactionHistoryDetail.tag, fakeQuery), Effect.exit);
+      const calls = yield* Ref.get(callCount);
+      return { exit, calls };
+    });
+
+    const result = await runToExit(program);
+
+    expect(Exit.isSuccess(result)).toBe(true);
+    if (Exit.isSuccess(result)) {
+      const { exit, calls } = result.value;
+      // Two failed queries while the indexer is down, then the one that succeeds once it is back.
+      expect(calls).toBe(3);
+      expect(Exit.isSuccess(exit)).toBe(true);
+      if (Exit.isSuccess(exit)) {
+        expect(exit.value.hash).toBe(hash);
+        expect(exit.value.fees).toBe(1234n);
+        expect(exit.value.block).toEqual({ hash: 'block-hash', height: 42, timestamp: 1_700_000_000 });
       }
     }
   });
@@ -180,6 +275,22 @@ describe('makeDefaultTransactionHistoryService.getTransactionDetails (dust)', ()
       }
     }
   });
+
+  it('fails with a TransactionHistoryError when a server error outlasts the window, so the caller tries again later', async () => {
+    const service = makeDefaultTransactionHistoryService(config, () => undefined);
+    const serverError = new ServerError({ message: 'HTTP 503: Service Unavailable' });
+
+    const program = service
+      .getTransactionDetails(hash)
+      // The indexer stays down for longer than the retry window.
+      .pipe(Effect.provideService(TransactionHistoryDetail.tag, () => Effect.fail(serverError)));
+
+    const exit = await runToExit(program);
+
+    const failure = failureOf(exit);
+    expect(failure).toBeInstanceOf(TransactionHistoryError);
+    expect(failure).toMatchObject({ cause: serverError });
+  });
 });
 
 /**
@@ -214,7 +325,12 @@ const blockFinalizedEntry: TransactionHistoryStorage.TransactionHistoryEntryWith
 
 const simulatorDetails = (
   entry: TransactionHistoryStorage.TransactionHistoryEntryWithHash | undefined,
-): Promise<Exit.Exit<{ readonly hash: string }, TransactionHistoryError | BlocklessFinalizedEntryError>> =>
+): Promise<
+  Exit.Exit<
+    { readonly hash: string },
+    TransactionHistoryError | TransactionLookupRefusedError | BlocklessFinalizedEntryError
+  >
+> =>
   Effect.runPromiseExit(
     makeSimulatorTransactionHistoryService(
       { ...config, txHistoryStorage: storageReturning(entry) },
@@ -242,9 +358,15 @@ describe('makeSimulatorTransactionHistoryService.getTransactionDetails (dust)', 
     expect(blockless).not.toBe(missing);
 
     // And two different tags, so a caller that can fetch the block by hash matches on the tag rather than the text.
-    expect(failureOf(await simulatorDetails(undefined))).toBeInstanceOf(TransactionHistoryError);
+    expect(failureOf(await simulatorDetails(undefined))).toBeInstanceOf(TransactionLookupRefusedError);
     expect(failureOf(await simulatorDetails(blocklessFinalizedEntry))).toBeInstanceOf(BlocklessFinalizedEntryError);
     expect(failureOf(await simulatorDetails(blocklessFinalizedEntry))).toMatchObject({ hash });
+  });
+
+  it('refuses the lookup of a transaction missing from storage, since storage is the only source and waiting cannot add it', async () => {
+    const missing = failureOf(await simulatorDetails(undefined));
+
+    expect(missing).toBeInstanceOf(TransactionLookupRefusedError);
   });
 
   it('returns the details when the finalized entry does record a block', async () => {

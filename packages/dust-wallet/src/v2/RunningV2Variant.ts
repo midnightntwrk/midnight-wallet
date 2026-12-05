@@ -25,7 +25,7 @@ import {
   Ref,
   Either,
 } from 'effect';
-import { type TransactionHistoryService } from './TransactionHistory.js';
+import { backlogItemOf, type TransactionHistoryService } from './TransactionHistory.js';
 import {
   type DustSecretKey,
   type Signature,
@@ -34,7 +34,15 @@ import {
   type UnprovenTransaction,
 } from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion, Token, VariantState } from '@midnightntwrk/wallet-sdk-abstractions';
-import { InsufficientDustForFeeError, OtherWalletError, SyncWalletError, type WalletError } from './WalletError.js';
+import {
+  type BlocklessFinalizedEntryError,
+  InsufficientDustForFeeError,
+  OtherWalletError,
+  SyncWalletError,
+  type TransactionHistoryError,
+  type TransactionLookupRefusedError,
+  type WalletError,
+} from './WalletError.js';
 import { dustTreeRoots } from './Utils.js';
 import {
   awaitTreesAtBlock,
@@ -64,7 +72,7 @@ import {
   type UtxoWithFullDustDetails,
 } from './CoinsAndBalances.js';
 import { type NightUtxoSplitForDustRegistration, type TransactingCapability } from './Transacting.js';
-import { type CoreWallet } from './CoreWallet.js';
+import { CoreWallet, type HistoryBacklogItem } from './CoreWallet.js';
 import { type SerializationCapability } from './Serialization.js';
 import { type AnyTransaction } from './types/ledger.js';
 import { type DustAddress } from '@midnightntwrk/wallet-sdk-address-format';
@@ -145,6 +153,21 @@ export declare namespace RunningV2Variant {
   export type AnyContext = Context<any, any, any, any>;
 }
 
+/**
+ * How often a change's history entry is attempted again after an attempt gave up: its lookup outlasted
+ * `getTransactionDetails`' own retry window, or the write failed. The change stays on the backlog meanwhile; the
+ * attempts keep going until the wallet stops, past a hand-over to the next variant when the runtime runs them. An
+ * attempt holds a lookup permit for the whole lookup, its own retry window included, and releases it between attempts,
+ * so a change the indexer cannot answer for yet holds none while it waits here.
+ */
+const recordRetrySchedule = Schedule.spaced(Duration.minutes(1)).pipe(Schedule.jittered);
+
+/** Every way one history write can fail. */
+type HistoryWriteError = TransactionHistoryError | TransactionLookupRefusedError | BlocklessFinalizedEntryError;
+
+/** Whether trying a failed history write again can help: only a {@link TransactionHistoryError} may clear by waiting. */
+const isRetryable = (error: HistoryWriteError): boolean => error._tag === 'Wallet.TransactionHistory';
+
 export const V2Tag: unique symbol = Symbol('V2');
 
 /**
@@ -196,11 +219,21 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
 > {
   __polyTag__: typeof V2Tag = V2Tag;
   readonly #scope: Scope.Scope;
+  /**
+   * Starts history work beyond this variant, through the runtime, so a write still running when this variant hands over
+   * to the next one finishes. Stopping the wallet gives that work a short grace to land, then interrupts the rest; each
+   * interrupted write is logged. A context built outside the runtime does not offer this, and falls back to the
+   * variant's own scope.
+   */
+  readonly #runBeyondVariant: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly #context: Variant.VariantContext<CoreWallet>;
   readonly #v2Context: RunningV2Variant.Context<TSerialized, TSyncUpdate, TTransaction, TStartAux>;
-  // Variant-wide cap on concurrent tx-history lookups. Each sync batch forks its own fan-out fiber, so a per-batch
+  // This variant's cap on concurrent tx-history writes. Each sync batch forks its own fan-out fiber, so a per-batch
   // `concurrency` limit alone would let in-flight indexer queries grow with the number of live batches while their
-  // lookups retry through the indexer-lag window. Every lookup acquires a permit here, making the cap global.
+  // lookups retry through the indexer-lag window. Every write acquires a permit here, making the cap span every batch
+  // of this variant. Each variant has its own, and the writes a hand-over carries keep retrying until they land or the
+  // wallet stops, so after a hand-over the wallet can run up to twice as many lookups, and the next variant looks up the
+  // same carried items too.
   readonly #txHistoryPermits = Effect.makeSemaphore(8).pipe(Effect.runSync);
 
   readonly state: Stream.Stream<StateChange.StateChange<CoreWallet>, WalletRuntimeError>;
@@ -219,6 +252,11 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
    *   change keys: stop it first. Two workers would be no better — they would apply two keys' updates to one state.
    */
   #backgroundWorkerLock: Ref.Ref<boolean>;
+  /**
+   * Writes the entries of every change the wallet's backlog carried when this variant first started syncing; runs at
+   * most once however often it is evaluated.
+   */
+  readonly #writeCarriedBacklogOnce: Effect.Effect<void>;
 
   constructor(
     scope: Scope.Scope,
@@ -226,10 +264,12 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
     v2Context: RunningV2Variant.Context<TSerialized, TSyncUpdate, TTransaction, TStartAux>,
   ) {
     this.#scope = scope;
+    this.#runBeyondVariant = context.runBeyondVariant ?? ((work) => Effect.forkIn(work, scope).pipe(Effect.asVoid));
     this.#context = context;
     this.#v2Context = v2Context;
     this.#syncLock = Effect.runSync(Ref.make(false));
     this.#backgroundWorkerLock = Effect.runSync(Ref.make(false));
+    this.#writeCarriedBacklogOnce = Effect.runSync(Effect.once(this.#writeCarriedBacklog()));
     this.state = Stream.fromEffect(context.stateRef.get).pipe(
       Stream.flatMap((initialState) =>
         context.stateRef.changes.pipe(
@@ -265,8 +305,8 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
     // client layers take `Scope` as an input requirement rather than discharging one of their own — so a pass drained
     // straight into the variant scope leaves its clients open there until the wallet stops, one more set per repeat.
     // Scoping here closes them as the pass ends, on success, failure or interruption alike, and before any retry delay.
-    // The tx-history fan-out `startSync` forks is deliberately unaffected: it is pinned to the variant scope
-    // explicitly, and none of its work needs a client this scope holds.
+    // The tx-history fan-out `startSync` forks is deliberately unaffected: it runs beyond the variant, or in the
+    // variant scope when no runtime offers that, and none of its work needs a client this scope holds.
     const pass = this.startSync(startAux).pipe(Stream.runScoped(Sink.drain), Effect.scoped);
 
     // Retrying the drained pass rather than the stream keeps the scope inside the retry: a failed attempt gives its
@@ -307,69 +347,121 @@ export class RunningV2Variant<TSerialized, TSyncUpdate, TTransaction, TStartAux>
           return Stream.empty;
         }
         return pipe(
-          SubscriptionRef.get(this.#context.stateRef),
-          Stream.fromEffect,
-          Stream.flatMap((state) => this.#v2Context.syncService.updates(state, startAux)),
+          // The backlog is read before the pass applies anything, so a change the pass itself adds is not also read as
+          // carried and looked up twice. Run once per variant, however many passes run.
+          Stream.execute(this.#writeCarriedBacklogOnce),
+          Stream.concat(
+            pipe(
+              SubscriptionRef.get(this.#context.stateRef),
+              Stream.fromEffect,
+              Stream.flatMap((state) => this.#v2Context.syncService.updates(state, startAux)),
+            ),
+          ),
           Stream.mapEffect((update) =>
-            SubscriptionRef.modifyEffect(this.#context.stateRef, (state) =>
-              Effect.try({
-                try: () => {
-                  const [newState, changesResult] = this.#v2Context.syncCapability.applyUpdate(
-                    state,
-                    update,
-                    this.#context.activationRange,
-                  );
-                  return [changesResult, newState] as const;
-                },
-                catch: (err) =>
-                  new OtherWalletError({
-                    message: 'Error while applying sync update',
-                    cause: err,
-                  }),
-              }),
-            ).pipe(
-              Effect.flatMap(({ changes, protocolVersion }) =>
-                // Skip the tx-history fork entirely when there are no changes.
-                // Forking unconditionally allocates a fiber per apply call (one
-                // for every batch the sync emits, even the all-progress ones),
-                // which adds up fast during catch-up.
-                changes.length === 0
-                  ? Effect.void
-                  : pipe(
-                      Effect.forEach(
-                        changes,
-                        (change) =>
-                          pipe(
-                            this.#txHistoryPermits.withPermits(1)(
-                              pipe(
-                                this.#v2Context.transactionHistoryService.getTransactionDetails(change.source),
-                                Effect.flatMap((metadata) =>
-                                  this.#v2Context.transactionHistoryService.put(change, metadata, protocolVersion),
-                                ),
-                              ),
-                            ),
-                            Effect.catchAllCause((cause) =>
-                              // A sustained indexer outage (longer than getTransactionDetails' retry window) still lands
-                              // here. applyUpdate has already advanced appliedIndex, so this change.source won't be
-                              // re-processed — the dust section is permanently lost. Surface that as a structured error
-                              // carrying the tx hash, not a silent Console.error defect.
-                              Effect.logError(cause, `Failed to record dust tx-history section for ${change.source}`),
-                            ),
-                          ),
-                        // `concurrency` only bounds fiber creation within this one batch; the real cap on simultaneous
-                        // indexer queries is the variant-wide semaphore acquired around each lookup above.
-                        { discard: true, concurrency: 8 },
-                      ),
-                      Effect.forkScoped,
-                    ),
+            // Applying an update and forking the fiber that writes its entries happen as one step: a stop between the
+            // two leaves the changes on the backlog, which the next start writes.
+            Effect.uninterruptibleMask((restore) =>
+              SubscriptionRef.modifyEffect(this.#context.stateRef, (state) =>
+                Effect.try({
+                  try: () => {
+                    const [newState, { changes, protocolVersion }] = this.#v2Context.syncCapability.applyUpdate(
+                      state,
+                      update,
+                      this.#context.activationRange,
+                    );
+                    const items = changes.map((change) => backlogItemOf(change, protocolVersion));
+                    // Each change goes on the backlog in the update that applies it, so a snapshot of this state
+                    // lists every change whose entry is still owed.
+                    return [items, CoreWallet.addToHistoryBacklog(newState, items)] as const;
+                  },
+                  catch: (err) =>
+                    new OtherWalletError({
+                      message: 'Error while applying sync update',
+                      cause: err,
+                    }),
+                }),
+              ).pipe(
+                Effect.flatMap((items) =>
+                  // Skip the tx-history fork entirely when there are no changes. Forking unconditionally allocates
+                  // a fiber per apply call (one for every batch the sync emits, even the all-progress ones), which
+                  // adds up fast during catch-up. The forked writes stay interruptible, so stopping the wallet cuts
+                  // them off, each leaving its change on the backlog.
+                  items.length === 0 ? Effect.void : pipe(this.#writeAll(items), restore, this.#runBeyondVariant),
+                ),
               ),
-              Effect.provideService(Scope.Scope, this.#scope),
             ),
           ),
           Stream.tapError((error) => Console.error(error)),
           Stream.ensuring(Ref.set(this.#syncLock, false)),
         );
       }),
+    );
+  }
+
+  /** Forks the writes of every item the backlog carried when this variant first started syncing. */
+  #writeCarriedBacklog(): Effect.Effect<void> {
+    return pipe(
+      SubscriptionRef.get(this.#context.stateRef),
+      Effect.flatMap((state) => {
+        const carried = state.historyBacklog ?? [];
+        return carried.length === 0 ? Effect.void : this.#runBeyondVariant(this.#writeAll(carried));
+      }),
+      Effect.asVoid,
+    );
+  }
+
+  /**
+   * Writes the entry of each item, each in its own fiber, so one the indexer cannot answer for holds up the rest for at
+   * most one lookup's retry window: the cap on simultaneous lookups is the variant-wide semaphore, whose permit a write
+   * holds for one lookup and gives back between attempts.
+   */
+  #writeAll(items: readonly HistoryBacklogItem[]): Effect.Effect<void> {
+    return Effect.forEach(items, (item) => this.#write(item), { discard: true, concurrency: 'unbounded' });
+  }
+
+  /**
+   * Looks up an item's details, writes its entry, then drops it from the backlog: dropped only once written, so a stop
+   * at any point leaves it on the backlog, and the next start writes it again.
+   */
+  #write(item: HistoryBacklogItem): Effect.Effect<void> {
+    const service = this.#v2Context.transactionHistoryService;
+    return this.#recordWithRetries(
+      item.hash,
+      pipe(
+        service.getTransactionDetails(item.hash),
+        Effect.flatMap((metadata) => service.put(item, metadata)),
+        Effect.zipRight(
+          SubscriptionRef.update(this.#context.stateRef, (state) => CoreWallet.dropFromHistoryBacklog(state, item)),
+        ),
+      ),
+    );
+  }
+
+  /**
+   * Runs one history write for `hash` under a lookup permit, trying it again while it fails in a way waiting can fix
+   * (an indexer outage longer than getTransactionDetails' retry window, or a failed write): until it lands, the change
+   * stays on the backlog. It stops at a failure waiting cannot fix (a refused lookup, or a blockless entry); the change
+   * then stays on the backlog until the wallet next starts.
+   */
+  #recordWithRetries(hash: string, attempt: Effect.Effect<void, HistoryWriteError>): Effect.Effect<void> {
+    return pipe(
+      this.#txHistoryPermits.withPermits(1)(attempt),
+      Effect.tapErrorTag('Wallet.TransactionHistory', (error) =>
+        Effect.logWarning(error, `Failed to record dust tx-history section for ${hash}; trying again`),
+      ),
+      Effect.retry({ schedule: recordRetrySchedule, while: isRetryable }),
+      Effect.onInterrupt(() =>
+        Effect.logWarning(
+          `Dust tx-history section for ${hash} not recorded when the wallet stopped; it stays on the backlog for the next start`,
+        ),
+      ),
+      Effect.catchAllCause((cause) =>
+        // A failure waiting cannot fix, or a defect. Surface it as a structured error carrying the tx hash.
+        Effect.logError(
+          cause,
+          `Failed to record dust tx-history section for ${hash} and will not try again until the wallet next starts; it stays on the backlog`,
+        ),
+      ),
     );
   }
 

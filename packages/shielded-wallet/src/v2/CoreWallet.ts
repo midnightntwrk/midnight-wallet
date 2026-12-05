@@ -13,8 +13,9 @@
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion, type SnapshotFormat, SyncProgress } from '@midnightntwrk/wallet-sdk-abstractions';
 import { LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
-import { Either, Iterable, Option, pipe, Record, Array as Arr } from 'effect';
+import { Either, Iterable, Option, pipe, Record, Array as Arr, Schema } from 'effect';
 import { InvalidCoinHashesError, type WalletError } from './WalletError.js';
+import { type HistoryBacklogItem, ShieldedSectionSchema } from '../types/ShieldedWalletTypes.js';
 
 export type PublicKeys = {
   coinPublicKey: ledger.CoinPublicKey;
@@ -84,6 +85,12 @@ export const CoinHashesMap = {
  */
 export type Booking = Readonly<{ seen?: Date; ttl?: Date }>;
 
+/**
+ * A change the wallet has applied whose history entry is not written yet. Both variants share the package's public
+ * type, so an item carried across `forks.v9` is the same value on either side.
+ */
+export type { HistoryBacklogItem };
+
 export type CoreWallet = Readonly<{
   state: ledger.ZswapLocalState;
   publicKeys: PublicKeys;
@@ -126,6 +133,12 @@ export type CoreWallet = Readonly<{
    *   when there is none, so a snapshot of an idle wallet keeps the bytes it had.
    */
   bookings?: Readonly<Record<ledger.Nonce, Booking>>;
+  /**
+   * The applied changes whose history entries are not written yet. The update that applies a change adds it, and a
+   * second update drops it once its entry is written, so a snapshot of this state lists every change whose entry is
+   * still owed: each start writes whatever is still here. Absent when empty, which means the history has caught up.
+   */
+  historyBacklog?: readonly HistoryBacklogItem[];
   /**
    * The snapshot fields this variant's schema does not declare, exactly as they were read, written back with the next
    * snapshot so a later release that wrote them still finds them. Absent when the snapshot carried none.
@@ -223,6 +236,18 @@ const withBookings = (wallet: CoreWallet, bookings: Readonly<Record<ledger.Nonce
   const { bookings: _, ...rest } = wallet;
   return Object.keys(bookings).length === 0 ? rest : { ...rest, bookings };
 };
+
+/** Sets `historyBacklog`, leaving the field out altogether when it is empty: absent means the history has caught up. */
+const withHistoryBacklog = (wallet: CoreWallet, historyBacklog: readonly HistoryBacklogItem[]): CoreWallet => {
+  const { historyBacklog: _, ...rest } = wallet;
+  return historyBacklog.length === 0 ? rest : { ...rest, historyBacklog };
+};
+
+const sectionEquals = Schema.equivalence(ShieldedSectionSchema);
+
+/** Two backlog items are the same change when transaction, protocol version and section all agree. */
+const sameBacklogItem = (a: HistoryBacklogItem, b: HistoryBacklogItem): boolean =>
+  a.hash === b.hash && a.protocolVersion === b.protocolVersion && sectionEquals(a.section, b.section);
 
 /** The nonces of every coin the local state holds booked. */
 const bookedNonces = (state: ledger.ZswapLocalState): ReadonlySet<ledger.Nonce> =>
@@ -379,7 +404,8 @@ export const CoreWallet = {
    *   nothing else would ever free the coins they reserved.
    * @param previous The identity and position read off the previous ledger version's wallet, and its decoded state. Its
    *   embedded transaction history, when it holds one, crosses too: the far side writes it back out and nothing there
-   *   could rebuild it.
+   *   could rebuild it. So does its history backlog, the entries it still owed, which the V2 variant writes when it
+   *   starts syncing.
    * @returns A wallet of this ledger version holding what its predecessor held, positioned at the fork.
    */
   fromPreviousVersion(previous: {
@@ -389,17 +415,21 @@ export const CoreWallet = {
     readonly protocolVersion: bigint;
     readonly progress: SyncProgress.SyncProgressData;
     readonly legacyTxHistory?: readonly string[];
+    readonly historyBacklog?: readonly HistoryBacklogItem[] | undefined;
   }): CoreWallet {
-    return {
-      state: previous.state,
-      publicKeys: previous.publicKeys,
-      networkId: previous.networkId,
-      coinHashes: CoinHashesMap.empty,
-      coinHashesPending: true,
-      progress: SyncProgress.createSyncProgress({ ...previous.progress, isConnected: false }),
-      protocolVersion: ProtocolVersion.ProtocolVersion(previous.protocolVersion),
-      ...(previous.legacyTxHistory === undefined ? {} : { legacyTxHistory: previous.legacyTxHistory }),
-    };
+    return withHistoryBacklog(
+      {
+        state: previous.state,
+        publicKeys: previous.publicKeys,
+        networkId: previous.networkId,
+        coinHashes: CoinHashesMap.empty,
+        coinHashesPending: true,
+        progress: SyncProgress.createSyncProgress({ ...previous.progress, isConnected: false }),
+        protocolVersion: ProtocolVersion.ProtocolVersion(previous.protocolVersion),
+        ...(previous.legacyTxHistory === undefined ? {} : { legacyTxHistory: previous.legacyTxHistory }),
+      },
+      previous.historyBacklog ?? [],
+    );
   },
 
   /**
@@ -504,6 +534,50 @@ export const CoreWallet = {
       isConnected: isConnected ?? wallet.progress.isConnected,
     });
     return { ...wallet, progress: updatedProgress };
+  },
+
+  /**
+   * Adds applied changes to the history backlog, after whatever is already on it.
+   *
+   * @example
+   *   ```ts
+   *   const items = changes.map((change) => backlogItemOf(change, protocolVersion));
+   *   const owing = CoreWallet.addToHistoryBacklog(applied, items);
+   *   ```;
+   *
+   * @param wallet The wallet that applied the changes.
+   * @param items One item per applied change.
+   * @returns The wallet with the items on its backlog.
+   */
+  addToHistoryBacklog(wallet: CoreWallet, items: readonly HistoryBacklogItem[]): CoreWallet {
+    return withHistoryBacklog(wallet, [...(wallet.historyBacklog ?? []), ...items]);
+  },
+
+  /**
+   * Drops a change from the history backlog once its entry is written.
+   *
+   * @remarks
+   *   Only the first item equal to `written` (same hash, protocol version and section) goes. A transaction can sit on the
+   *   backlog more than once, one item per section it applied, and each of those stays until its own entry is written,
+   *   so writing one section never takes another off the backlog unwritten.
+   * @example
+   *   ```ts
+   *   const caughtUp = CoreWallet.dropFromHistoryBacklog(wallet, writtenItem);
+   *   ```;
+   *
+   * @param wallet The wallet carrying the backlog.
+   * @param written The backlog item whose entry was written.
+   * @returns The wallet without that one item on its backlog; the field is left out once the backlog is empty.
+   */
+  dropFromHistoryBacklog(wallet: CoreWallet, written: HistoryBacklogItem): CoreWallet {
+    const backlog = wallet.historyBacklog ?? [];
+    return pipe(
+      Arr.findFirstIndex(backlog, (item) => sameBacklogItem(item, written)),
+      Option.match({
+        onNone: () => wallet,
+        onSome: (index) => withHistoryBacklog(wallet, Arr.remove(backlog, index)),
+      }),
+    );
   },
 
   // TODO: Remove after tx history is implemented
