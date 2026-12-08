@@ -12,7 +12,6 @@
 // limitations under the License.
 import { type DustPublicKey, EncryptionSecretKey, type UserAddress } from '@midnightntwrk/ledger-v9';
 import { bech32m } from '@scure/base';
-import * as subsquidScale from '@subsquid/scale-codec';
 
 export const mainnet: unique symbol = Symbol('Mainnet');
 type NetworkId = string | typeof mainnet;
@@ -36,17 +35,90 @@ export const BLSScalar: Field = {
   modulus: BigInt('0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001'),
 };
 
+// SCALE compact encoding: the low two bits of the first byte select the mode. Modes 0b00, 0b01 and 0b10 hold the value
+// shifted left by two in 1, 2 and 4 little-endian bytes; mode 0b11 holds (number of value bytes - 4) in the upper six
+// bits of the first byte, followed by the value's little-endian bytes, so it can carry at most 4 + 63 = 67 bytes.
+const compactLimit = 2n ** 536n;
+
+const toLittleEndian = (value: bigint): readonly number[] =>
+  value === 0n ? [] : [Number(value & 0xffn), ...toLittleEndian(value >> 8n)];
+
+const fromLittleEndian = (bytes: Uint8Array): bigint =>
+  bytes.reduceRight((acc, byte) => (acc << 8n) | BigInt(byte), 0n);
+
+const toFixedLittleEndian = (value: bigint, width: number): readonly number[] =>
+  Array.from({ length: width }, (_, i) => Number((value >> BigInt(8 * i)) & 0xffn));
+
+const compactBytes = (value: bigint): readonly number[] => {
+  if (value < 2n ** 6n) return toFixedLittleEndian(value << 2n, 1);
+  if (value < 2n ** 14n) return toFixedLittleEndian((value << 2n) | 0b01n, 2);
+  if (value < 2n ** 30n) return toFixedLittleEndian((value << 2n) | 0b10n, 4);
+  const valueBytes = toLittleEndian(value);
+  return [((valueBytes.length - 4) << 2) | 0b11, ...valueBytes];
+};
+
+// Total encoded length announced by the first byte. No mode is checked for minimality, so a longer-than-necessary
+// encoding decodes to its value.
+const compactLength = (firstByte: number): number => {
+  switch (firstByte & 0b11) {
+    case 0b00:
+      return 1;
+    case 0b01:
+      return 2;
+    case 0b10:
+      return 4;
+    default:
+      // One prefix byte, plus the value bytes: the upper six bits hold their number minus 4.
+      return (firstByte >> 2) + 5;
+  }
+};
+
+/**
+ * SCALE compact encoding of a non-negative `bigint`, as used for the Dust address payload and the indexer's Merkle-tree
+ * root encoding.
+ */
 export const ScaleBigInt = {
+  /**
+   * Encodes a value in its canonical (shortest) SCALE compact form.
+   *
+   * @example
+   *   const payload = ScaleBigInt.encode(64n); // <Buffer 01 01>
+   *
+   * @param data - The value to encode, in the range 0 ..= 2^536 - 1.
+   * @returns The compact encoding.
+   * @throws Error when `data` is negative or 2^536 or above, which compact encoding cannot hold.
+   */
   encode: (data: bigint): Buffer => {
-    const sink = new subsquidScale.ByteSink();
-    sink.compact(data);
-    return Buffer.from(sink.toBytes());
+    if (data < 0n || data >= compactLimit) {
+      throw new Error(`Value ${data} is outside the SCALE compact range 0 ..= 2^536 - 1`);
+    }
+    return Buffer.from(compactBytes(data));
   },
+  /**
+   * Decodes a SCALE compact value that must span the whole input. Longer-than-necessary encodings are accepted and
+   * decode to their value.
+   *
+   * @example
+   *   const value = ScaleBigInt.decode(Buffer.from('0101', 'hex')); // 64n
+   *
+   * @param repr - The encoded bytes.
+   * @returns The decoded value.
+   * @throws Error `Unexpected EOF` when the input is empty or shorter than its mode announces.
+   * @throws Error `Unprocessed data left` when bytes remain after the value.
+   */
   decode: (repr: Uint8Array): bigint => {
-    const src = new subsquidScale.Src(repr);
-    const res = src.compact();
-    src.assertEOF();
-    return BigInt(res);
+    // An empty input has no first byte, so its mode cannot be read.
+    if (repr.length === 0) {
+      throw new Error('Unexpected EOF');
+    }
+    const length = compactLength(repr[0]);
+    if (repr.length < length) {
+      throw new Error('Unexpected EOF');
+    }
+    if (repr.length > length) {
+      throw new Error('Unprocessed data left');
+    }
+    return (repr[0] & 0b11) === 0b11 ? fromLittleEndian(repr.subarray(1)) : fromLittleEndian(repr) >> 2n;
   },
 };
 

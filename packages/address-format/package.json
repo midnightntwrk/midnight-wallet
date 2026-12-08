@@ -27,8 +27,7 @@
   },
   "dependencies": {
     "@midnightntwrk/ledger-v9": "1.0.2",
-    "@scure/base": "^2.4.0",
-    "@subsquid/scale-codec": "^4.0.1"
+    "@scure/base": "^2.4.0"
   },
   "scripts": {
     "typecheck": "tsc -b ./tsconfig.json --noEmit --force",

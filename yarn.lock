@@ -2316,7 +2316,6 @@ __metadata:
   dependencies:
     "@midnightntwrk/ledger-v9": "npm:1.0.2"
     "@scure/base": "npm:^2.4.0"
-    "@subsquid/scale-codec": "npm:^4.0.1"
   languageName: unknown
   linkType: soft
 
@@ -2612,7 +2611,6 @@ __metadata:
     "@noble/curves": "npm:^1.8.1"
     "@scure/base": "npm:^2.4.0"
     "@scure/bip32": "npm:^2.0.1"
-    "@subsquid/scale-codec": "npm:^4.0.1"
     commander: "npm:^14.0.0"
     tsx: "npm:4.23.15"
   languageName: unknown
@@ -3779,32 +3777,6 @@ __metadata:
   version: 1.1.0
   resolution: "@standard-schema/spec@npm:1.1.0"
   checksum: 10c0/d90f55acde4b2deb983529c87e8025fa693de1a5e8b49ecc6eb84d1fd96328add0e03d7d551442156c7432fd78165b2c26ff561b970a9a881f046abb78d6a526
-  languageName: node
-  linkType: hard
-
-"@subsquid/scale-codec@npm:^4.0.1":
-  version: 4.0.1
-  resolution: "@subsquid/scale-codec@npm:4.0.1"
-  dependencies:
-    "@subsquid/util-internal-hex": "npm:^1.2.2"
-    "@subsquid/util-internal-json": "npm:^1.2.2"
-  checksum: 10c0/266651fe4b0049810532749f86d8565ffdcf7ce406cca1e3ed64ab8646355f020523bf3a58f885dc4c458420b839bd61ab39ad86de0278b297fc08c69acc5882
-  languageName: node
-  linkType: hard
-
-"@subsquid/util-internal-hex@npm:^1.2.2, @subsquid/util-internal-hex@npm:^1.2.3":
-  version: 1.2.3
-  resolution: "@subsquid/util-internal-hex@npm:1.2.3"
-  checksum: 10c0/cd84c1893f93b4f408cec09546979d9216dd1e6f6bee3234af66136547c7dfa9e416be1e1e31896be4d17fcd386c3012a9dfa2c906f76a47e8fd26b3f4635959
-  languageName: node
-  linkType: hard
-
-"@subsquid/util-internal-json@npm:^1.2.2":
-  version: 1.2.4
-  resolution: "@subsquid/util-internal-json@npm:1.2.4"
-  dependencies:
-    "@subsquid/util-internal-hex": "npm:^1.2.3"
-  checksum: 10c0/ab69a1a058d9fd2e663c434ca5acba0c4f2d7b5435e37d228ee2692781e8b6b834a7231edd32b9f9eae5fb76ea24025ad59046e61db48878718f9e79c3b4d54e
   languageName: node
   linkType: hard
 
