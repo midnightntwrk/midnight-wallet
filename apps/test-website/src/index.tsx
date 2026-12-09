@@ -17,7 +17,6 @@
 import * as Wallet from './wallet.js';
 import * as ui from './ui.js';
 import { createRoot } from 'react-dom/client';
-import React from 'react';
 import * as rx from 'rxjs';
 import { pick } from 'lodash-es';
 import { Buffer } from 'buffer';
