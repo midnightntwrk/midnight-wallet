@@ -38,7 +38,7 @@
     "vite": "^7.3.1",
     "readdir-glob": "^3.0.0",
     "minimatch": "^11.0.0",
-    "tar": "^7.5.5",
+    "tar": "^8.0.0",
     "lodash": "^4.17.23",
     "protobufjs": "^8.0.0",
     "flatted": "^3.4.2",
