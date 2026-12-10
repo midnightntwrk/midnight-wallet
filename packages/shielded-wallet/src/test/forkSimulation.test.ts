@@ -64,6 +64,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { type TransactionHistory as V1TransactionHistory, V1Tag } from '../v1/index.js';
 import { CoreWallet, PublicKeys, Sync, type TransactionHistory, V2Tag, WalletError } from '../v2/index.js';
+import { type HistoryBacklogItem } from '../types/ShieldedWalletTypes.js';
 import {
   type CapturedMigration,
   type ForkWallet,
@@ -593,7 +594,7 @@ const v2HistoryRecordedIn = (
   written: Ref.Ref<readonly WrittenSection[]>,
 ): TransactionHistory.TransactionHistoryService => ({
   ...noOpV2History,
-  put: (changes) => Ref.update(written, (sections) => [...sections, sectionOf(changes)]),
+  put: (item) => Ref.update(written, (sections) => [...sections, sectionOf(changesOfItem(item))]),
 });
 
 describe('a hand-over while history writes are still running', () => {
@@ -667,14 +668,19 @@ const sectionOf = (
   spent: changes.spentCoins.map((coin) => coin.value),
 });
 
+/** A history write's backlog item, in the shape of the change it stands for. */
+const changesOfItem = (item: HistoryBacklogItem) => ({ source: item.hash, ...item.section });
+
 /** V1 transaction history whose every write waits for `release`, then lands in `written`. */
 const historyHeldUntil = (
   release: Deferred.Deferred<void>,
   written: Ref.Ref<readonly WrittenSection[]>,
 ): V1TransactionHistory.TransactionHistoryService => ({
   ...noOpV1History,
-  put: (changes) =>
-    Deferred.await(release).pipe(Effect.zipRight(Ref.update(written, (sections) => [...sections, sectionOf(changes)]))),
+  put: (item) =>
+    Deferred.await(release).pipe(
+      Effect.zipRight(Ref.update(written, (sections) => [...sections, sectionOf(changesOfItem(item))])),
+    ),
 });
 
 /** One section per transaction that paid the wallet, each holding its coin: nothing lost, nothing written twice. */
@@ -809,7 +815,7 @@ describe('a stop while history writes are still running', () => {
       const started = yield* Ref.make<readonly string[]>([]);
 
       const { wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v1History: { ...noOpV1History, put: (changes) => writeThatNeverLands(started, changes.source) },
+        v1History: { ...noOpV1History, put: (item) => writeThatNeverLands(started, item.hash) },
       });
       yield* settled(wallet);
       // The premise: one write per payment is running, carried past the hand-over.
@@ -827,7 +833,7 @@ describe('a stop while history writes are still running', () => {
       const started = yield* Ref.make<readonly string[]>([]);
 
       const { v9, wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v2History: { ...noOpV2History, put: (changes) => writeThatNeverLands(started, changes.source) },
+        v2History: { ...noOpV2History, put: (item) => writeThatNeverLands(started, item.hash) },
       });
       yield* settled(wallet);
       yield* receiveLatePayment(v9, wallet);
@@ -850,7 +856,10 @@ describe('a stop while history writes are about to land', () => {
       const release = yield* Deferred.make<void>();
 
       const { wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v1History: { ...noOpV1History, put: (changes) => writeLandingOn(release, started, written, changes) },
+        v1History: {
+          ...noOpV1History,
+          put: (item) => writeLandingOn(release, started, written, changesOfItem(item)),
+        },
       });
       yield* settled(wallet);
       // The premise: one write per payment is running, carried past the hand-over, and none has landed.
@@ -873,7 +882,10 @@ describe('a stop while history writes are about to land', () => {
       const release = yield* Deferred.make<void>();
 
       const { v9, wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v2History: { ...noOpV2History, put: (changes) => writeLandingOn(release, started, written, changes) },
+        v2History: {
+          ...noOpV2History,
+          put: (item) => writeLandingOn(release, started, written, changesOfItem(item)),
+        },
       });
       yield* settled(wallet);
       yield* receiveLatePayment(v9, wallet);
@@ -897,16 +909,16 @@ describe('a stop after a hand-over, while writes from both variants are still ru
     Effect.gen(function* () {
       yield* capturedConsole;
       const started = yield* Ref.make<readonly string[]>([]);
-      const neverLands = { put: (changes: { source: string }) => writeThatNeverLands(started, changes.source) };
-
       const { v9, wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v1History: { ...noOpV1History, ...neverLands },
-        v2History: { ...noOpV2History, ...neverLands },
+        v1History: { ...noOpV1History, put: (item) => writeThatNeverLands(started, item.hash) },
+        v2History: { ...noOpV2History, put: (item) => writeThatNeverLands(started, item.hash) },
       });
       yield* settled(wallet);
       yield* receiveLatePayment(v9, wallet);
-      // The premise: a write per ledger-v8 payment, carried past the hand-over, and one for the ledger-v9 payment.
-      expect(yield* startedAtLeast(started, walletValues.length + 1)).toHaveLength(walletValues.length + 1);
+      // The premise: a write per ledger-v8 payment, carried past the hand-over; the same writes again from the V2
+      // variant, because none of them landed and the backlog that owes them crossed the fork; and one for the ledger-v9
+      // payment.
+      expect(yield* startedAtLeast(started, 2 * walletValues.length + 1)).toHaveLength(2 * walletValues.length + 1);
 
       // A fixed bound, not one derived from the grace: one grace and the wallet's teardown fit under it, while a grace
       // taken per variant (about two seconds here) does not.
@@ -920,7 +932,7 @@ describe('a stop after a hand-over, while writes from both variants are still ru
       const started = yield* Ref.make<readonly string[]>([]);
 
       const { v9, wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v2History: { ...noOpV2History, put: (changes) => writeThatNeverLands(started, changes.source) },
+        v2History: { ...noOpV2History, put: (item) => writeThatNeverLands(started, item.hash) },
       });
       yield* settled(wallet);
       yield* receiveLatePayment(v9, wallet);

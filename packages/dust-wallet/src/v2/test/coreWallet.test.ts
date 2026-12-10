@@ -22,7 +22,7 @@ import {
 } from '@midnightntwrk/ledger-v9';
 import { NetworkId } from '@midnightntwrk/wallet-sdk-abstractions';
 import { describe, expect, it } from 'vitest';
-import { CoreWallet } from '../CoreWallet.js';
+import { CoreWallet, type HistoryBacklogItem } from '../CoreWallet.js';
 import { type NewDustGeneration, DustUtxoMap } from '../SyncSchema.js';
 import { ProofMarker, SignatureMarker } from '../Utils.js';
 
@@ -261,5 +261,60 @@ describe('CoreWallet pending Dust', () => {
     const [afterSync] = CoreWallet.applyEventsWithChanges(withOrphanPending, secretKey, [], spendTime);
 
     expect(afterSync.pendingDust).toEqual([]);
+  });
+});
+
+describe('CoreWallet history backlog', () => {
+  const secretKey = DustSecretKey.fromSeed(Buffer.from(seedHex, 'hex'));
+  const emptySection = { receivedUtxos: [], spentUtxos: [] };
+  const itemOf = (hash: string, protocolVersion: number): HistoryBacklogItem => ({
+    hash,
+    protocolVersion,
+    section: emptySection,
+  });
+  const walletOwing = (items: readonly HistoryBacklogItem[]): CoreWallet =>
+    CoreWallet.addToHistoryBacklog(CoreWallet.initEmpty(dustParameters, secretKey, networkId), items);
+
+  it('should drop only the item applied by the written protocol version, because the same section applied under another protocol version is a different change', () => {
+    const wallet = walletOwing([itemOf('tx', 1), itemOf('tx', 2)]);
+
+    const dropped = CoreWallet.dropFromHistoryBacklog(wallet, itemOf('tx', 2));
+
+    expect(dropped.historyBacklog).toEqual([itemOf('tx', 1)]);
+  });
+
+  it('should drop only the item whose section matches, because another section of the same transaction is an entry still owed', () => {
+    const utxo = { initialValue: 10n, nonce: 7n, seq: 1, backingNight: 'ab'.repeat(32), mtIndex: 3n };
+    const received: HistoryBacklogItem = {
+      hash: 'tx',
+      protocolVersion: 1,
+      section: { receivedUtxos: [utxo], spentUtxos: [] },
+    };
+    const spent: HistoryBacklogItem = {
+      hash: 'tx',
+      protocolVersion: 1,
+      section: { receivedUtxos: [], spentUtxos: [utxo] },
+    };
+    const wallet = walletOwing([received, spent]);
+
+    const dropped = CoreWallet.dropFromHistoryBacklog(wallet, spent);
+
+    expect(dropped.historyBacklog).toEqual([received]);
+  });
+
+  it('should drop exactly one of two identical items, because each stands for an entry still to be written', () => {
+    const wallet = walletOwing([itemOf('tx', 1), itemOf('tx', 1)]);
+
+    const dropped = CoreWallet.dropFromHistoryBacklog(wallet, itemOf('tx', 1));
+
+    expect(dropped.historyBacklog).toEqual([itemOf('tx', 1)]);
+  });
+
+  it('should return the wallet unchanged when the written item is not on the backlog, so a write leaves the other changes owed', () => {
+    const wallet = walletOwing([itemOf('tx', 1)]);
+
+    const dropped = CoreWallet.dropFromHistoryBacklog(wallet, itemOf('tx-not-owed', 1));
+
+    expect(dropped).toBe(wallet);
   });
 });

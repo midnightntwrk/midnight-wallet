@@ -708,3 +708,60 @@ describe('a restored wallet keeps a snapshot field this build does not know thro
     expect(laterFieldIn(serialization.serialize(synced))).toStrictEqual(LATER_FIELD);
   });
 });
+
+/**
+ * Each change waiting for its history entry sits on the wallet's history backlog until that entry is written, and an
+ * update rebuilds the wallet. One that rebuilds it from the fields it knows would drop every change still owed, and the
+ * next start would never write them.
+ */
+describe('a wallet keeps its history backlog through a sync update', () => {
+  const capability = makeEventsSyncCapability();
+  const coin = { type: '00'.repeat(32), nonce: '01'.repeat(32), value: 10n, mtIndex: 3n };
+  const historyBacklog = [
+    { hash: 'aa'.repeat(32), protocolVersion: 3, section: { receivedCoins: [coin], spentCoins: [] } },
+    { hash: 'bb'.repeat(32), protocolVersion: 3, section: { receivedCoins: [], spentCoins: [coin] } },
+  ];
+  const owing = (): CoreWallet => CoreWallet.addToHistoryBacklog(freshWallet(), historyBacklog);
+
+  it('should keep every change still owed an entry after an update with no changes for the wallet', () => {
+    const [synced, result] = capability.applyUpdate(
+      owing(),
+      WalletSyncUpdate.create([], secretKeys(), stampedAt),
+      activeRange,
+    );
+
+    expect(result.changes).toEqual([]);
+    expect(synced.historyBacklog).toEqual(historyBacklog);
+  });
+
+  it('should keep every change still owed an entry after an update that replays events', () => {
+    const [synced] = capability.applyUpdate(
+      owing(),
+      batch(Array.from({ length: MINT_COUNT }, (_, index) => [index + 1, 3] as const)),
+      activeRange,
+    );
+
+    expect(totalValue(synced)).toBe(MINT_TOTAL);
+    expect(synced.historyBacklog).toEqual(historyBacklog);
+  });
+
+  it('should keep every change still owed an entry after a version signal', () => {
+    const [synced] = capability.applyUpdate(owing(), VersionSignalSyncUpdate.create(5, 0), activeRange);
+
+    expect(synced.protocolVersion).toBe(ProtocolVersion.ProtocolVersion(5n));
+    expect(synced.historyBacklog).toEqual(historyBacklog);
+  });
+
+  it('should keep every change still owed an entry after a simulator chain state it replays', async () => {
+    const simulatorState = await simulatorStateAt(ProtocolVersion.ProtocolVersion(3n));
+
+    const [synced] = makeSimulatorSyncCapability().applyUpdate(
+      owing(),
+      SimulatorSyncUpdate.create(simulatorState, secretKeys()),
+      activeRange,
+    );
+
+    expect(totalValue(synced)).toBe(MINT_TOTAL);
+    expect(synced.historyBacklog).toEqual(historyBacklog);
+  });
+});

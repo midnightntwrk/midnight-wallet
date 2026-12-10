@@ -28,10 +28,10 @@
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion, type SyncProgress } from '@midnightntwrk/wallet-sdk-abstractions';
-import { LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
+import { EitherOps, LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Array as EArray, Cause, Effect, Exit, Option, Order, pipe } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { CoinHashesMap, CoreWallet, PublicKeys } from '../CoreWallet.js';
+import { CoinHashesMap, CoreWallet, type HistoryBacklogItem, PublicKeys } from '../CoreWallet.js';
 import {
   type PreviousLedgerWallet,
   makeCarryOverMigration,
@@ -181,6 +181,49 @@ describe('the cross-ledger migration', () => {
 
     expect('legacyTxHistory' in wallet).toBe(false);
     expect('txHistory' in (JSON.parse(makeDefaultV2SerializationCapability().serialize(wallet)) as object)).toBe(false);
+  });
+
+  it('carries the history backlog, so the entries owed for changes applied below forks.v9 are still written from it', async () => {
+    // The previous wallet applied these changes but never got their history entries written. The list is the only
+    // record that they are owed; if the crossing dropped it, those entries would be missing for good.
+    const historyBacklog: readonly HistoryBacklogItem[] = [
+      {
+        hash: 'aa'.repeat(32),
+        protocolVersion: 8,
+        section: {
+          receivedCoins: [{ type: 'bb'.repeat(32), nonce: 'cc'.repeat(32), value: 100n, mtIndex: 0n }],
+          spentCoins: [],
+        },
+      },
+      {
+        hash: 'dd'.repeat(32),
+        protocolVersion: 8,
+        section: {
+          receivedCoins: [],
+          spentCoins: [{ type: 'bb'.repeat(32), nonce: 'ee'.repeat(32), value: 200n, mtIndex: 2n }],
+        },
+      },
+    ];
+    const previous: PreviousLedgerWallet & { readonly historyBacklog: readonly HistoryBacklogItem[] } = {
+      ...previousWallet(),
+      historyBacklog,
+    };
+
+    const wallet = await crossed(previous);
+    const completed = CoreWallet.completeCrossing(wallet, keys());
+    const capability = makeDefaultV2SerializationCapability();
+    const restored = pipe(capability.deserialize(null, capability.serialize(completed)), EitherOps.getOrThrowLeft);
+
+    expect(wallet.historyBacklog).toEqual(historyBacklog);
+    // Completing the crossing rebuilds the wallet, and the first save after it is what the next start reads the list from.
+    expect(completed.historyBacklog).toEqual(historyBacklog);
+    expect(restored.historyBacklog).toEqual(historyBacklog);
+  });
+
+  it('does not invent a history backlog for a wallet that owed no entries', async () => {
+    const wallet = await crossed();
+
+    expect('historyBacklog' in wallet).toBe(false);
   });
 
   it('carries the snapshot fields the previous wallet did not know, so the first save after the crossing still writes them', async () => {

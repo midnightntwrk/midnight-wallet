@@ -74,3 +74,31 @@ describe('the core state a dust wallet state carries', () => {
     expect(fromV2.progress).toBe(v2Core.progress);
   });
 });
+
+describe('the history backlog a dust wallet state reports', () => {
+  const owed = [
+    { hash: 'aa'.repeat(32), protocolVersion: 8, section: { receivedUtxos: [], spentUtxos: [] } },
+    { hash: 'bb'.repeat(32), protocolVersion: 9, section: { receivedUtxos: [], spentUtxos: [] } },
+  ];
+
+  it('lists the applied changes whose history entries are still owed, from whichever variant produced it', () => {
+    const owingV1 = DustWalletState.fromVariant(variants[V1Tag].variant, {
+      version: ProtocolVersion.ProtocolVersion(5n),
+      variantTag: V1Tag,
+      state: { ...v1Core, historyBacklog: owed },
+    });
+    const owingV2 = DustWalletState.fromVariant(variants[V2Tag].variant, {
+      version: v9,
+      variantTag: V2Tag,
+      state: { ...v2Core, historyBacklog: owed },
+    });
+
+    expect(owingV1.historyBacklog).toEqual(owed);
+    expect(owingV2.historyBacklog).toEqual(owed);
+  });
+
+  it('is empty when nothing is owed, which is how an app knows the history has caught up', () => {
+    expect(fromV1.historyBacklog).toEqual([]);
+    expect(fromV2.historyBacklog).toEqual([]);
+  });
+});

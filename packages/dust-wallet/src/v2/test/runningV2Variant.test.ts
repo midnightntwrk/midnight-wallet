@@ -38,7 +38,7 @@ import {
 } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { chooseCoin, makeDefaultCoinsAndBalancesCapability } from '../CoinsAndBalances.js';
-import { CoreWallet, PublicKey } from '../CoreWallet.js';
+import { CoreWallet, type HistoryBacklogItem, PublicKey } from '../CoreWallet.js';
 import { makeDefaultKeysCapability } from '../Keys.js';
 import { StateChange, VersionChangeType } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { RunningV2Variant, syncRetrySchedule } from '../RunningV2Variant.js';
@@ -46,6 +46,7 @@ import { makeDefaultV2SerializationCapability } from '../Serialization.js';
 import { BackgroundRepeat, type ChangesResult, type SyncCapability, type SyncService } from '../Sync.js';
 import { makeDefaultTransactingCapability } from '../Transacting.js';
 import { type TransactionHistoryService } from '../TransactionHistory.js';
+import { TransactionHistoryError } from '../WalletError.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -165,6 +166,57 @@ const variantContextOf = (
   };
 };
 
+/** One backlog item per hash: a change the wallet applied whose history entry is still owed. */
+const backlogItemsOf = (hashes: readonly string[]): readonly HistoryBacklogItem[] =>
+  hashes.map((hash) => ({ hash, protocolVersion: 1, section: { receivedUtxos: [], spentUtxos: [] } }));
+
+/**
+ * A variant over an empty wallet whose backlog carries `carried`, syncing `batches` and recording history through
+ * {@link trackingHistoryService}, with fresh counters to observe it by. `runBeyondVariant` is passed on only when given,
+ * so a test can stand in for the runtime or leave the variant without one.
+ */
+const fanOutVariant = ({
+  scope,
+  batches,
+  carried = [],
+  runBeyondVariant,
+}: {
+  scope: Scope.Scope;
+  batches: readonly FakeSyncUpdate[];
+  carried?: readonly HistoryBacklogItem[];
+  runBeyondVariant?: (work: Effect.Effect<void>) => Effect.Effect<void>;
+}): Effect.Effect<{
+  variant: RunningV2Variant<string, FakeSyncUpdate, FinalizedTransaction, null>;
+  counters: FanOutCounters;
+}> =>
+  Effect.gen(function* () {
+    const counters: FanOutCounters = {
+      inFlight: yield* Ref.make(0),
+      maxInFlight: yield* Ref.make(0),
+      recorded: yield* Ref.make(0),
+    };
+    const secretKey = DustSecretKey.fromSeed(Buffer.alloc(32, 1));
+    const stateRef = yield* SubscriptionRef.make(
+      CoreWallet.addToHistoryBacklog(
+        CoreWallet.initEmpty(LedgerParameters.initialParameters().dust, secretKey, networkId),
+        carried,
+      ),
+    );
+    const variant = new RunningV2Variant(
+      scope,
+      {
+        stateRef,
+        activationRange: ProtocolVersion.makeRange(
+          ProtocolVersion.MinSupportedVersion,
+          ProtocolVersion.MaxSupportedVersion,
+        ),
+        ...(runBeyondVariant === undefined ? {} : { runBeyondVariant }),
+      },
+      variantContextOf(batches, trackingHistoryService(counters)),
+    );
+    return { variant, counters };
+  });
+
 describe('RunningV2Variant.startSync tx-history fan-out', () => {
   it('caps in-flight lookups at 8 across overlapping sync batches, and still records every change', async () => {
     // Two batches of 6: each batch alone is below the fan-out limit of 8, so any excess concurrency can only come
@@ -175,27 +227,8 @@ describe('RunningV2Variant.startSync tx-history fan-out', () => {
     ];
 
     const result = await Effect.gen(function* () {
-      const counters: FanOutCounters = {
-        inFlight: yield* Ref.make(0),
-        maxInFlight: yield* Ref.make(0),
-        recorded: yield* Ref.make(0),
-      };
-      const secretKey = DustSecretKey.fromSeed(Buffer.alloc(32, 1));
-      const stateRef = yield* SubscriptionRef.make(
-        CoreWallet.initEmpty(LedgerParameters.initialParameters().dust, secretKey, networkId),
-      );
       const scope = yield* Scope.make();
-      const variant = new RunningV2Variant(
-        scope,
-        {
-          stateRef,
-          activationRange: ProtocolVersion.makeRange(
-            ProtocolVersion.MinSupportedVersion,
-            ProtocolVersion.MaxSupportedVersion,
-          ),
-        },
-        variantContextOf(batches, trackingHistoryService(counters)),
-      );
+      const { variant, counters } = yield* fanOutVariant({ scope, batches });
 
       // Drain the sync stream: both batches apply and fork their tx-history lookups into the variant scope.
       yield* variant.startSync(null).pipe(Stream.runDrain, Effect.provideService(Scope.Scope, scope));
@@ -215,6 +248,128 @@ describe('RunningV2Variant.startSync tx-history fan-out', () => {
     expect(result.maxInFlight).toBe(8);
     // The cap only queues work, it never drops it.
     expect(result.recorded).toBe(12);
+  });
+
+  it("should keep recording history after the variant's own scope closes, when the runtime runs it beyond the variant", async () => {
+    const sources = ['a1', 'a2', 'a3'];
+    // Changes the snapshot carried, still owed an entry: their writes run beyond the variant like those of new changes.
+    const carried = backlogItemsOf(['c1', 'c2']);
+
+    const { parked, recorded } = await Effect.gen(function* () {
+      const variantScope = yield* Scope.make();
+      // Stands in for the runtime, which runs such work in a scope of its own that outlives the variant.
+      const runtimeScope = yield* Scope.make();
+      const { variant, counters } = yield* fanOutVariant({
+        scope: variantScope,
+        batches: [sources],
+        carried,
+        runBeyondVariant: (work) => Effect.forkIn(work, runtimeScope).pipe(Effect.asVoid),
+      });
+
+      yield* variant.startSync(null).pipe(Stream.runDrain, Effect.provideService(Scope.Scope, variantScope));
+      // Every recording has started and is parked for 10s on the clock when the variant's scope closes, as it does
+      // when the wallet hands over to the next variant.
+      yield* TestClock.adjust(Duration.millis(1));
+      const parkedBeforeClose = yield* Ref.get(counters.inFlight);
+      yield* Scope.close(variantScope, Exit.void);
+      yield* TestClock.adjust(Duration.minutes(1));
+      const recordedAfterClose = yield* Ref.get(counters.recorded);
+
+      yield* Scope.close(runtimeScope, Exit.void);
+      return { parked: parkedBeforeClose, recorded: recordedAfterClose };
+    }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
+
+    // Every write, of new and carried changes alike, was under way when the variant's scope closed, so each one
+    // landing shows it outlived that scope rather than starting after it.
+    expect(parked).toBe(sources.length + carried.length);
+    expect(recorded).toBe(sources.length + carried.length);
+  });
+
+  it("should stop recording history when the variant's own scope closes, when no runtime runs it beyond the variant", async () => {
+    const sources = ['a1', 'a2', 'a3'];
+    // Changes the snapshot carried, still owed an entry: with no runtime, their writes are bounded by the variant's
+    // scope like those of new changes.
+    const carried = backlogItemsOf(['c1', 'c2']);
+
+    const { parked, recorded } = await Effect.gen(function* () {
+      const variantScope = yield* Scope.make();
+      const { variant, counters } = yield* fanOutVariant({ scope: variantScope, batches: [sources], carried });
+
+      yield* variant.startSync(null).pipe(Stream.runDrain, Effect.provideService(Scope.Scope, variantScope));
+      // Every recording has started and is parked for 10s on the clock when the variant's scope closes: with nothing
+      // outliving the variant, that scope is all that bounds them.
+      yield* TestClock.adjust(Duration.millis(1));
+      const parkedBeforeClose = yield* Ref.get(counters.inFlight);
+      yield* Scope.close(variantScope, Exit.void);
+      yield* TestClock.adjust(Duration.minutes(1));
+      return { parked: parkedBeforeClose, recorded: yield* Ref.get(counters.recorded) };
+    }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
+
+    // Every write, of new and carried changes alike, was under way when the scope closed, so none landing afterwards
+    // shows the close cut them off rather than that they never started.
+    expect(parked).toBe(sources.length + carried.length);
+    expect(recorded).toBe(0);
+  });
+});
+
+/**
+ * A tx-history service whose FIRST lookup of `lost` fails the way the default service fails once its retry window is
+ * exhausted (an indexer outage longer than the window); every later lookup of it succeeds (the indexer has caught up).
+ * Every lookup holds for a second before it answers.
+ */
+const firstLookupOfLostFails = (
+  lookups: Ref.Ref<readonly string[]>,
+  recorded: Ref.Ref<readonly string[]>,
+): TransactionHistoryService => ({
+  getTransactionDetails: (hash) =>
+    Effect.gen(function* () {
+      const earlier = (yield* Ref.getAndUpdate(lookups, (all) => [...all, hash])).filter((h) => h === hash);
+      yield* Effect.sleep(Duration.seconds(1));
+      return hash === 'lost' && earlier.length === 0
+        ? yield* new TransactionHistoryError({ message: `Indexer has not yet indexed transaction ${hash}` })
+        : {
+            hash,
+            block: { hash: 'block-hash', height: 1, timestamp: 1_700_000_000 },
+            status: 'SUCCESS' as const,
+            identifiers: [],
+            fees: null,
+          };
+    }),
+  put: (item) => Ref.update(recorded, (all) => [...all, item.hash]),
+});
+
+describe('RunningV2Variant.startSync tx-history sections', () => {
+  it('should record every applied change in the history once the indexer can answer, even when its first lookup failed', async () => {
+    const result = await Effect.gen(function* () {
+      const lookups = yield* Ref.make<readonly string[]>([]);
+      const recorded = yield* Ref.make<readonly string[]>([]);
+      const secretKey = DustSecretKey.fromSeed(Buffer.alloc(32, 1));
+      const stateRef = yield* SubscriptionRef.make(
+        CoreWallet.initEmpty(LedgerParameters.initialParameters().dust, secretKey, networkId),
+      );
+      const scope = yield* Scope.make();
+      const variant = new RunningV2Variant(
+        scope,
+        {
+          stateRef,
+          activationRange: ProtocolVersion.makeRange(
+            ProtocolVersion.MinSupportedVersion,
+            ProtocolVersion.MaxSupportedVersion,
+          ),
+        },
+        variantContextOf([['kept', 'lost']], firstLookupOfLostFails(lookups, recorded)),
+      );
+
+      yield* variant.startSync(null).pipe(Stream.runDrain, Effect.provideService(Scope.Scope, scope));
+      // Give every lookup, and any later attempt at one, far longer than any retry window to land.
+      yield* TestClock.adjust(Duration.hours(1));
+      const observed = { lookups: yield* Ref.get(lookups), recorded: yield* Ref.get(recorded) };
+
+      yield* Scope.close(scope, Exit.void);
+      return observed;
+    }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
+
+    expect(result.recorded).toEqual(expect.arrayContaining(['kept', 'lost']));
   });
 });
 

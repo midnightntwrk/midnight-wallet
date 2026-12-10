@@ -45,6 +45,7 @@ import { type CoinsAndBalancesCapability, type KeysCapability } from './types/Sh
 import {
   type AvailableCoin,
   type BatchUpdatesConfig,
+  type HistoryBacklogItem,
   type IndexerClientConnection,
   type PendingCoin,
   type ReservedCoin,
@@ -72,6 +73,8 @@ type ShieldedProjections<TSerialized> = Readonly<{
   coinPublicKey: () => ShieldedCoinPublicKey;
   encryptionPublicKey: () => ShieldedEncryptionPublicKey;
   address: () => ShieldedAddress;
+  /** Optional so that a state built by hand, without this projection, still constructs; it then reports none. */
+  historyBacklog?: () => readonly HistoryBacklogItem[];
   serialize: () => TSerialized;
 }>;
 
@@ -104,7 +107,10 @@ export class ShieldedWalletState<TSerialized = string> {
    *   sealed under that tag, so the producing variant is the only one that can read it back.
    */
   static readonly fromVariant = <
-    TState extends Readonly<{ progress: SyncProgress.SyncProgress }>,
+    TState extends Readonly<{
+      progress: SyncProgress.SyncProgress;
+      historyBacklog?: readonly HistoryBacklogItem[];
+    }>,
     TSerialized = string,
   >(
     variant: ShieldedStateReaders<TState, TSerialized>,
@@ -120,6 +126,7 @@ export class ShieldedWalletState<TSerialized = string> {
       coinPublicKey: () => variant.keys.getCoinPublicKey(state.state),
       encryptionPublicKey: () => variant.keys.getEncryptionPublicKey(state.state),
       address: () => variant.keys.getAddress(state.state),
+      historyBacklog: () => state.state.historyBacklog ?? [],
       serialize: () => variant.serialization.serialize(state.state),
     });
 
@@ -174,6 +181,32 @@ export class ShieldedWalletState<TSerialized = string> {
 
   get progress(): SyncProgress.SyncProgress {
     return this.#projections.progress();
+  }
+
+  /**
+   * The changes the wallet has applied whose transaction-history entries are not written yet.
+   *
+   * @remarks
+   *   Balances and coins already include these changes; only their history entries wait, for the indexer's details of the
+   *   transaction. Empty means the history has caught up with the wallet. The list is saved with the wallet state, so
+   *   the entries are still written after a restart.
+   *
+   *   A change whose lookup is refused (a 4xx other than 429, a GraphQL error, or an invalid indexer URL) stays on the
+   *   list until the wallet next starts, or, for a change refused before the v9 fork, until the V2 variant takes over;
+   *   either looks it up again, so nothing is dropped on a misconfigured indexer. Each refusal is logged at error level
+   *   with the transaction hash. While the indexer is down, or the history storage fails a write, the change stays on
+   *   the list and is tried again about once a minute, each failed attempt logged as a warning with the hash. A list
+   *   that never empties therefore points at the errors or warnings logged for its hashes.
+   * @example
+   *   ```typescript
+   *   const state = await wallet.waitForSyncedState();
+   *   const historyCaughtUp = state.historyBacklog.length === 0;
+   *   ```;
+   *
+   * @returns The owed changes, oldest first.
+   */
+  get historyBacklog(): readonly HistoryBacklogItem[] {
+    return this.#projections.historyBacklog?.() ?? [];
   }
 
   constructor(
@@ -279,6 +312,22 @@ export type ShieldedWalletAPI<TKeys = never, TSerialized = string> = {
     ttl?: Date,
   ): Promise<UnprovenTx>;
 
+  /**
+   * Serializes the wallet's state, to save and later hand to `restore`.
+   *
+   * @remarks
+   *   An application that also saves the transaction history saves it after this snapshot. The wallet drops a change from
+   *   `historyBacklog` only after writing its history entry, so a history serialized after the snapshot holds every
+   *   entry the snapshot no longer owes, and a restored wallet writes the ones still on its backlog. A history
+   *   serialized before the snapshot can miss an entry the wallet writes, and drops from its backlog, in between.
+   * @example
+   *   ```ts
+   *   const snapshot = await shieldedWallet.serializeState();
+   *   const history = await txHistoryStorage.serialize();
+   *   ```;
+   *
+   * @returns The serialized state.
+   */
   serializeState(): Promise<TSerialized>;
 
   waitForSyncedState(allowedGap?: bigint): Promise<ShieldedWalletState<TSerialized>>;

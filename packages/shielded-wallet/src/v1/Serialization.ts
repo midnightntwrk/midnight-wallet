@@ -14,6 +14,7 @@ import { Effect, ParseResult, Either, pipe, Schema } from 'effect';
 import { type WalletError } from './WalletError.js';
 import * as ledger from '@midnightntwrk/ledger-v8';
 import { CoreWallet } from './CoreWallet.js';
+import { ShieldedSectionSchema } from '../types/ShieldedWalletTypes.js';
 import { type NetworkId, SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstractions';
 
 export type SerializationCapability<TWallet, TAux, TSerialized> = {
@@ -107,6 +108,14 @@ export const makeDefaultV1SerializationCapability = (): SerializationCapability<
     // declare would be ignored on the way in and dropped on the way out, which is exactly how `txHistory` above was
     // lost. Declared here so it is carried instead. See `CoreWallet.foreignCoinHashesPending`.
     coinHashesPending: Schema.optional(Schema.Literal(true)),
+    // The applied changes whose history entries are not written yet (see `CoreWallet.historyBacklog`), so the next
+    // start writes them. Optional: absent once the history has caught up, and from every snapshot written before it
+    // existed.
+    historyBacklog: Schema.optional(
+      Schema.Array(
+        Schema.Struct({ hash: Schema.String, protocolVersion: Schema.Number, section: ShieldedSectionSchema }),
+      ),
+    ),
   });
 
   type Snapshot = Schema.Schema.Type<typeof SnapshotSchema>;
@@ -126,6 +135,7 @@ export const makeDefaultV1SerializationCapability = (): SerializationCapability<
         ...(w.legacyTxHistory !== undefined ? { txHistory: w.legacyTxHistory } : {}),
         ...(w.foreignCoinHashesPending !== undefined ? { coinHashesPending: w.foreignCoinHashesPending } : {}),
         ...(w.bookings !== undefined ? { bookings: w.bookings } : {}),
+        ...(w.historyBacklog !== undefined ? { historyBacklog: w.historyBacklog } : {}),
       });
 
       return SnapshotFormat.writeSnapshot(SnapshotSchema, buildSnapshot(wallet), wallet.unknownFields);
@@ -158,7 +168,13 @@ export const makeDefaultV1SerializationCapability = (): SerializationCapability<
             ),
             Either.map((wallet: CoreWallet) =>
               SnapshotFormat.withUnknownFields(
-                snapshot.bookings !== undefined ? { ...wallet, bookings: snapshot.bookings } : wallet,
+                CoreWallet.addToHistoryBacklog(
+                  {
+                    ...wallet,
+                    ...(snapshot.bookings !== undefined ? { bookings: snapshot.bookings } : {}),
+                  },
+                  snapshot.historyBacklog ?? [],
+                ),
                 unknownFields,
               ),
             ),

@@ -15,6 +15,7 @@ import { SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstractions';
 import * as ledger from '@midnightntwrk/ledger-v8';
 import { OtherWalletError, type WalletError } from './WalletError.js';
 import { CoreWallet } from './CoreWallet.js';
+import { DustSectionSchema } from '../types/DustWalletTypes.js';
 
 export type SerializationCapability<TWallet, TAux, TSerialized> = {
   serialize(wallet: TWallet): TSerialized;
@@ -91,6 +92,11 @@ const SnapshotSchema = Schema.Struct({
   // a snapshot this variant can decode holds a ledger-v8 state, which only event replay produces.
   syncKind: SyncKindSchema,
   pendingDust: Schema.Array(PendingDustSchema),
+  // The applied changes whose history entries are not written yet (see `CoreWallet.historyBacklog`), so the next start
+  // writes them. Optional: absent once the history has caught up, and from every snapshot written before it existed.
+  historyBacklog: Schema.optional(
+    Schema.Array(Schema.Struct({ hash: Schema.String, protocolVersion: Schema.Number, section: DustSectionSchema })),
+  ),
 });
 
 type Snapshot = Schema.Schema.Type<typeof SnapshotSchema>;
@@ -108,6 +114,7 @@ export const makeDefaultV1SerializationCapability = (): SerializationCapability<
         offset: w.progress?.appliedIndex,
         syncKind: 'events',
         pendingDust: w.pendingDust,
+        ...(w.historyBacklog !== undefined ? { historyBacklog: w.historyBacklog } : {}),
       });
 
       return SnapshotFormat.writeSnapshot(SnapshotSchema, buildSnapshot(wallet), wallet.unknownFields);
@@ -125,18 +132,21 @@ export const makeDefaultV1SerializationCapability = (): SerializationCapability<
           Either.try({
             try: () =>
               SnapshotFormat.withUnknownFields(
-                CoreWallet.restore(
-                  snapshot.state,
-                  snapshot.publicKey,
-                  [...snapshot.pendingDust],
-                  {
-                    appliedIndex: snapshot.offset ?? 0n,
-                    highestRelevantWalletIndex: 0n,
-                    highestIndex: 0n,
-                    highestRelevantIndex: 0n,
-                  },
-                  snapshot.protocolVersion,
-                  snapshot.networkId,
+                CoreWallet.addToHistoryBacklog(
+                  CoreWallet.restore(
+                    snapshot.state,
+                    snapshot.publicKey,
+                    [...snapshot.pendingDust],
+                    {
+                      appliedIndex: snapshot.offset ?? 0n,
+                      highestRelevantWalletIndex: 0n,
+                      highestIndex: 0n,
+                      highestRelevantIndex: 0n,
+                    },
+                    snapshot.protocolVersion,
+                    snapshot.networkId,
+                  ),
+                  snapshot.historyBacklog ?? [],
                 ),
                 unknownFields,
               ),

@@ -13,7 +13,7 @@
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Either, identity } from 'effect';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { type CoreWallet } from '../CoreWallet.js';
+import { type CoreWallet, type HistoryBacklogItem } from '../CoreWallet.js';
 import { makeDefaultV1SerializationCapability } from '../Serialization.js';
 import {
   makeDefaultSyncCapability,
@@ -529,5 +529,42 @@ describe('a restored wallet keeps a snapshot field this build does not know thro
     expect(synced.protocolVersion).toBe(9n);
     expect(utxoCount(synced)).toBe(0);
     expect(laterFieldIn(serialization.serialize(synced))).toStrictEqual(LATER_FIELD);
+  });
+});
+
+describe('the history backlog through an events update that changes nothing the wallet owns', () => {
+  const capability = makeDefaultSyncCapability();
+
+  /** Two changes whose history entries are still owed. */
+  const owed: readonly HistoryBacklogItem[] = [
+    { hash: 'aa'.repeat(32), protocolVersion: 3, section: { receivedUtxos: [], spentUtxos: [] } },
+    { hash: 'bb'.repeat(32), protocolVersion: 3, section: { receivedUtxos: [], spentUtxos: [] } },
+  ];
+
+  const owing = (): CoreWallet => ({ ...freshWallet(), historyBacklog: owed });
+
+  it('should keep the backlog through a version signal, because the entries it lists are still owed', () => {
+    const [synced, { changes }] = capability.applyUpdate(owing(), VersionSignalSyncUpdate.create(5, 0), activeRange);
+
+    expect(changes).toEqual([]);
+    expect(synced.protocolVersion).toBe(5n);
+    expect(synced.historyBacklog).toEqual(owed);
+  });
+
+  it('should keep the backlog through a batch it applies none of, because the entries it lists are still owed', () => {
+    const [synced, { changes }] = capability.applyUpdate(
+      owing(),
+      batch([
+        [1, 7],
+        [2, 7],
+      ]),
+      activeRange,
+    );
+
+    expect(changes).toEqual([]);
+    // The batch moved the wallet on, recording the tip it reported, while applying none of its events.
+    expect(synced.progress.highestRelevantWalletIndex).toBe(BigInt(DUST_EVENT_COUNT));
+    expect(utxoCount(synced)).toBe(0);
+    expect(synced.historyBacklog).toEqual(owed);
   });
 });

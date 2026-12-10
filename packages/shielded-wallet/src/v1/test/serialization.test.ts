@@ -288,3 +288,44 @@ describe('V1 shielded snapshot carrying what the wallet recorded about each book
     expect('bookings' in rewritten).toBe(false);
   });
 });
+
+describe('V1 shielded snapshot carrying the history backlog', () => {
+  const capability = makeDefaultV1SerializationCapability();
+  const keys = ledger.ZswapSecretKeys.fromSeed(
+    Buffer.from('0000000000000000000000000000000000000000000000000000000000000002', 'hex'),
+  );
+  const emptyWallet = () => CoreWallet.initEmpty(keys, NetworkId.NetworkId.Undeployed);
+  const coin = { type: '00'.repeat(32), nonce: '01'.repeat(32), value: 10n, mtIndex: 3n };
+  const historyBacklog = [
+    { hash: 'aa'.repeat(32), protocolVersion: 9_000_000, section: { receivedCoins: [coin], spentCoins: [] } },
+    { hash: 'bb'.repeat(32), protocolVersion: 9_000_000, section: { receivedCoins: [], spentCoins: [coin] } },
+  ];
+
+  it('should restore every change whose history entry was not written yet, so the next start writes it', () => {
+    const restored = pipe(
+      capability.deserialize(null, capability.serialize({ ...emptyWallet(), historyBacklog })),
+      EitherOps.getOrThrowLeft,
+    );
+
+    expect(restored.historyBacklog).toEqual(historyBacklog);
+  });
+
+  it('should write no field for a wallet whose history has caught up, so its snapshot keeps the bytes it had', () => {
+    const rewritten = JSON.parse(capability.serialize(emptyWallet())) as Record<string, unknown>;
+
+    expect('historyBacklog' in rewritten).toBe(false);
+  });
+
+  it('should leave the history backlog out when a snapshot carries an empty one, so an idle wallet keeps the bytes it had', () => {
+    const withEmptyBacklog = JSON.stringify({
+      ...(JSON.parse(capability.serialize(emptyWallet())) as Record<string, unknown>),
+      historyBacklog: [],
+    });
+
+    const restored = pipe(capability.deserialize(null, withEmptyBacklog), EitherOps.getOrThrowLeft);
+    const rewritten = JSON.parse(capability.serialize(restored)) as Record<string, unknown>;
+
+    expect('historyBacklog' in restored).toBe(false);
+    expect('historyBacklog' in rewritten).toBe(false);
+  });
+});
