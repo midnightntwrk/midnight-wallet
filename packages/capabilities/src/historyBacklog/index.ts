@@ -11,3 +11,4 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 export * as HistoryBacklog from './HistoryBacklog.js';
+export * as HistoryDrainer from './HistoryDrainer.js';
