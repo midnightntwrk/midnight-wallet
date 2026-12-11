@@ -13,6 +13,7 @@
 export * from './balancer/index.js';
 export * from './chainVersion/index.js';
 export * from './codecs/index.js';
+export * from './historyBacklog/index.js';
 export * from './liveness/index.js';
 export * from './transactionLifecycle/index.js';
 export * from './proving/index.js';

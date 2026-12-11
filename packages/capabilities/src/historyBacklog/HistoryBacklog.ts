@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { Array as EArray, Option, pipe } from 'effect';
 
 /**
  * How a wallet's owed history entries are told apart, combined and compared. Each wallet supplies its own, since only
@@ -47,10 +48,17 @@ export type HistoryBacklog<TEntry> = readonly TEntry[];
  * @returns The backlog owing the entry.
  */
 export const add = <TEntry>(
-  _trait: HistoryBacklogTrait<TEntry>,
+  trait: HistoryBacklogTrait<TEntry>,
   backlog: HistoryBacklog<TEntry>,
-  _entry: TEntry,
-): HistoryBacklog<TEntry> => backlog;
+  entry: TEntry,
+): HistoryBacklog<TEntry> =>
+  pipe(
+    EArray.findFirstIndex(backlog, (owed) => trait.hashOf(owed) === trait.hashOf(entry)),
+    Option.match({
+      onNone: () => EArray.append(backlog, entry),
+      onSome: (index) => EArray.modify(backlog, index, (owed) => trait.merge(owed, entry)),
+    }),
+  );
 
 /**
  * Drops a written entry from the backlog, unless a later part of its transaction was merged in while it was being
@@ -65,7 +73,17 @@ export const add = <TEntry>(
  * @returns The backlog without the entry if it still equals what was written, the same backlog otherwise.
  */
 export const removeIfUnchanged = <TEntry>(
-  _trait: HistoryBacklogTrait<TEntry>,
+  trait: HistoryBacklogTrait<TEntry>,
   backlog: HistoryBacklog<TEntry>,
-  _written: TEntry,
-): HistoryBacklog<TEntry> => backlog;
+  written: TEntry,
+): HistoryBacklog<TEntry> =>
+  pipe(
+    EArray.findFirstIndex(
+      backlog,
+      (owed) => trait.hashOf(owed) === trait.hashOf(written) && trait.equals(owed, written),
+    ),
+    Option.match({
+      onNone: () => backlog,
+      onSome: (index) => EArray.remove(backlog, index),
+    }),
+  );
