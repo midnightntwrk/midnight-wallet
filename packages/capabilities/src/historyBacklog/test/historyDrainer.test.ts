@@ -22,10 +22,11 @@ import {
   Order,
   Random,
   Ref,
-  type Scope,
+  Runtime,
   SubscriptionRef,
   TestClock,
   TestContext,
+  type Scope,
 } from 'effect';
 import { describe, expect, it } from 'vitest';
 import * as HistoryBacklog from '../HistoryBacklog.js';
@@ -421,6 +422,54 @@ describe('HistoryDrainer', () => {
         }),
       ));
 
+    it('should retry an entry whose lookup throws instead of failing, and keep writing the others meanwhile', () =>
+      runTest(
+        Effect.gen(function* () {
+          const threw = yield* Ref.make(false);
+          const runSync = Runtime.runSync(yield* Effect.runtime<never>());
+          const state = yield* owing(entry('a', 'a1'), entry('b', 'b1'));
+          // Test instrumentation: the throw has to happen when the lookup is called, before any effect runs.
+          const throwOnce = (): Effect.Effect<void> => {
+            if (!runSync(Ref.getAndSet(threw, true))) throw new Error('lookUp threw');
+            return Effect.void;
+          };
+          const service = yield* historyService({
+            lookUp: (owed) => (owed.txHash === 'a' ? throwOnce() : Effect.void),
+          });
+
+          yield* startDrainer(state, service, { concurrency: 1 }).pipe(Effect.withRandom(fullWaits));
+          yield* TestClock.adjust(Duration.seconds(1));
+
+          expect((yield* service.writes()).map(({ entry, at }) => ({ txHash: entry.txHash, at }))).toEqual([
+            { txHash: 'b', at: 0 },
+            { txHash: 'a', at: 1000 },
+          ]);
+          expect(yield* backlogOf(state)).toEqual([]);
+        }),
+      ));
+
+    it('should retry, not refuse, an entry whose lookup both refuses and dies, because a defect says nothing about the entry', () =>
+      runTest(
+        Effect.gen(function* () {
+          const failedOnce = yield* Ref.make(false);
+          const state = yield* owing(entry('a', 'a1'));
+          const service = yield* historyService({
+            lookUp: () =>
+              Ref.getAndSet(failedOnce, true).pipe(
+                Effect.flatMap((already) =>
+                  already ? Effect.void : Effect.fail(refused).pipe(Effect.ensuring(Effect.die('cleanup failed'))),
+                ),
+              ),
+          });
+
+          yield* startDrainer(state, service).pipe(Effect.withRandom(fullWaits));
+          yield* TestClock.adjust(Duration.seconds(1));
+
+          expect((yield* service.writes()).map(({ at }) => at)).toEqual([1000]);
+          expect(yield* backlogOf(state)).toEqual([]);
+        }),
+      ));
+
     it('should free its worker while an entry waits to be retried, so the next entry is written meanwhile', () =>
       runTest(
         Effect.gen(function* () {
@@ -574,6 +623,45 @@ describe('HistoryDrainer', () => {
           expect(Option.isSome(yield* Fiber.poll(interrupting))).toBe(true);
           expect(yield* Deferred.isDone(lookUpCancelled)).toBe(true);
           expect(logged).toEqual([]);
+        }),
+      ));
+
+    it('should, when interrupted, cancel every lookup and start nothing new while it waits for a write already handed to the storage', () =>
+      runTest(
+        Effect.gen(function* () {
+          const writeEnd = yield* gate();
+          const lookUpAnswer = yield* gate();
+          const lookUpCancelled = yield* Deferred.make<void>();
+          // With two workers, the first takes `b` and waits in its lookup; the second takes `a` and waits in its write.
+          const state = yield* owing(entry('b', 'b1'), entry('a', 'a1'), entry('c', 'c1'));
+          const service = yield* historyService({
+            lookUp: (owed) =>
+              owed.txHash === 'b'
+                ? Deferred.await(lookUpAnswer).pipe(
+                    Effect.onInterrupt(() => Deferred.succeed(lookUpCancelled, undefined)),
+                  )
+                : Effect.void,
+            write: (owed) => (owed.txHash === 'a' ? Deferred.await(writeEnd) : Effect.void),
+          });
+
+          const drainer = yield* startDrainer(state, service, { concurrency: 2 });
+          yield* letItRun;
+          const interrupting = yield* Effect.fork(Fiber.interrupt(drainer).pipe(Effect.zipRight(backlogOf(state))));
+          yield* letItRun;
+          const stoppedBeforeTheWriteEnded = Option.isSome(yield* Fiber.poll(interrupting));
+          const lookUpCancelledBeforeTheWriteEnded = yield* Deferred.isDone(lookUpCancelled);
+          yield* Deferred.succeed(writeEnd, undefined);
+          yield* letItRun;
+
+          expect(stoppedBeforeTheWriteEnded).toBe(false);
+          expect(lookUpCancelledBeforeTheWriteEnded).toBe(true);
+          expect(
+            EArray.sort(
+              (yield* service.lookUps()).map((lookUp) => lookUp.entry.txHash),
+              Order.string,
+            ),
+          ).toEqual(['a', 'b']);
+          expect(yield* Fiber.join(interrupting)).toEqual([entry('b', 'b1'), entry('c', 'c1')]);
         }),
       ));
 
