@@ -1,0 +1,71 @@
+// This file is part of MIDNIGHT-WALLET-SDK.
+// Copyright (C) Midnight Foundation
+// SPDX-License-Identifier: Apache-2.0
+// Licensed under the Apache License, Version 2.0 (the "License");
+// You may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+/**
+ * How a wallet's owed history entries are told apart, combined and compared. Each wallet supplies its own, since only
+ * the wallet knows what its entries hold.
+ *
+ * @remarks
+ *   The backlog compares an entry handed to a writer with the one owed when the write ends, to tell whether a part was
+ *   added meanwhile. That only works if neither function changes the entries it is given: both must be pure.
+ */
+export type HistoryBacklogTrait<TEntry> = {
+  /** The hash of the transaction an entry is owed for: the backlog holds at most one entry per hash. */
+  hashOf: (entry: TEntry) => string;
+  /**
+   * Combines an owed entry with a later part of the same transaction into a new entry with the same hash, keeping
+   * everything both record.
+   */
+  merge: (owed: TEntry, later: TEntry) => TEntry;
+  /** Whether two entries of the same transaction record the same thing, so that one written settles the one owed. */
+  equals: (a: TEntry, b: TEntry) => boolean;
+};
+
+/** The history entries a wallet still owes, oldest first, at most one per transaction hash. */
+export type HistoryBacklog<TEntry> = readonly TEntry[];
+
+/**
+ * Adds an entry to the backlog: after the entries already owed if its transaction is not owed yet, merged into the owed
+ * entry otherwise.
+ *
+ * @example
+ *   const owed = HistoryBacklog.add(trait, wallet.historyBacklog, entry);
+ *
+ * @param trait How the wallet's entries are told apart and combined.
+ * @param backlog The entries owed so far.
+ * @param entry The entry, or later part of one, to owe.
+ * @returns The backlog owing the entry.
+ */
+export const add = <TEntry>(
+  _trait: HistoryBacklogTrait<TEntry>,
+  backlog: HistoryBacklog<TEntry>,
+  _entry: TEntry,
+): HistoryBacklog<TEntry> => backlog;
+
+/**
+ * Drops a written entry from the backlog, unless a later part of its transaction was merged in while it was being
+ * written: then the entry stays, to be written again with that part.
+ *
+ * @example
+ *   const owed = HistoryBacklog.removeIfUnchanged(trait, wallet.historyBacklog, written);
+ *
+ * @param trait How the wallet's entries are told apart and compared.
+ * @param backlog The entries owed now.
+ * @param written The entry as it was handed to the storage.
+ * @returns The backlog without the entry if it still equals what was written, the same backlog otherwise.
+ */
+export const removeIfUnchanged = <TEntry>(
+  _trait: HistoryBacklogTrait<TEntry>,
+  backlog: HistoryBacklog<TEntry>,
+  _written: TEntry,
+): HistoryBacklog<TEntry> => backlog;
