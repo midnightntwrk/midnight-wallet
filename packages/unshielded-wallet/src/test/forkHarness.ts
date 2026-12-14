@@ -245,7 +245,7 @@ const livenessUpdate = (verdict: IndexerLiveness.IndexerLiveness): IndexerLivene
  *   Left without a migration so that a single-variant wallet can be built from it too; the forking wallet below adds the
  *   migration it watches the hand-over through.
  */
-const timelineV2Builder = () =>
+const timelineV2Builder = (history: V2History = noOpV2History) =>
   new V2Builder()
     .withSync(
       (configuration: SourceConfiguration) =>
@@ -259,7 +259,7 @@ const timelineV2Builder = () =>
     .withTransactingDefaults()
     .withSigningDefaults()
     .withCoinsAndBalancesDefaults()
-    .withTransactionHistory(() => noOpV2History)
+    .withTransactionHistory(() => history)
     .withKeysDefaults()
     .withCoinSelectionDefaults();
 
@@ -302,6 +302,10 @@ export type ForkWalletConfig = {
   readonly liveness?: Stream.Stream<IndexerLiveness.IndexerLiveness>;
   /** Whether the source stays open after the timeline, as a live subscription does. Absent means it ends. */
   readonly openEnded?: boolean;
+  /** The V1 variant's transaction history service. Absent means one that records nothing. */
+  readonly v1History?: V1History;
+  /** The V2 variant's transaction history service. Absent means one that records nothing. */
+  readonly v2History?: V2History;
 };
 
 /** A state emission, whichever variant produced it. */
@@ -374,14 +378,14 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     .withTransactingDefaults()
     .withSigningDefaults()
     .withCoinsAndBalancesDefaults()
-    .withTransactionHistory(() => noOpV1History)
+    .withTransactionHistory(() => config.v1History ?? noOpV1History)
     .withKeysDefaults()
     .withCoinSelectionDefaults()
     .withMigration((configuration: SourceConfiguration) =>
       V1Migration.makeEmptyWalletMigration({ networkId: configuration.networkId }),
     );
 
-  const v2Builder = timelineV2Builder().withMigration(() => capturingCrossLedgerMigration(captured));
+  const v2Builder = timelineV2Builder(config.v2History).withMigration(() => capturingCrossLedgerMigration(captured));
 
   const WalletClass = CustomForkingUnshieldedWallet(
     {

@@ -42,6 +42,57 @@ export const V2_SNAPSHOT_FORMAT_VERSION = 'v2';
  */
 export const SNAPSHOT_FORMAT_VERSION = V2_SNAPSHOT_FORMAT_VERSION;
 
+const ResultStatusSchema = Schema.Literal('SUCCESS', 'FAILURE', 'PARTIAL_SUCCESS');
+
+/** A UTxO an owed transaction created or spent, with what the indexer reported about it. */
+const OwedUtxoSchema = Schema.Struct({
+  utxo: Schema.Struct({
+    value: Schema.BigInt,
+    owner: Schema.String,
+    type: Schema.String,
+    intentHash: Schema.String,
+    outputNo: Schema.Number,
+  }),
+  meta: Schema.Struct({
+    ctime: Schema.Date,
+    registeredForDustGeneration: Schema.Boolean,
+  }),
+});
+
+/**
+ * One transaction the wallet has applied and owes its transaction history until it is written: the sync update whole,
+ * exactly as sync delivered it, because that is what the history service's `put` is handed.
+ *
+ * @remarks
+ *   Written in the snapshot's own encodings, bigints and dates as strings, rather than the indexer's wire format, so that
+ *   a change to the wire cannot change what a snapshot holds. Ledger-free, and shared by both variants, so that the
+ *   wallet can keep it in its snapshot and carry it across the v9 hand-over.
+ */
+export const OwedHistoryUpdateSchema = Schema.Struct({
+  type: Schema.Literal('UnshieldedTransaction'),
+  transaction: Schema.Struct({
+    id: Schema.Number,
+    hash: Schema.String,
+    type: Schema.Literal('RegularTransaction', 'SystemTransaction', 'BridgeClaimTransaction'),
+    protocolVersion: Schema.Number,
+    identifiers: Schema.optional(Schema.Array(Schema.String)),
+    block: Schema.Struct({ hash: Schema.String, height: Schema.Number, timestamp: Schema.Date }),
+    fees: Schema.optional(Schema.Struct({ paidFees: Schema.BigInt, estimatedFees: Schema.BigInt })),
+    transactionResult: Schema.optional(
+      Schema.Struct({
+        status: ResultStatusSchema,
+        segments: Schema.NullOr(Schema.Array(Schema.Struct({ id: Schema.Number, success: Schema.Boolean }))),
+      }),
+    ),
+  }),
+  createdUtxos: Schema.Array(OwedUtxoSchema),
+  spentUtxos: Schema.Array(OwedUtxoSchema),
+  status: ResultStatusSchema,
+});
+
+/** One transaction the wallet owes its transaction history. See {@link OwedHistoryUpdateSchema}. */
+export type OwedHistoryUpdate = Schema.Schema.Type<typeof OwedHistoryUpdateSchema>;
+
 /** What the upgrade step looks for: a snapshot object whose key is still the bare string `v1` wrote. */
 const V1KeyedSnapshot = Schema.Struct({
   version: Schema.optional(Schema.Literal(V1_SNAPSHOT_FORMAT_VERSION)),

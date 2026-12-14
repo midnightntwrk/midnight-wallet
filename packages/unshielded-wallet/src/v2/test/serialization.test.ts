@@ -13,12 +13,14 @@
 import { describe, expect, it } from 'vitest';
 import { Either, HashMap, Option, pipe } from 'effect';
 import { NetworkId, ProtocolVersion, SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstractions';
+import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { makeDefaultV2SerializationCapability, LEGACY_BOOKING_LIFETIME_MS } from '../Serialization.js';
 import { CoreWallet } from '../CoreWallet.js';
 import { type PendingUtxo, UnshieldedState, type UtxoWithMeta } from '../UnshieldedState.js';
 import { createKeystore, PublicKey } from '../KeyStore.js';
 import { OtherWalletError, SchemeMismatchError } from '../WalletError.js';
 import { generateMockUtxoWithMeta, utxoHash } from './testUtils.js';
+import { type OwedHistoryUpdate } from '../../SnapshotFormat.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -507,5 +509,128 @@ describe('V2 unshielded wallet serialization of bookings', () => {
       expect(restored.networkId).toEqual(wallet.networkId);
       expect(restored.progress.appliedId).toEqual(7n);
     });
+  });
+});
+
+describe('V2 unshielded snapshot carrying what the wallet owes its transaction history', () => {
+  const capability = makeDefaultV2SerializationCapability();
+  // Built once: its mock UTxOs are random, and two snapshots of one wallet must be comparable.
+  const holding = makeWallet(schnorrPK);
+  const wallet = (): CoreWallet => holding;
+  /** Two transactions the wallet has applied and not yet written to its history, one with every optional field. */
+  const owedHistory: readonly OwedHistoryUpdate[] = [
+    {
+      type: 'UnshieldedTransaction',
+      transaction: {
+        id: 41,
+        hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+        type: 'RegularTransaction',
+        protocolVersion: 9,
+        identifiers: ['5f1d0c9a', '77e2b4c1'],
+        block: {
+          hash: '0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c',
+          height: 1204,
+          timestamp: new Date('2026-03-01T12:00:00.123Z'),
+        },
+        fees: { paidFees: 2n ** 60n + 3n, estimatedFees: 2n ** 61n + 5n },
+        transactionResult: {
+          status: 'PARTIAL_SUCCESS',
+          segments: [
+            { id: 0, success: true },
+            { id: 1, success: false },
+          ],
+        },
+      },
+      createdUtxos: [
+        {
+          utxo: {
+            value: 2n ** 70n + 1n,
+            owner: schnorrPK.addressHex,
+            type: '0100000000000000000000000000000000000000000000000000000000000000',
+            intentHash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+            outputNo: 3,
+          },
+          meta: { ctime: new Date('2026-03-01T11:59:58.000Z'), registeredForDustGeneration: true },
+        },
+      ],
+      spentUtxos: [
+        {
+          utxo: {
+            value: 5n,
+            owner: schnorrPK.addressHex,
+            type: '0000000000000000000000000000000000000000000000000000000000000000',
+            intentHash: '9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7',
+            outputNo: 0,
+          },
+          meta: { ctime: new Date('2026-02-27T08:00:00.000Z'), registeredForDustGeneration: false },
+        },
+      ],
+      status: 'PARTIAL_SUCCESS',
+    },
+    {
+      type: 'UnshieldedTransaction',
+      transaction: {
+        id: 42,
+        hash: '9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7',
+        type: 'SystemTransaction',
+        protocolVersion: 9,
+        block: {
+          hash: '1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d',
+          height: 1205,
+          timestamp: new Date('2026-03-01T12:00:06.000Z'),
+        },
+      },
+      createdUtxos: [],
+      spentUtxos: [],
+      status: 'SUCCESS',
+    },
+  ];
+  const serializedOwing = () =>
+    JSON.parse(capability.serialize({ ...wallet(), historyBacklog: owedHistory })) as Record<string, unknown>;
+
+  it('should restore everything the wallet owes, each transaction exactly as sync delivered it, so a restart writes what the wallet had not written', () => {
+    const restored = pipe(
+      capability.deserialize(capability.serialize({ ...wallet(), historyBacklog: owedHistory })),
+      EitherOps.getOrThrowLeft,
+    );
+
+    expect(restored.historyBacklog).toEqual(owedHistory);
+  });
+
+  it('should write no field for a wallet that owes nothing, so its snapshot keeps the bytes it had', () => {
+    const rewritten = JSON.parse(capability.serialize({ ...wallet(), historyBacklog: [] })) as Record<string, unknown>;
+
+    expect('historyBacklog' in rewritten).toBe(false);
+    expect(capability.serialize({ ...wallet(), historyBacklog: [] })).toEqual(capability.serialize(wallet()));
+  });
+
+  it('should read a snapshot without the field as a wallet that owes nothing', () => {
+    const restored = pipe(capability.deserialize(capability.serialize(wallet())), EitherOps.getOrThrowLeft);
+
+    expect(restored.historyBacklog ?? []).toEqual([]);
+  });
+
+  it('should carry a field from a later release beside what the wallet owes, and keep it once the wallet owes nothing', () => {
+    const fromALaterRelease = { fieldFromALaterRelease: { kept: ['exactly', 'as', 'written'] } };
+    const restored = pipe(
+      capability.deserialize(JSON.stringify({ ...serializedOwing(), ...fromALaterRelease })),
+      EitherOps.getOrThrowLeft,
+    );
+    const rewritten = JSON.parse(capability.serialize(restored)) as Record<string, unknown>;
+    const owingNothing = JSON.parse(capability.serialize({ ...restored, historyBacklog: [] })) as Record<
+      string,
+      unknown
+    >;
+
+    expect(restored.historyBacklog).toEqual(owedHistory);
+    expect(rewritten).toMatchObject(fromALaterRelease);
+    expect(owingNothing).toMatchObject(fromALaterRelease);
+    expect('historyBacklog' in owingNothing).toBe(false);
+  });
+
+  it('should refuse a snapshot whose owed history is malformed, rather than drop what it owes', () => {
+    const malformed = JSON.stringify({ ...serializedOwing(), historyBacklog: [{ transaction: { hash: 42 } }] });
+
+    expect(Either.isLeft(capability.deserialize(malformed))).toBe(true);
   });
 });
