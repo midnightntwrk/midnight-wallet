@@ -600,7 +600,7 @@ describe('an unshielded wallet’s transaction history across a hard fork', () =
   it('should hand over only once each V1 put already in storage has landed, and let the V2 variant put none of those transactions before, because a put cut off may land after a later one', async () =>
     Effect.gen(function* () {
       // Both variants put through the built-in services into one storage, as an application's would. The V1 puts are
-      // held in storage until the test lets them land, after the fork has arrived.
+      // held in storage until the test lets them land, once the v9 fork has arrived.
       const storage = unshieldedStorage();
       const builtIn = builtInHistories(storage);
       const storageAnswers = yield* Deferred.make<void>();

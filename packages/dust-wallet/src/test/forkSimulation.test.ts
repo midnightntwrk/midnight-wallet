@@ -539,7 +539,7 @@ describe('a dust wallet’s transaction history across a hard fork', () => {
   it('should hand over only once each V1 write already in storage has landed, and let the V2 variant write none of those transactions before, because a write cut off may land after a later one', async () =>
     Effect.gen(function* () {
       // Both variants write through the built-in services into one storage, as an application's would. The V1 writes
-      // are held in storage until the test lets them land, after the fork has arrived.
+      // are held in storage until the test lets them land, once the v9 fork has arrived.
       const storage = dustStorage();
       const builtIn = builtInHistories(storage);
       const storageAnswers = yield* Deferred.make<void>();
