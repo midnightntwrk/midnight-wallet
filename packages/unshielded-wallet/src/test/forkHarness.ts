@@ -85,6 +85,8 @@ export type MigrationSide = {
   readonly protocolVersion: bigint;
   readonly networkId: string;
   readonly address: string;
+  /** The hash of each transaction the wallet owes its history, oldest first. */
+  readonly owedHashes: readonly string[];
 };
 
 /** A UTXO as plain data, comparable across the two ledger versions. */
@@ -103,7 +105,12 @@ const sideOf = (wallet: V1CoreWallet | V2CoreWallet): MigrationSide => ({
   protocolVersion: wallet.protocolVersion,
   networkId: wallet.networkId,
   address: wallet.publicKey.address,
+  owedHashes: owedHashesOf(wallet.historyBacklog),
 });
+
+const owedHashesOf = (
+  backlog: readonly { readonly transaction: { readonly hash: string } }[] | undefined,
+): readonly string[] => (backlog ?? []).map((owed) => owed.transaction.hash);
 
 /** A held UTXO reduced to plain data, comparable across the two ledger versions. */
 const plainUtxo = (held: {
@@ -163,6 +170,7 @@ const capturingCrossLedgerMigration = (
               protocolVersion: previousState.protocolVersion,
               networkId: previousState.networkId,
               address: previousState.publicKey.address,
+              owedHashes: owedHashesOf(previousState.historyBacklog),
             },
             to: sideOf(migrated),
           }),
@@ -202,7 +210,12 @@ type SourceConfiguration = Readonly<{
   liveness?: Stream.Stream<IndexerLiveness.IndexerLiveness>;
   /** Whether the source stays open after the timeline, as a live subscription does, instead of ending. */
   openEnded?: boolean;
+  /** Holds back every message from `id` on until `until` completes, whichever variant asks for it. */
+  holdFrom?: TimelineHold;
 }>;
+
+/** Messages from `id` on, held back until `until` completes. */
+export type TimelineHold = Readonly<{ id: number; until: Effect.Effect<void> }>;
 
 /** The one liveness verdict an in-memory timeline can give on its own. */
 const noLivenessCheck = IndexerLiveness.Skipped({ reason: 'no-liveness-feed' });
@@ -223,10 +236,21 @@ const timelineSyncService = <TUpdate>(
 ) => ({
   // A source that ends is one the variant treats as dropped: it clears `isConnected` and reconnects. Tests that need a
   // wallet to stay connected at the tip ask for the source to stay open, as a live indexer subscription does.
-  updates: (state: V1CoreWallet | V2CoreWallet) =>
-    Stream.fromIterable(
-      configuration.timeline.filter((item) => BigInt(item.id) > state.progress.appliedId).map(toUpdate),
-    ).pipe(Stream.concat(configuration.openEnded === true ? Stream.never : Stream.empty)),
+  updates: (state: V1CoreWallet | V2CoreWallet) => {
+    const unread = configuration.timeline.filter((item) => BigInt(item.id) > state.progress.appliedId);
+    const hold = configuration.holdFrom;
+    const served =
+      hold === undefined
+        ? Stream.fromIterable(unread.map(toUpdate))
+        : Stream.fromIterable(unread.filter((item) => item.id < hold.id).map(toUpdate)).pipe(
+            Stream.concat(
+              Stream.fromEffect(hold.until).pipe(
+                Stream.flatMap(() => Stream.fromIterable(unread.filter((item) => item.id >= hold.id).map(toUpdate))),
+              ),
+            ),
+          );
+    return served.pipe(Stream.concat(configuration.openEnded === true ? Stream.never : Stream.empty));
+  },
   // An in-memory timeline has no node to cross-check against. Unless a test supplies verdicts of its own, it says so
   // once, as the simulator does, because a wallet whose liveness stays `Unknown` never reports itself synchronized.
   livenessUpdates: () => (configuration.liveness ?? Stream.make(noLivenessCheck)).pipe(Stream.map(toLivenessUpdate)),
@@ -302,6 +326,13 @@ export type ForkWalletConfig = {
   readonly liveness?: Stream.Stream<IndexerLiveness.IndexerLiveness>;
   /** Whether the source stays open after the timeline, as a live subscription does. Absent means it ends. */
   readonly openEnded?: boolean;
+  /** Holds back every message from `id` on until `until` completes, whichever variant asks for it. */
+  readonly holdFrom?: TimelineHold;
+  /**
+   * Run each time a V1 sync stream ends, however it ends. Closing the V1 variant at a hand-over stops its sync before
+   * it waits on anything else it runs, so this marks the moment a hand-over has begun.
+   */
+  readonly onV1SyncEnd?: Effect.Effect<void>;
   /** The V1 variant's transaction history service. Absent means one that records nothing. */
   readonly v1History?: V1History;
   /** The V2 variant's transaction history service. Absent means one that records nothing. */
@@ -362,12 +393,19 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     timeline: config.timeline,
     ...(config.liveness !== undefined ? { liveness: config.liveness } : {}),
     ...(config.openEnded !== undefined ? { openEnded: config.openEnded } : {}),
+    ...(config.holdFrom !== undefined ? { holdFrom: config.holdFrom } : {}),
   };
 
   const v1Builder = new V1Builder()
     .withSync(
-      (configuration: SourceConfiguration) =>
-        timelineSyncService<V1Update>(configuration, (item) => item.update as V1Update, livenessUpdate),
+      (configuration: SourceConfiguration) => {
+        const source = timelineSyncService<V1Update>(configuration, (item) => item.update as V1Update, livenessUpdate);
+        return {
+          ...source,
+          updates: (state: V1CoreWallet) =>
+            source.updates(state).pipe(Stream.ensuring(config.onV1SyncEnd ?? Effect.void)),
+        };
+      },
       // The REAL capability, boundary rule and all — only the service that would open a WebSocket is substituted.
       (_configuration: SourceConfiguration, getContext: () => { transactionHistoryService: V1History }) =>
         V1Sync.makeDefaultSyncCapability({ indexerClientConnection: { indexerHttpUrl: 'http://unused' } }, () =>

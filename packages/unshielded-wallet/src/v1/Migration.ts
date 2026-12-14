@@ -23,6 +23,7 @@ import { type SyncProgressData } from './SyncProgress.js';
 import { createKeystore, PublicKey } from './KeyStore.js';
 import { UnshieldedState, UtxoWithMeta } from './UnshieldedState.js';
 import { type WalletError } from './WalletError.js';
+import { type OwedHistoryUpdate } from '../SnapshotFormat.js';
 
 /**
  * How this variant produces its first state from whatever came before it.
@@ -109,6 +110,8 @@ export type PreviousLedgerWallet = Readonly<{
   networkId: string;
   protocolVersion: bigint;
   progress: SyncProgressData;
+  /** The transactions the previous wallet applied and had not yet written to its history, when it owed any. */
+  historyBacklog?: readonly OwedHistoryUpdate[];
   /** The snapshot fields the previous wallet was restored with and did not declare, when it carried any. */
   unknownFields?: SnapshotFormat.UnknownFields;
 }>;

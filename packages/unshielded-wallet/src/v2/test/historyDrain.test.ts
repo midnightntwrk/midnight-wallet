@@ -15,11 +15,13 @@ import { historyUpdateTrait } from '../HistoryDrain.js';
 import { fixtureOwner, fixtureTransaction, fixtureUtxo } from './syncFixtures.js';
 
 const owner = fixtureOwner();
-const [first, second, third, fourth] = [
+const [first, second, third, fourth, fifth, sixth] = [
   fixtureUtxo(owner, 100n, 0),
   fixtureUtxo(owner, 2n ** 70n + 1n, 1),
   fixtureUtxo(owner, 7n, 2),
   fixtureUtxo(owner, 9n, 3),
+  fixtureUtxo(owner, 11n, 4),
+  fixtureUtxo(owner, 13n, 5),
 ];
 
 type Owed = ReturnType<typeof fixtureTransaction>;
@@ -36,7 +38,12 @@ describe('the backlog trait for owed unshielded transactions', () => {
   });
 
   it('should merge a second record of a transaction into what it owes, keeping each UTxO it created or spent once, whichever record held it, and the rest of what it owes', () => {
-    const owed = fixtureTransaction({ id: 1, protocolVersion: 9, createdUtxos: [first], spentUtxos: [third] });
+    const owed = fixtureTransaction({
+      id: 1,
+      protocolVersion: 9,
+      createdUtxos: [first, fifth],
+      spentUtxos: [third, sixth],
+    });
     const later = {
       ...fixtureTransaction({
         id: 1,
@@ -49,8 +56,8 @@ describe('the backlog trait for owed unshielded transactions', () => {
 
     expect(historyUpdateTrait.merge(owed, later)).toEqual({
       ...owed,
-      createdUtxos: [first, second],
-      spentUtxos: [third, fourth],
+      createdUtxos: [first, fifth, second],
+      spentUtxos: [third, sixth, fourth],
     });
   });
 

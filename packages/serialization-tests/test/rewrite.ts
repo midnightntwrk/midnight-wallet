@@ -194,6 +194,56 @@ const owedDustHistory = [
   },
 ];
 
+/** An unshielded UTxO the frozen unshielded wallet owes history for, as sync delivers it. */
+const owedUnshieldedUtxo = (value: bigint, intentHash: string, outputNo: number) => ({
+  utxo: {
+    value,
+    owner: '7e8874dfd9a2a2bd7dfed8d65f4d108708df76c564c79bb2e127c75bda9369ac',
+    type: '0000000000000000000000000000000000000000000000000000000000000000',
+    intentHash,
+    outputNo,
+  },
+  meta: { ctime: new Date('2026-03-01T12:00:00.123Z'), registeredForDustGeneration: true },
+});
+
+/**
+ * The history an unshielded wallet owes: two transactions it has applied but not yet written, each whole as sync
+ * delivered it, one applied by the V1 variant and carried across the v9 fork, one applied by the V2 variant, the second
+ * the last the frozen wallet applied. The first carries every optional field and the second none, so both shapes are
+ * pinned; a value beyond 64 bits pins how the amounts are written.
+ */
+const owedUnshieldedHistory: NonNullable<Parameters<typeof unshieldedV2.serialize>[0]['historyBacklog']> = [
+  {
+    type: 'UnshieldedTransaction',
+    transaction: {
+      id: 4,
+      hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+      type: 'RegularTransaction',
+      protocolVersion: 8,
+      identifiers: ['a1'.repeat(32)],
+      block: { hash: 'b1'.repeat(32), height: 40, timestamp: new Date('2026-03-01T12:00:00.123Z') },
+      fees: { paidFees: 2n ** 70n, estimatedFees: 2n ** 70n + 1n },
+      transactionResult: { status: 'PARTIAL_SUCCESS', segments: [{ id: 1, success: false }] },
+    },
+    createdUtxos: [owedUnshieldedUtxo(2n ** 70n, 'c1'.repeat(32), 0)],
+    spentUtxos: [owedUnshieldedUtxo(1000000n, '55'.repeat(32), 0)],
+    status: 'PARTIAL_SUCCESS',
+  },
+  {
+    type: 'UnshieldedTransaction',
+    transaction: {
+      id: 5,
+      hash: '9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7',
+      type: 'SystemTransaction',
+      protocolVersion: 9,
+      block: { hash: 'b2'.repeat(32), height: 41, timestamp: new Date('2026-03-01T12:00:06.000Z') },
+    },
+    createdUtxos: [owedUnshieldedUtxo(5n, 'c2'.repeat(32), 1)],
+    spentUtxos: [],
+    status: 'SUCCESS',
+  },
+];
+
 /**
  * A booked coin's record — when sync first saw the booking, and its transaction's TTL — is written only once a sync
  * update has seen it, so no stored payload carries it before the wallet has run. The `pending` fixture holds the
@@ -218,6 +268,12 @@ export const DERIVED_BASELINES: readonly DerivedBaseline[] = [
   },
   {
     surface: 'dust',
+    variant: 'owing',
+    from: '',
+    step: 'owes the history of two applied transactions it has not yet written, one applied at ledger-v8, one at ledger-v9',
+  },
+  {
+    surface: 'unshielded',
     variant: 'owing',
     from: '',
     step: 'owes the history of two applied transactions it has not yet written, one applied at ledger-v8, one at ledger-v9',
@@ -251,6 +307,11 @@ const derivedSteps: Record<Writer, Record<string, (serialized: string) => string
         ...EitherOps.getOrThrowLeft(dustV1.deserialize(null, s)),
         historyBacklog: owedDustHistory,
       }),
+    'unshielded-owing': (s) =>
+      unshieldedV1.serialize({
+        ...EitherOps.getOrThrowLeft(unshieldedV1.deserialize(s)),
+        historyBacklog: owedUnshieldedHistory,
+      }),
   },
   v2: {
     'shielded-booked': (s) =>
@@ -270,6 +331,11 @@ const derivedSteps: Record<Writer, Record<string, (serialized: string) => string
       dustV2.serialize({
         ...EitherOps.getOrThrowLeft(dustV2.deserialize(null, s)),
         historyBacklog: owedDustHistory,
+      }),
+    'unshielded-owing': (s) =>
+      unshieldedV2.serialize({
+        ...EitherOps.getOrThrowLeft(unshieldedV2.deserialize(s)),
+        historyBacklog: owedUnshieldedHistory,
       }),
   },
 };
