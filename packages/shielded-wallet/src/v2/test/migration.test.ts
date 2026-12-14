@@ -152,6 +152,23 @@ describe('the cross-ledger migration', () => {
     expect(wallet.networkId).toBe(networkId);
   });
 
+  it('should carry what the wallet owed its history, so the variant it hands over to writes it', async () => {
+    const owed = [
+      {
+        hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+        protocolVersion: 8,
+        shielded: {
+          receivedCoins: [{ type: ledgerV8.shieldedToken().raw, nonce: 'aa'.repeat(32), value: 100n, mtIndex: 3n }],
+          spentCoins: [],
+        },
+      },
+    ];
+
+    const wallet = await crossed({ ...previousWallet(), historyBacklog: owed });
+
+    expect(wallet.historyBacklog).toEqual(owed);
+  });
+
   it('records the version that triggered the hand-over, so the new variant starts inside its own range', async () => {
     const wallet = await crossed();
 

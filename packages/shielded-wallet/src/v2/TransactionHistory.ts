@@ -18,16 +18,19 @@ import { HttpQueryClient } from '@midnightntwrk/wallet-sdk-indexer-client/effect
 import { BlocklessFinalizedEntryError, TransactionHistoryError } from './WalletError.js';
 
 import {
+  type HistoryChange,
   type ShieldedSectionSchema,
   type ShieldedHistoryStorage,
   type ShieldedTransactionHistoryEntry,
 } from '../types/ShieldedWalletTypes.js';
 
 export {
+  HistoryChangeSchema,
   QualifiedShieldedCoinInfoSchema,
   ShieldedSectionSchema,
   ShieldedTransactionHistoryEntrySchema,
   mergeShieldedSections,
+  type HistoryChange,
   type ShieldedHistoryStorage,
   type ShieldedTransactionHistoryEntry,
 } from '../types/ShieldedWalletTypes.js';
@@ -73,6 +76,7 @@ export type TransactionDetails = {
 };
 
 export type TransactionHistoryService = {
+  write?(change: HistoryChange, metadata: TransactionDetails): Effect.Effect<void, TransactionHistoryError>;
   put(
     changes: ledger.ZswapStateChanges,
     metadata: TransactionDetails,
@@ -122,6 +126,7 @@ export const makeDefaultTransactionHistoryService = (
   const retryWindow = config.transactionDetailsRetryWindow ?? Duration.minutes(2);
 
   return {
+    write: (): Effect.Effect<void, TransactionHistoryError> => Effect.void,
     put: (
       changes: ledger.ZswapStateChanges,
       metadata: TransactionDetails,
@@ -198,6 +203,7 @@ export const makeSimulatorTransactionHistoryService = (
   const txHistoryStorage = config.txHistoryStorage;
 
   return {
+    write: (): Effect.Effect<void, TransactionHistoryError> => Effect.void,
     put: (
       changes: ledger.ZswapStateChanges,
       metadata: TransactionDetails,

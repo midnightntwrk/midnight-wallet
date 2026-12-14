@@ -16,6 +16,7 @@ import { EitherOps, LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Effect, Either, pipe } from 'effect';
 import { CoreWallet, PublicKeys } from './CoreWallet.js';
 import { type WalletError } from './WalletError.js';
+import { type HistoryChange } from '../types/ShieldedWalletTypes.js';
 
 /**
  * How this variant produces its first state from whatever came before it.
@@ -97,6 +98,8 @@ export type PreviousLedgerWallet = Readonly<{
   state: Readonly<{ serialize: () => Uint8Array }>;
   /** The transaction history a 1.0.0 snapshot embedded, when the previous wallet was restored from one. */
   legacyTxHistory?: readonly string[];
+  /** The transaction-history sections the previous wallet owed, when it owed any. */
+  historyBacklog?: readonly HistoryChange[];
   /** The snapshot fields the previous wallet was restored with and did not declare, when it carried any. */
   unknownFields?: SnapshotFormat.UnknownFields;
 }>;

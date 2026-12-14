@@ -820,25 +820,6 @@ describe('a stop while history writes are still running', () => {
 
       expect(running.filter((source) => !loggedAsNotRecorded(logs, source))).toEqual([]);
     }).pipe(Effect.scoped, Effect.runPromise));
-
-  it('should log each V2 write it interrupts, naming its transaction, because that section may never be recorded', async () =>
-    Effect.gen(function* () {
-      const logs = yield* capturedConsole;
-      const started = yield* Ref.make<readonly string[]>([]);
-
-      const { v9, wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v2History: { ...noOpV2History, put: (changes) => writeThatNeverLands(started, changes.source) },
-      });
-      yield* settled(wallet);
-      yield* receiveLatePayment(v9, wallet);
-      // The premise: the V2 variant's write for that payment is running.
-      const running = yield* startedAtLeast(started, 1);
-      expect(running).toHaveLength(1);
-
-      yield* wallet.stop;
-
-      expect(running.filter((source) => !loggedAsNotRecorded(logs, source))).toEqual([]);
-    }).pipe(Effect.scoped, Effect.runPromise));
 });
 
 describe('a stop while history writes are about to land', () => {
@@ -865,7 +846,7 @@ describe('a stop while history writes are about to land', () => {
       expect(logs.filter((line) => /not recorded/.test(line))).toEqual([]);
     }).pipe(Effect.scoped, Effect.runPromise));
 
-  it('should let a V2 write that lands shortly after stop() is called finish, because a section stop() cuts off is never recorded', async () =>
+  it('should wait for a V2 write already in storage when stop() is called, however long it takes, because a write cut off may land after a later one', async () =>
     Effect.gen(function* () {
       const logs = yield* capturedConsole;
       const started = yield* Ref.make<readonly string[]>([]);
@@ -875,14 +856,16 @@ describe('a stop while history writes are about to land', () => {
       const { v9, wallet } = yield* crossTheFork(chainCoins(), undefined, {
         v2History: { ...noOpV2History, put: (changes) => writeLandingOn(release, started, written, changes) },
       });
+      // Registered after the wallet's own stop, so it runs first: a stop waiting on this write cannot hold the test.
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
       yield* settled(wallet);
       yield* receiveLatePayment(v9, wallet);
       // The premise: the V2 variant's write for that payment is running and has not landed.
       expect(yield* startedAtLeast(started, 1)).toHaveLength(1);
       expect(yield* Ref.get(written)).toEqual([]);
 
-      // The write lands a moment after the wallet is asked to stop, as an indexer round trip would.
-      yield* Deferred.succeed(release, undefined).pipe(Effect.delay(Duration.millis(300)), Effect.forkDaemon);
+      // The storage answers a second and a half after the wallet is asked to stop.
+      yield* Deferred.succeed(release, undefined).pipe(Effect.delay(Duration.millis(1500)), Effect.forkDaemon);
       yield* wallet.stop;
 
       expect((yield* Ref.get(written)).map(({ received, spent }) => ({ received, spent }))).toEqual([
@@ -892,51 +875,42 @@ describe('a stop while history writes are about to land', () => {
     }).pipe(Effect.scoped, Effect.runPromise));
 });
 
-describe('a stop after a hand-over, while writes from both variants are still running', () => {
-  it('should finish within one grace period, because the grace belongs to the wallet, not to each variant', async () =>
+describe('a stop while a V2 write is in storage', () => {
+  it('should apply no sync update once stop() is called, while it waits for the write, because waiting lets that write land, not the wallet go on syncing', async () =>
     Effect.gen(function* () {
       yield* capturedConsole;
       const started = yield* Ref.make<readonly string[]>([]);
-      const neverLands = { put: (changes: { source: string }) => writeThatNeverLands(started, changes.source) };
+      const written = yield* Ref.make<readonly WrittenSection[]>([]);
+      const release = yield* Deferred.make<void>();
 
       const { v9, wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v1History: { ...noOpV1History, ...neverLands },
-        v2History: { ...noOpV2History, ...neverLands },
+        v2History: { ...noOpV2History, put: (changes) => writeLandingOn(release, started, written, changes) },
       });
+      // Registered after the wallet's own stop, so it runs first: a stop waiting on this write cannot hold the test.
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
       yield* settled(wallet);
+      const totals = yield* Ref.make<readonly bigint[]>([]);
+      yield* wallet.shielded.runtime.stateChanges.pipe(
+        Stream.runForEach((state) => Ref.update(totals, (seen) => [...seen, totalValue(state.state)])),
+        Effect.forkScoped,
+      );
       yield* receiveLatePayment(v9, wallet);
-      // The premise: a write per ledger-v8 payment, carried past the hand-over, and one for the ledger-v9 payment.
-      expect(yield* startedAtLeast(started, walletValues.length + 1)).toHaveLength(walletValues.length + 1);
-
-      // A fixed bound, not one derived from the grace: one grace and the wallet's teardown fit under it, while a grace
-      // taken per variant (about two seconds here) does not.
-      const stopped = yield* wallet.stop.pipe(Effect.timeoutOption(Duration.millis(1800)));
-      expect(Option.isSome(stopped)).toBe(true);
-    }).pipe(Effect.scoped, Effect.runPromise));
-
-  it('should apply no sync update once stop() is called, because the grace lets writes land, not the wallet go on syncing', async () =>
-    Effect.gen(function* () {
-      yield* capturedConsole;
-      const started = yield* Ref.make<readonly string[]>([]);
-
-      const { v9, wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v2History: { ...noOpV2History, put: (changes) => writeThatNeverLands(started, changes.source) },
-      });
-      yield* settled(wallet);
-      yield* receiveLatePayment(v9, wallet);
-      // The premise: the write for that payment is running, so the stop waits out the whole grace.
+      // The premise: the write for that payment is in storage, so the stop waits for it.
       expect(yield* startedAtLeast(started, 1)).toHaveLength(1);
 
-      // A payment the chain carries a moment after the wallet is asked to stop.
+      // A payment the chain carries a moment after the wallet is asked to stop; the storage answers later still.
       const stopping = yield* Effect.fork(wallet.stop);
       yield* Effect.sleep(Duration.millis(100));
       // The premise: the wallet is still stopping when the payment arrives.
       expect(Option.isNone(yield* Fiber.poll(stopping))).toBe(true);
       const afterStop = mintable(ledgerV9.shieldedToken().raw, 50n, walletRecipient());
       yield* v9.submitTransaction(v9Payment(networkId, afterStop));
+      yield* Effect.sleep(Duration.millis(400));
+      yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(stopping);
 
-      // Applying it would have started a write for it.
+      expect(yield* Ref.get(totals)).toContain(walletTotal + 900n);
+      expect(yield* Ref.get(totals)).not.toContain(walletTotal + 950n);
       expect(yield* Ref.get(started)).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.runPromise));
 });

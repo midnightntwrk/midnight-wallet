@@ -105,6 +105,26 @@ const walletArbitrary = (txDepth: number) => {
     });
 };
 
+/** Two transactions the wallet has applied and not yet written to its history. */
+const owedHistory = [
+  {
+    hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+    protocolVersion: 9,
+    shielded: {
+      receivedCoins: [{ type: ledger.shieldedToken().raw, nonce: 'aa'.repeat(32), value: 100n, mtIndex: 3n }],
+      spentCoins: [],
+    },
+  },
+  {
+    hash: '9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7',
+    protocolVersion: 9,
+    shielded: {
+      receivedCoins: [],
+      spentCoins: [{ type: ledger.shieldedToken().raw, nonce: 'bb'.repeat(32), value: 2n ** 70n, mtIndex: 0n }],
+    },
+  },
+];
+
 describe('V2 Wallet serialization', () => {
   it.each([
     { seed: '0000000000000000000000000000000000000000000000000000000000000001' },
@@ -172,6 +192,19 @@ describe('V2 Wallet serialization', () => {
           isConnected: false,
         },
       });
+
+    it('should keep what the wallet owes its history on a snapshot taken mid-crossing', () => {
+      const capability = makeDefaultV2SerializationCapability();
+      const owingMidCrossing: CoreWallet = { ...midCrossing(), historyBacklog: owedHistory };
+
+      const restored = pipe(
+        capability.deserialize(null, capability.serialize(owingMidCrossing)),
+        EitherOps.getOrThrowLeft,
+      );
+
+      expect(restored.coinHashesPending).toBe(true);
+      expect(restored.historyBacklog).toEqual(owedHistory);
+    });
 
     it('restores a full state with no hashes over it, still marked pending', () => {
       const capability = makeDefaultV2SerializationCapability();
@@ -402,5 +435,46 @@ describe('V2 shielded snapshot carrying what the wallet recorded about each book
     const rewritten = JSON.parse(capability.serialize(emptyWallet())) as Record<string, unknown>;
 
     expect('bookings' in rewritten).toBe(false);
+  });
+});
+
+describe('V2 shielded snapshot carrying what the wallet owes its transaction history', () => {
+  const capability = makeDefaultV2SerializationCapability();
+  const keys = ledger.ZswapSecretKeys.fromSeed(
+    Buffer.from('0000000000000000000000000000000000000000000000000000000000000002', 'hex'),
+  );
+  const emptyWallet = () => CoreWallet.initEmpty(keys, NetworkId.NetworkId.Undeployed);
+  const serializedOwing = () =>
+    JSON.parse(capability.serialize({ ...emptyWallet(), historyBacklog: owedHistory })) as Record<string, unknown>;
+
+  it('should restore every owed section, with its transaction, protocol version and coins, so a restart writes what the wallet had not written', () => {
+    const restored = pipe(
+      capability.deserialize(null, capability.serialize({ ...emptyWallet(), historyBacklog: owedHistory })),
+      EitherOps.getOrThrowLeft,
+    );
+
+    expect(restored.historyBacklog).toEqual(owedHistory);
+  });
+
+  it('should write no field for a wallet that owes nothing, so its snapshot keeps the bytes it had', () => {
+    const rewritten = JSON.parse(capability.serialize({ ...emptyWallet(), historyBacklog: [] })) as Record<
+      string,
+      unknown
+    >;
+
+    expect('historyBacklog' in rewritten).toBe(false);
+    expect(capability.serialize({ ...emptyWallet(), historyBacklog: [] })).toEqual(capability.serialize(emptyWallet()));
+  });
+
+  it('should read a snapshot without the field as a wallet that owes nothing', () => {
+    const restored = pipe(capability.deserialize(null, capability.serialize(emptyWallet())), EitherOps.getOrThrowLeft);
+
+    expect(restored.historyBacklog ?? []).toEqual([]);
+  });
+
+  it('should refuse a snapshot whose owed history is malformed, rather than drop what it owes', () => {
+    const malformed = JSON.stringify({ ...serializedOwing(), historyBacklog: [{ hash: 42 }] });
+
+    expect(Either.isLeft(capability.deserialize(null, malformed))).toBe(true);
   });
 });
