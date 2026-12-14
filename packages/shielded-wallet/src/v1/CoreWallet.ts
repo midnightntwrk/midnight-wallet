@@ -15,6 +15,7 @@ import { ProtocolVersion, type SnapshotFormat, SyncProgress } from '@midnightntw
 import { LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Either, Iterable, Option, pipe, Record, Array as Arr } from 'effect';
 import { InvalidCoinHashesError, type WalletError } from './WalletError.js';
+import { type HistoryChange } from '../types/ShieldedWalletTypes.js';
 
 export type PublicKeys = {
   coinPublicKey: ledger.CoinPublicKey;
@@ -121,6 +122,11 @@ export type CoreWallet = Readonly<{
    *   when there is none, so a snapshot of an idle wallet keeps the bytes it had.
    */
   bookings?: Readonly<Record<ledger.Nonce, Booking>>;
+  /**
+   * The transaction-history sections this wallet has applied and not yet written, oldest first, one per transaction.
+   * Absent when there is none, so a snapshot of a wallet that owes nothing keeps the bytes it had.
+   */
+  historyBacklog?: readonly HistoryChange[];
   /**
    * The snapshot fields this variant's schema does not declare, exactly as they were read, written back with the next
    * snapshot so a later release that wrote them still finds them. Absent when the snapshot carried none.

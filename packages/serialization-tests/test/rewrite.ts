@@ -128,10 +128,51 @@ export type DerivedBaseline = Readonly<{
 }>;
 
 /**
+ * The history a shielded wallet owes: two transactions it has applied but not yet written, one applied by the V1
+ * variant and carried across the v9 fork, one applied by the V2 variant. A coin value beyond 64 bits pins how the
+ * section's amounts are written.
+ */
+const owedShieldedHistory = [
+  {
+    hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+    protocolVersion: 8,
+    shielded: {
+      receivedCoins: [
+        {
+          type: '0000000000000000000000000000000000000000000000000000000000000000',
+          nonce: 'aa'.repeat(32),
+          value: 100n,
+          mtIndex: 3n,
+        },
+      ],
+      spentCoins: [],
+    },
+  },
+  {
+    hash: '9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7',
+    protocolVersion: 9,
+    shielded: {
+      receivedCoins: [],
+      spentCoins: [
+        {
+          type: '0000000000000000000000000000000000000000000000000000000000000000',
+          nonce: 'bb'.repeat(32),
+          value: 2n ** 70n,
+          mtIndex: 0n,
+        },
+      ],
+    },
+  },
+];
+
+/**
  * A booked coin's record — when sync first saw the booking, and its transaction's TTL — is written only once a sync
  * update has seen it, so no stored payload carries it before the wallet has run. The `pending` fixture holds the
  * booking itself; one sweep with no keys dates it without releasing it, which is exactly what a wallet writes after its
  * first update on a quiet chain.
+ *
+ * The history a wallet owes is likewise written only by a wallet that has applied a transaction and not yet recorded
+ * it, which no published release ever stored.
  */
 export const DERIVED_BASELINES: readonly DerivedBaseline[] = [
   {
@@ -139,6 +180,12 @@ export const DERIVED_BASELINES: readonly DerivedBaseline[] = [
     variant: 'booked',
     from: 'pending',
     step: `one booking sweep with no keys at ${frozenClock.now().toISOString()}`,
+  },
+  {
+    surface: 'shielded',
+    variant: 'owing',
+    from: '',
+    step: 'owes the history of two applied transactions it has not yet written, one applied at ledger-v8, one at ledger-v9',
   },
 ];
 
@@ -159,6 +206,11 @@ const derivedSteps: Record<Writer, Record<string, (serialized: string) => string
           frozenClock.now(),
         ),
       ),
+    'shielded-owing': (s) =>
+      shieldedV1.serialize({
+        ...EitherOps.getOrThrowLeft(shieldedV1.deserialize(null, s)),
+        historyBacklog: owedShieldedHistory,
+      }),
   },
   v2: {
     'shielded-booked': (s) =>
@@ -169,6 +221,11 @@ const derivedSteps: Record<Writer, Record<string, (serialized: string) => string
           frozenClock.now(),
         ),
       ),
+    'shielded-owing': (s) =>
+      shieldedV2.serialize({
+        ...EitherOps.getOrThrowLeft(shieldedV2.deserialize(null, s)),
+        historyBacklog: owedShieldedHistory,
+      }),
   },
 };
 

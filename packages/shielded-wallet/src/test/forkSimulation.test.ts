@@ -62,8 +62,8 @@ import {
   type Scope,
 } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { type TransactionHistory as V1TransactionHistory, V1Tag } from '../v1/index.js';
-import { CoreWallet, PublicKeys, Sync, type TransactionHistory, V2Tag, WalletError } from '../v2/index.js';
+import { TransactionHistory as V1TransactionHistory, V1Tag } from '../v1/index.js';
+import { CoreWallet, PublicKeys, Sync, TransactionHistory, V2Tag, WalletError } from '../v2/index.js';
 import {
   type CapturedMigration,
   type ForkWallet,
@@ -92,6 +92,7 @@ import {
   totalValue,
   treeSize,
 } from './forkWalletAssertions.js';
+import { receivedPerTransaction, shieldedStorage } from './historyStorage.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -492,11 +493,10 @@ describe('a shielded wallet crossing a hard fork', () => {
       expect(crossed.state.progress.appliedIndex).toBe(forkBlock + 1n);
     }).pipe(Effect.scoped, Effect.runPromise));
 
-  it('should write each transaction of the batch that hands over once, whole, because the hand-over must not cut its history write short', async () =>
+  it('should write each transaction of the batch that hands over once, whole, through the V2 variant, because what the V1 variant still owes crosses with its state', async () =>
     Effect.gen(function* () {
       // The whole ledger-v8 history and the fork arrive in one batch, so the batch that pays the wallet is the one
-      // that hands over. Each history write is held until the V2 variant is running: it is still in flight when the
-      // V1 variant closes, which is the moment a write tied to that variant's lifetime is lost.
+      // that hands over. The V1 variant's lookups never answer: whatever it owes when it closes, it has not written.
       const coins = chainCoins();
       const fork = yield* forkingChain(coins);
       yield* Effect.forEach(coins, (coin) => fork.v8.submitTransaction(v8Payment(networkId, coin)), {
@@ -507,8 +507,9 @@ describe('a shielded wallet crossing a hard fork', () => {
       // update is the chain's latest state, so that one update carries the whole ledger-v8 history and the fork.
       expect(yield* fork.v8.query(V8.getCurrentBlockNumber)).toBeGreaterThanOrEqual(forkBlock);
 
-      const handedOver = yield* Deferred.make<void>();
+      const v1Written = yield* Ref.make<readonly WrittenSection[]>([]);
       const written = yield* Ref.make<readonly WrittenSection[]>([]);
+      const lookUps = yield* lookUpProbe;
 
       const wallet = yield* makeForkWallet({
         v8: fork.v8,
@@ -516,7 +517,8 @@ describe('a shielded wallet crossing a hard fork', () => {
         networkId,
         forkVersion,
         seed,
-        v1History: historyHeldUntil(handedOver, written),
+        v1History: v1LookUpsThatNeverAnswer(v1Written, lookUps),
+        v2History: v2HistoryRecordedIn(written),
       });
       yield* Effect.addFinalizer(() => wallet.stop);
       yield* wallet.start;
@@ -524,51 +526,99 @@ describe('a shielded wallet crossing a hard fork', () => {
       yield* wallet.awaitMigration;
       yield* settled(wallet);
       expect(yield* wallet.activeTag).toBe(V2Tag);
-      yield* Deferred.succeed(handedOver, undefined);
 
       expectEachPaymentOnce(yield* writtenAtLeast(written, walletValues.length));
+      expect(yield* Ref.get(v1Written)).toEqual([]);
+      expect((yield* Ref.get(lookUps.cut)).toSorted()).toEqual((yield* Ref.get(lookUps.started)).toSorted());
     }).pipe(Effect.scoped, Effect.runPromise));
 
-  it('should finish a history write already running when the wallet hands over, because its batch is applied and nothing will record it again', async () =>
+  it('should hand over only once each V1 write already in storage has landed, and let the V2 variant write none of those transactions before, because a write cut off may land after a later one', async () =>
     Effect.gen(function* () {
-      // The wallet is paid and syncs the payments well before the boundary, in batches of their own. Their history
-      // writes are held until the V2 variant is running, so they are still in flight when a later batch hands over.
-      const handedOver = yield* Deferred.make<void>();
-      const written = yield* Ref.make<readonly WrittenSection[]>([]);
+      // The wallet is paid and syncs the payments well before the boundary. Their V1 writes are in storage, held
+      // there until the test lets them land, after the chain has reached the boundary. Both variants write through
+      // the built-in services into one storage, as an application's would.
+      const coins = chainCoins();
+      const fork = yield* forkingChain(coins);
+      const storage = shieldedStorage();
+      const storageAnswers = yield* Deferred.make<void>();
+      const timeline = yield* Ref.make<readonly string[]>([]);
+      const note = (event: string) => Ref.update(timeline, (events) => [...events, event]);
+      const configuration = {
+        txHistoryStorage: storage,
+        indexerClientConnection: { indexerHttpUrl: 'http://unused:0' },
+      };
+      const v1BuiltIn = V1TransactionHistory.makeDefaultTransactionHistoryService(configuration, () => undefined);
+      const v2BuiltIn = TransactionHistory.makeDefaultTransactionHistoryService(configuration, () => undefined);
+      const v1InStorage = <E>(hash: string, write: Effect.Effect<void, E>) =>
+        note(`v1 write started ${hash}`).pipe(
+          Effect.zipRight(Deferred.await(storageAnswers)),
+          Effect.zipRight(write),
+          Effect.zipRight(note(`v1 write landed ${hash}`)),
+        );
+      const v2InStorage = <E>(hash: string, write: Effect.Effect<void, E>) =>
+        note(`v2 write started ${hash}`).pipe(Effect.zipRight(write));
 
-      const { wallet } = yield* crossTheFork(
-        chainCoins(),
-        (wallet) =>
-          Effect.gen(function* () {
-            // The premise: the payments are applied, and their writes are running but not done.
-            expect(yield* Ref.get(written)).toEqual([]);
-            expect(yield* wallet.activeTag).toBe(V1Tag);
-          }),
-        { v1History: historyHeldUntil(handedOver, written) },
-      );
-      yield* settled(wallet);
-      expect(yield* wallet.activeTag).toBe(V2Tag);
-      yield* Deferred.succeed(handedOver, undefined);
-
-      expectEachPaymentOnce(yield* writtenAtLeast(written, walletValues.length));
-    }).pipe(Effect.scoped, Effect.runPromise));
-
-  it('should stop within the grace, interrupting history writes still running from before the hand-over, because a write must not hold up the stop past the grace nor outlive the wallet', async () =>
-    Effect.gen(function* () {
-      // Writes that never finish, carried past the hand-over: the V1 variant is gone, so nothing but the wallet's own
-      // lifetime bounds them.
-      const interrupted = yield* Ref.make(0);
-
-      const { wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v1History: historyThatNeverLands(interrupted),
+      const wallet = yield* makeForkWallet({
+        v8: fork.v8,
+        v9: fork.awaitV9(),
+        networkId,
+        forkVersion,
+        seed,
+        v1History: {
+          getTransactionDetails: (hash) => noOpV1History.getTransactionDetails(hash),
+          write: (change, metadata) => v1InStorage(change.hash, v1BuiltIn.write?.(change, metadata) ?? Effect.void),
+          put: (changes, metadata, protocolVersion) =>
+            v1InStorage(changes.source, v1BuiltIn.put(changes, metadata, protocolVersion)),
+        },
+        v2History: {
+          getTransactionDetails: (hash) => noOpV2History.getTransactionDetails(hash),
+          write: (change, metadata) => v2InStorage(change.hash, v2BuiltIn.write?.(change, metadata) ?? Effect.void),
+          put: (changes, metadata, protocolVersion) =>
+            v2InStorage(changes.source, v2BuiltIn.put(changes, metadata, protocolVersion)),
+        },
       });
-      yield* settled(wallet);
-      // The premise: the writes are still running after the hand-over.
-      expect(yield* Ref.get(interrupted)).toBe(0);
+      yield* Effect.addFinalizer(() => wallet.stop);
+      // Registered after the wallet's own stop, so it runs first: a stop waiting on these writes cannot hold the test.
+      yield* Effect.addFinalizer(() => Deferred.succeed(storageAnswers, undefined));
+      yield* wallet.start;
 
-      const stopped = yield* wallet.stop.pipe(Effect.timeoutOption(Duration.seconds(2)));
-      expect(Option.isSome(stopped)).toBe(true);
-      expect(yield* Ref.get(interrupted)).toBe(walletValues.length);
+      yield* Effect.forEach(coins, (coin) => fork.v8.submitTransaction(v8Payment(networkId, coin)), {
+        discard: true,
+      });
+      yield* wallet.awaitState((state) => totalValue(state.state) === walletTotal);
+      // The premise: a write per payment is in storage, and none has landed.
+      expect(
+        yield* eventuallyNoted(timeline, (events) => events.filter(isV1WriteStart).length >= walletValues.length),
+      ).toHaveLength(walletValues.length);
+
+      yield* fork.advanceToFork();
+      // The V1 variant has met the boundary: its state records the version that hands over, so the runtime has what
+      // it needs to hand over. Time to do so is given, bounded, before the storage answers.
+      yield* wallet.awaitState((state) => state.state.protocolVersion >= forkVersion);
+      yield* Effect.sleep(Duration.millis(300));
+      const tagWhileInStorage = yield* wallet.activeTag;
+      const migratedWhileInStorage = Option.isSome(yield* wallet.migration);
+      yield* Deferred.succeed(storageAnswers, undefined);
+      yield* wallet.awaitMigration;
+      // Once the V2 variant owes nothing, every write it was to make has been made.
+      yield* wallet.awaitState(
+        (state) => state.version >= forkVersion && (state.state.historyBacklog ?? []).length === 0,
+      );
+
+      expect(tagWhileInStorage).toBe(V1Tag);
+      expect(migratedWhileInStorage).toBe(false);
+      expect(yield* wallet.activeTag).toBe(V2Tag);
+      const events = yield* Ref.get(timeline);
+      expect(events.filter((event) => event.startsWith('v1 write landed '))).toHaveLength(walletValues.length);
+      expect(
+        events
+          .filter((event) => event.startsWith('v2 write started '))
+          .filter(
+            (event) =>
+              events.indexOf(`v1 write landed ${event.slice('v2 write started '.length)}`) > events.indexOf(event),
+          ),
+      ).toEqual([]);
+      expect(yield* receivedPerTransaction(storage)).toEqual(walletValues.map((value) => [value]));
     }).pipe(Effect.scoped, Effect.runPromise));
 
   it('should write the history of a payment the V2 variant syncs after the hand-over, because the variant a hand-over starts records its own transactions too', async () =>
@@ -599,12 +649,13 @@ const v2HistoryRecordedIn = (
 describe('a hand-over while history writes are still running', () => {
   it('should serve wallet calls from the V2 variant before those writes finish, because waiting on them would leave calls reaching the closed V1 variant', async () =>
     Effect.gen(function* () {
-      // The V1 variant's writes are held until the test has made its call, so the hand-over can only complete while
+      // The V1 variant's lookups are held until the test has made its call, so the hand-over can only complete while
       // they are running.
       const coins = chainCoins();
       const fork = yield* forkingChain(coins);
       const release = yield* Deferred.make<void>();
       const written = yield* Ref.make<readonly WrittenSection[]>([]);
+      const lookUps = yield* lookUpProbe;
 
       const wallet = yield* makeForkWallet({
         v8: fork.v8,
@@ -612,7 +663,7 @@ describe('a hand-over while history writes are still running', () => {
         networkId,
         forkVersion,
         seed,
-        v1History: historyHeldUntil(release, written),
+        v1History: v1LookUpsHeldUntil(release, written, lookUps),
       });
       yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined).pipe(Effect.zipRight(wallet.stop)));
       yield* wallet.start;
@@ -621,6 +672,8 @@ describe('a hand-over while history writes are still running', () => {
         discard: true,
       });
       yield* wallet.awaitState((state) => totalValue(state.state) === walletTotal);
+      // The premise: the V1 variant is looking up each payment when the chain reaches the boundary.
+      expect(yield* startedAtLeast(lookUps.started, walletValues.length)).toHaveLength(walletValues.length);
       yield* fork.advanceToFork();
 
       const served = yield* pipe(
@@ -639,16 +692,39 @@ describe('a hand-over while history writes are still running', () => {
         Effect.timeoutOption(Duration.seconds(5)),
       );
 
-      // The premise: no write had finished while the call was served.
+      // The premise: no lookup had answered, so no write had landed, while the call was served.
       expect(yield* Ref.get(written)).toEqual([]);
       expect(served).toStrictEqual(Option.some({ tag: V2Tag, builtFromFork: true }));
+      // The hand-over cut every V1 lookup, so none answers once released, and no V1 write lands after it.
+      expect((yield* Ref.get(lookUps.cut)).toSorted()).toEqual((yield* Ref.get(lookUps.started)).toSorted());
+      yield* Deferred.succeed(release, undefined);
+      yield* Effect.sleep(Duration.millis(200));
+      expect(yield* Ref.get(written)).toEqual([]);
     }).pipe(Effect.scoped, Effect.runPromise));
 });
 
-/** V1 transaction history whose every write runs forever, counting the ones interrupted. */
-const historyThatNeverLands = (interrupted: Ref.Ref<number>): V1TransactionHistory.TransactionHistoryService => ({
-  ...noOpV1History,
-  put: () => Effect.never.pipe(Effect.onInterrupt(() => Ref.update(interrupted, (count) => count + 1))),
+/** The transactions whose V1 lookups started, and those whose lookups were cut off before they answered. */
+type LookUpProbe = Readonly<{ started: Ref.Ref<readonly string[]>; cut: Ref.Ref<readonly string[]> }>;
+
+const lookUpProbe: Effect.Effect<LookUpProbe> = Effect.all({
+  started: Ref.make<readonly string[]>([]),
+  cut: Ref.make<readonly string[]>([]),
+});
+
+/** A V1 lookup of `hash` that answers once `answer` completes, recorded in `probe` as it starts and if it is cut. */
+const probedLookUp = (probe: LookUpProbe, hash: string, answer: Effect.Effect<void>) =>
+  Ref.update(probe.started, (hashes) => [...hashes, hash]).pipe(
+    Effect.zipRight(answer.pipe(Effect.onInterrupt(() => Ref.update(probe.cut, (hashes) => [...hashes, hash])))),
+    Effect.zipRight(noOpV1History.getTransactionDetails(hash)),
+  );
+
+/** V1 transaction history whose lookups never answer; a write, were one ever made, lands in `written`. */
+const v1LookUpsThatNeverAnswer = (
+  written: Ref.Ref<readonly WrittenSection[]>,
+  probe: LookUpProbe,
+): V1TransactionHistory.TransactionHistoryService => ({
+  getTransactionDetails: (hash) => probedLookUp(probe, hash, Effect.never),
+  put: (changes) => Ref.update(written, (sections) => [...sections, sectionOf(changes)]),
 });
 
 /** One tx-history section as a variant handed it to storage. */
@@ -667,15 +743,30 @@ const sectionOf = (
   spent: changes.spentCoins.map((coin) => coin.value),
 });
 
-/** V1 transaction history whose every write waits for `release`, then lands in `written`. */
-const historyHeldUntil = (
+/** V1 transaction history whose every lookup waits for `release`; each write then lands in `written`. */
+const v1LookUpsHeldUntil = (
   release: Deferred.Deferred<void>,
   written: Ref.Ref<readonly WrittenSection[]>,
+  probe: LookUpProbe,
 ): V1TransactionHistory.TransactionHistoryService => ({
-  ...noOpV1History,
-  put: (changes) =>
-    Deferred.await(release).pipe(Effect.zipRight(Ref.update(written, (sections) => [...sections, sectionOf(changes)]))),
+  getTransactionDetails: (hash) => probedLookUp(probe, hash, Deferred.await(release)),
+  put: (changes) => Ref.update(written, (sections) => [...sections, sectionOf(changes)]),
 });
+
+/** Whether a timeline event says a V1 write was handed to storage. */
+const isV1WriteStart = (event: string): boolean => event.startsWith('v1 write started ');
+
+/** The V1 writes handed to storage, once `until` holds of the timeline or two seconds have passed. */
+const eventuallyNoted = (
+  timeline: Ref.Ref<readonly string[]>,
+  until: (events: readonly string[]) => boolean,
+): Effect.Effect<readonly string[]> =>
+  Ref.get(timeline).pipe(
+    Effect.filterOrFail(until),
+    Effect.retry(Schedule.spaced(Duration.millis(10)).pipe(Schedule.upTo(Duration.seconds(2)))),
+    Effect.orElse(() => Ref.get(timeline)),
+    Effect.map((events) => events.filter(isV1WriteStart)),
+  );
 
 /** One section per transaction that paid the wallet, each holding its coin: nothing lost, nothing written twice. */
 const expectEachPaymentOnce = (sections: readonly WrittenSection[]): void => {
@@ -802,44 +893,39 @@ describe('a migration that leaves the wallet’s state behind', () => {
     }).pipe(Effect.scoped, Effect.runPromise));
 });
 
-describe('a stop while history writes are still running', () => {
-  it('should log each V1 write it interrupts, naming its transaction, because that section may never be recorded', async () =>
-    Effect.gen(function* () {
-      const logs = yield* capturedConsole;
-      const started = yield* Ref.make<readonly string[]>([]);
-
-      const { wallet } = yield* crossTheFork(chainCoins(), undefined, {
-        v1History: { ...noOpV1History, put: (changes) => writeThatNeverLands(started, changes.source) },
-      });
-      yield* settled(wallet);
-      // The premise: one write per payment is running, carried past the hand-over.
-      const running = yield* startedAtLeast(started, walletValues.length);
-      expect(running).toHaveLength(walletValues.length);
-
-      yield* wallet.stop;
-
-      expect(running.filter((source) => !loggedAsNotRecorded(logs, source))).toEqual([]);
-    }).pipe(Effect.scoped, Effect.runPromise));
-});
-
 describe('a stop while history writes are about to land', () => {
-  it('should let each V1 write that lands shortly after stop() is called finish, because a section stop() cuts off is never recorded', async () =>
+  it('should wait for each V1 write already in storage when stop() is called, however long it takes, because a write cut off may land after a later one', async () =>
     Effect.gen(function* () {
       const logs = yield* capturedConsole;
+      const coins = chainCoins();
+      const fork = yield* forkingChain(coins);
       const started = yield* Ref.make<readonly string[]>([]);
       const written = yield* Ref.make<readonly WrittenSection[]>([]);
       const release = yield* Deferred.make<void>();
 
-      const { wallet } = yield* crossTheFork(chainCoins(), undefined, {
+      const wallet = yield* makeForkWallet({
+        v8: fork.v8,
+        v9: fork.awaitV9(),
+        networkId,
+        forkVersion,
+        seed,
         v1History: { ...noOpV1History, put: (changes) => writeLandingOn(release, started, written, changes) },
       });
-      yield* settled(wallet);
-      // The premise: one write per payment is running, carried past the hand-over, and none has landed.
+      yield* Effect.addFinalizer(() => wallet.stop);
+      // Registered after the wallet's own stop, so it runs first: a stop waiting on these writes cannot hold the test.
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+      yield* wallet.start;
+      yield* Effect.forEach(coins, (coin) => fork.v8.submitTransaction(v8Payment(networkId, coin)), {
+        discard: true,
+      });
+      yield* wallet.awaitState((state) => totalValue(state.state) === walletTotal);
+      // The premise: the V1 variant runs, a write per payment is in storage, and none has landed.
+      expect(yield* wallet.activeTag).toBe(V1Tag);
       expect(yield* startedAtLeast(started, walletValues.length)).toHaveLength(walletValues.length);
       expect(yield* Ref.get(written)).toEqual([]);
 
-      // The writes land a moment after the wallet is asked to stop, as an indexer round trip would.
-      yield* Deferred.succeed(release, undefined).pipe(Effect.delay(Duration.millis(300)), Effect.forkDaemon);
+      // The storage answers a second and a half after the wallet is asked to stop.
+      yield* Deferred.succeed(release, undefined).pipe(Effect.delay(Duration.millis(1500)), Effect.forkDaemon);
       yield* wallet.stop;
 
       expectEachPaymentOnce(yield* Ref.get(written));
@@ -927,10 +1013,6 @@ const writeLandingOn = (
     Effect.zipRight(Ref.update(written, (sections) => [...sections, sectionOf(changes)])),
   );
 
-/** A history write that records the transaction it was started for, then never finishes. */
-const writeThatNeverLands = (started: Ref.Ref<readonly string[]>, source: string): Effect.Effect<void> =>
-  Ref.update(started, (sources) => [...sources, source]).pipe(Effect.zipRight(Effect.never));
-
 /** The writes started, once there are at least `count` of them or two seconds have passed. */
 const startedAtLeast = (started: Ref.Ref<readonly string[]>, count: number): Effect.Effect<readonly string[]> =>
   Ref.get(started).pipe(
@@ -958,7 +1040,3 @@ const capturedConsole: Effect.Effect<readonly string[], never, Scope.Scope> = Ef
   }),
   ({ spies }) => Effect.sync(() => spies.forEach((spy) => spy.mockRestore())),
 ).pipe(Effect.map(({ lines }) => lines));
-
-/** Whether a warning says the history section of `source` was not recorded. */
-const loggedAsNotRecorded = (lines: readonly string[], source: string): boolean =>
-  lines.some((line) => line.includes(source) && /not recorded/.test(line));

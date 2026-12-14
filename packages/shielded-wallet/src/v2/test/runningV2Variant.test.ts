@@ -119,6 +119,8 @@ type HistoryCall = Readonly<{
   at: number;
   written?: HistoryChange;
   handed?: ledger.ZswapStateChanges;
+  metadata?: TransactionDetails;
+  protocolVersion?: number;
 }>;
 
 type HistoryBehaviour = Readonly<{
@@ -143,7 +145,8 @@ const recordingHistory = (behaviour: HistoryBehaviour = {}) =>
         Effect.zipRight(behaviour.lookUp?.(hash) ?? Effect.void),
         Effect.as(detailsOf(hash)),
       );
-    const put = (changes: ledger.ZswapStateChanges) => record({ kind: 'put', hash: changes.source, handed: changes });
+    const put = (changes: ledger.ZswapStateChanges, metadata: TransactionDetails, protocolVersion: number) =>
+      record({ kind: 'put', hash: changes.source, handed: changes, metadata, protocolVersion });
     const withWrite: TransactionHistoryService = {
       getTransactionDetails,
       write: (change) =>
@@ -205,13 +208,17 @@ const variantContextOf = (
 };
 
 /**
- * A variant syncing `updates`, beside the drainer its builder starts with it, in a scope the test closes. `sync` runs
- * every update. The drainer draws no jitter, so a retry falls exactly on its backoff.
+ * A variant syncing `updates`, beside the drainer its builder starts with it, in a scope of its own. `sync` runs every
+ * update. The drainer draws no jitter, so a retry falls exactly on its backoff. A test may close the scope itself;
+ * otherwise it closes when the test ends.
  */
 const startedVariant = (updates: Stream.Stream<FakeSyncUpdate>, transactionHistoryService: TransactionHistoryService) =>
   Effect.gen(function* () {
     const stateRef = yield* SubscriptionRef.make(emptyWallet());
     const scope = yield* Scope.make();
+    // Closed without waiting: a write the test still holds in storage is released by the test's gates, which open
+    // after this runs.
+    yield* Effect.addFinalizer(() => Effect.forkDaemon(Scope.close(scope, Exit.void)));
     const variant = new RunningV2Variant(
       scope,
       { stateRef, activationRange: fullRange },
@@ -482,6 +489,34 @@ describe('the V2 variant as its builder starts it', () => {
     ...emptyWallet(),
     historyBacklog: sources.map(owedForPayment),
   });
+
+  it('should hand a service that only offers the deprecated put each section a restored state owes, with the protocol version it was applied at', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingHistory();
+        const [received, spent] = [coinOf(txHash(11), 2n), coinOf(txHash(21), 4n)];
+        const asOwed = ({ mt_index, ...coin }: ledger.QualifiedShieldedCoinInfo) => ({ ...coin, mtIndex: mt_index });
+        const owed: HistoryChange = {
+          hash: txHash(1),
+          protocolVersion: 7,
+          shielded: { receivedCoins: [asOwed(received)], spentCoins: [asOwed(spent)] },
+        };
+        const stateRef = yield* startBuilt(history.putOnly, { ...emptyWallet(), historyBacklog: [owed] });
+
+        yield* letItRun;
+
+        expect(
+          (yield* history.puts).map(({ handed, metadata, protocolVersion }) => [
+            handed?.source,
+            handed?.receivedCoins,
+            handed?.spentCoins,
+            metadata,
+            protocolVersion,
+          ]),
+        ).toEqual([[txHash(1), [received], [spent], detailsOf(txHash(1)), 7]]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
 
   it('should write what a restored state owes as soon as the variant starts, before its sync is started', () =>
     runTest(

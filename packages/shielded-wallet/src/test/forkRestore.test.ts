@@ -35,12 +35,7 @@
 
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
-import {
-  InMemoryTransactionHistoryStorage,
-  NetworkId,
-  type ProtocolState,
-  ProtocolVersion,
-} from '@midnightntwrk/wallet-sdk-abstractions';
+import { NetworkId, type ProtocolState, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { ForkSimulator, V8, V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
 import { Deferred, Duration, Effect, Option, Ref, Schedule, Stream, pipe } from 'effect';
@@ -49,6 +44,7 @@ import { describe, expect, it } from 'vitest';
 import { peekProtocolVersion } from '../Restore.js';
 import { type CoreWallet as V1CoreWallet, V1Tag } from '../v1/index.js';
 import { type CoreWallet, TransactionHistory, V2Tag } from '../v2/index.js';
+import { receivedPerTransaction, type ShieldedStorage, shieldedStorage } from './historyStorage.js';
 import { type ForkWallet, makeForkWallet } from './forkHarness.js';
 import {
   type MintedCoin,
@@ -412,43 +408,6 @@ describe('a shielded wallet restoring a snapshot through the class it was starte
 const owedIn = (snapshot: string): readonly string[] =>
   ((JSON.parse(snapshot) as { historyBacklog?: readonly { hash: string }[] }).historyBacklog ?? []).map(
     (owed) => owed.hash,
-  );
-
-type ShieldedEntry = TransactionHistory.ShieldedTransactionHistoryEntry;
-
-/** Keeps each shielded coin of one transaction once, however often a part of it is written. */
-const mergeShieldedEntries = (existing: ShieldedEntry, incoming: ShieldedEntry): ShieldedEntry => ({
-  ...existing,
-  ...incoming,
-  shielded:
-    existing.shielded !== undefined && incoming.shielded !== undefined
-      ? TransactionHistory.mergeShieldedSections(existing.shielded, incoming.shielded)
-      : (incoming.shielded ?? existing.shielded),
-});
-
-/** A shielded history storage: an empty one, or one restored from what an earlier one serialized. */
-const shieldedStorage = (serialized?: string) =>
-  serialized === undefined
-    ? new InMemoryTransactionHistoryStorage(
-        TransactionHistory.ShieldedTransactionHistoryEntrySchema,
-        mergeShieldedEntries,
-      )
-    : InMemoryTransactionHistoryStorage.restore(
-        serialized,
-        TransactionHistory.ShieldedTransactionHistoryEntrySchema,
-        mergeShieldedEntries,
-      );
-
-type ShieldedStorage = ReturnType<typeof shieldedStorage>;
-
-/** The values each recorded transaction received, smallest first, one list per transaction. */
-const receivedPerTransaction = (storage: ShieldedStorage) =>
-  Effect.promise(() => storage.getAll()).pipe(
-    Effect.map((entries) =>
-      entries
-        .map((entry) => (entry.shielded?.receivedCoins ?? []).map((coin) => coin.value))
-        .toSorted((a, b) => Number((a[0] ?? 0n) - (b[0] ?? 0n))),
-    ),
   );
 
 /** Retries `check` every 10 ms for up to two seconds, then returns what it last saw. */
