@@ -129,6 +129,8 @@ export declare namespace RunningV1Variant {
     keysCapability: KeysCapability<CoreWallet>;
     coinSelection: CoinSelection;
     transactionHistoryService: TransactionHistoryService;
+    /** How long after an owed entry first fails it is retried quickly; 10 minutes when left out. */
+    transactionDetailsRetryWindow?: Duration.DurationInput;
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   export type AnyContext = Context<any, any, any, any>;

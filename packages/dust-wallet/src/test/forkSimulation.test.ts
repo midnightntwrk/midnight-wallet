@@ -52,16 +52,19 @@ import {
   Event as V9Event,
 } from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { Deferred, Effect, Option, Queue, Stream } from 'effect';
+import { Deferred, Duration, Array as EArray, Effect, Option, Queue, Ref, Schedule, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { CoreWallet as V1CoreWallet } from '../v1/CoreWallet.js';
 import { V1Tag } from '../v1/RunningV1Variant.js';
+import * as V1TransactionHistory from '../v1/TransactionHistory.js';
 import { DUST_EVENT_COUNT, buildDustChain, dustSeed, freshWallet as freshV1Wallet } from '../v1/test/dustEvents.js';
 import { CoreWallet as V2CoreWallet } from '../v2/CoreWallet.js';
 import { V2Tag } from '../v2/RunningV2Variant.js';
+import * as V2TransactionHistory from '../v2/TransactionHistory.js';
 import { dustParameters as v9DustParameters, freshWallet as freshV2Wallet } from '../v2/test/dustEvents.js';
 import { type TimelineEvent, numberedFrom, reframeAsV9 } from './forkReplay.js';
-import { makeForkWallet } from './forkHarness.js';
+import { type ForkedState, makeForkWallet } from './forkHarness.js';
+import { type DustStorage, dustStorage, receivedPerTransaction } from './historyStorage.js';
 import {
   balanceAt,
   commitmentTreeRoot,
@@ -384,4 +387,258 @@ describe('a dust wallet crossing a hard fork', () => {
       }).pipe(Effect.scoped, Effect.runPromise),
     60_000,
   );
+});
+
+const transactionDetailsOf = (hash: string) => ({
+  hash,
+  block: { hash: 'block-hash', height: 1, timestamp: 1_700_000_000 },
+  status: 'SUCCESS' as const,
+  identifiers: [] as readonly string[],
+  fees: null,
+});
+
+/** The built-in history services of both variants, writing into `storage`. */
+const builtInHistories = (storage: DustStorage) => {
+  const configuration = { txHistoryStorage: storage, indexerClientConnection: { indexerHttpUrl: 'http://unused:0' } };
+  return {
+    v1: V1TransactionHistory.makeDefaultTransactionHistoryService(configuration, () => undefined),
+    v2: V2TransactionHistory.makeDefaultTransactionHistoryService(configuration, () => undefined),
+  };
+};
+
+/**
+ * A dust wallet on the V1 variant over the fixture's chain, its history going through `histories`, stopped when the
+ * test ends.
+ */
+const walletOverTheChain = (
+  histories: Readonly<{
+    v1History: V1TransactionHistory.TransactionHistoryService;
+    v2History?: V2TransactionHistory.TransactionHistoryService;
+  }>,
+) =>
+  Effect.gen(function* () {
+    const chain = yield* Effect.promise(() => buildDustChain());
+    const replay = replayOf(chain.eventBytes);
+    const wire = yield* Queue.unbounded<readonly TimelineEvent[]>();
+    const replayed = yield* Deferred.make<readonly TimelineEvent[]>();
+    const v1SyncStopped = yield* Deferred.make<void>();
+    const wallet = yield* makeForkWallet({
+      v8: Stream.fromQueue(wire).pipe(Stream.ensuring(Deferred.succeed(v1SyncStopped, undefined))),
+      replayed: Deferred.await(replayed),
+      networkId,
+      forkVersion,
+      seed: dustSeed(),
+      dustParameters: { v8: V8LedgerParameters.initialParameters().dust, v9: v9DustParameters() },
+      syncTime: chain.syncTime,
+      ...histories,
+    });
+    yield* Effect.addFinalizer(() => wallet.stop);
+    yield* wallet.start;
+    return {
+      wallet,
+      /** The ledger-v8 history reaches the V1 variant: each of the fixture's registrations pays the wallet. */
+      paid: Queue.offer(wire, v8History(chain.eventBytes)).pipe(
+        Effect.zipRight(wallet.awaitState((state) => dustCount(state.state) === DUST_EVENT_COUNT)),
+      ),
+      /** The indexer's first ledger-v9 event reaches the V1 variant, which hands over on it. */
+      boundary: Queue.offer(wire, [replay[0]]),
+      /** The indexer's replay of the timeline becomes available to the V2 variant. */
+      replay: Deferred.succeed(replayed, replay),
+      /**
+       * Completes once the V1 variant's sync has stopped. Closing the V1 variant at a hand-over stops its sync before
+       * it waits on anything else it runs, so this is the moment the hand-over has begun.
+       */
+      v1SyncStopped: Deferred.await(v1SyncStopped),
+    };
+  });
+
+/** Each of `hashes` recorded once, with the one dust UTxO its registration gave the wallet. */
+const eachRecordedOnce = (hashes: readonly string[]) =>
+  hashes.toSorted((a, b) => a.localeCompare(b)).map((hash) => [hash, 1] as const);
+
+/** What `ref` holds once `until` holds of it, or after two seconds, whichever comes first. */
+const eventually = <A>(ref: Ref.Ref<A>, until: (value: A) => boolean): Effect.Effect<A> =>
+  Ref.get(ref).pipe(
+    Effect.filterOrFail(until),
+    Effect.retry(Schedule.spaced(Duration.millis(10)).pipe(Schedule.upTo(Duration.seconds(2)))),
+    Effect.orElse(() => Ref.get(ref)),
+  );
+
+/** The hashes of the timeline's events that begin with `prefix`, in order. */
+const hashesNoted = (events: readonly string[], prefix: string): readonly string[] =>
+  events.filter((event) => event.startsWith(prefix)).map((event) => event.slice(prefix.length));
+
+/** A V2 state that has applied the replay and written everything it owes. */
+const v2SettledAndOwingNothing = (state: ForkedState): boolean =>
+  state.version >= forkVersion &&
+  dustCount(state.state) === DUST_EVENT_COUNT &&
+  (state.state.historyBacklog ?? []).length === 0;
+
+describe('a dust wallet’s transaction history across a hard fork', () => {
+  it('should carry what the V1 variant owes across the fork, cut its V1 lookups, and write it through the V2 variant before the replay arrives, each transaction kept once', async () =>
+    Effect.gen(function* () {
+      // The V1 variant's lookups never answer: whatever it owes when it closes, it has not written.
+      const v1LookUpsStarted = yield* Ref.make<readonly string[]>([]);
+      const v1LookUpsCut = yield* Ref.make<readonly string[]>([]);
+      const v1Writes = yield* Ref.make(0);
+      const v2Written = yield* Ref.make<readonly V2TransactionHistory.HistoryChange[]>([]);
+      const storage = dustStorage();
+      const builtIn = builtInHistories(storage);
+      const { wallet, paid, boundary, replay } = yield* walletOverTheChain({
+        v1History: {
+          getTransactionDetails: (hash) =>
+            Ref.update(v1LookUpsStarted, (hashes) => [...hashes, hash]).pipe(
+              Effect.zipRight(
+                Effect.never.pipe(Effect.onInterrupt(() => Ref.update(v1LookUpsCut, (hashes) => [...hashes, hash]))),
+              ),
+            ),
+          write: () => Ref.update(v1Writes, (n) => n + 1),
+          put: () => Ref.update(v1Writes, (n) => n + 1),
+        },
+        v2History: {
+          getTransactionDetails: (hash) => Effect.succeed(transactionDetailsOf(hash)),
+          write: (change, metadata) =>
+            Ref.update(v2Written, (written) => [...written, change]).pipe(
+              Effect.zipRight(builtIn.v2.write?.(change, metadata) ?? Effect.void),
+            ),
+          put: (changes, metadata, protocolVersion) => builtIn.v2.put(changes, metadata, protocolVersion),
+        },
+      });
+
+      yield* paid;
+      // The premise: the V1 variant is looking up each transaction when the fork arrives.
+      expect(yield* eventually(v1LookUpsStarted, (hashes) => hashes.length >= DUST_EVENT_COUNT)).toHaveLength(
+        DUST_EVENT_COUNT,
+      );
+      yield* boundary;
+      const migration = yield* wallet.awaitMigration;
+      // The replay is held back: whatever the V2 variant writes now, it writes from what the V1 variant owed.
+      const drained = yield* eventually(v2Written, (written) => written.length >= DUST_EVENT_COUNT);
+      yield* replay;
+      yield* wallet.awaitState(v2SettledAndOwingNothing);
+
+      expect(new Set(migration.from.owedHashes).size).toBe(DUST_EVENT_COUNT);
+      expect(migration.to.owedHashes).toEqual(migration.from.owedHashes);
+      expect(drained.map(({ hash }) => hash).toSorted()).toEqual(migration.from.owedHashes.toSorted());
+      // Written as the V1 variant applied them, at ledger-v8, not as the replay applies them again.
+      expect(drained.map(({ protocolVersion }) => protocolVersion)).toEqual(
+        EArray.replicate(v8Version, DUST_EVENT_COUNT),
+      );
+      // The replay owes the same transactions again; writing them again keeps each UTxO once.
+      expect((yield* Ref.get(v1LookUpsCut)).toSorted()).toEqual((yield* Ref.get(v1LookUpsStarted)).toSorted());
+      expect(yield* Ref.get(v1Writes)).toBe(0);
+      expect(yield* receivedPerTransaction(storage)).toEqual(eachRecordedOnce(migration.from.owedHashes));
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('should hand over only once each V1 write already in storage has landed, and let the V2 variant write none of those transactions before, because a write cut off may land after a later one', async () =>
+    Effect.gen(function* () {
+      // Both variants write through the built-in services into one storage, as an application's would. The V1 writes
+      // are held in storage until the test lets them land, after the fork has arrived.
+      const storage = dustStorage();
+      const builtIn = builtInHistories(storage);
+      const storageAnswers = yield* Deferred.make<void>();
+      const timeline = yield* Ref.make<readonly string[]>([]);
+      const note = (event: string) => Ref.update(timeline, (events) => [...events, event]);
+      const v1InStorage = <E>(hash: string, write: Effect.Effect<void, E>) =>
+        note(`v1 write started ${hash}`).pipe(
+          Effect.zipRight(Deferred.await(storageAnswers)),
+          Effect.zipRight(write),
+          Effect.zipRight(note(`v1 write landed ${hash}`)),
+        );
+      const v2InStorage = <E>(hash: string, write: Effect.Effect<void, E>) =>
+        note(`v2 write started ${hash}`).pipe(Effect.zipRight(write));
+      const { wallet, paid, boundary, replay, v1SyncStopped } = yield* walletOverTheChain({
+        v1History: {
+          getTransactionDetails: (hash) => Effect.succeed(transactionDetailsOf(hash)),
+          write: (change, metadata) => v1InStorage(change.hash, builtIn.v1.write?.(change, metadata) ?? Effect.void),
+          put: (changes, metadata, protocolVersion) =>
+            v1InStorage(changes.source, builtIn.v1.put(changes, metadata, protocolVersion)),
+        },
+        v2History: {
+          getTransactionDetails: (hash) => Effect.succeed(transactionDetailsOf(hash)),
+          write: (change, metadata) => v2InStorage(change.hash, builtIn.v2.write?.(change, metadata) ?? Effect.void),
+          put: (changes, metadata, protocolVersion) =>
+            v2InStorage(changes.source, builtIn.v2.put(changes, metadata, protocolVersion)),
+        },
+      });
+      // Registered after the wallet's own stop, so it runs first: a stop waiting on these writes cannot hold the test.
+      yield* Effect.addFinalizer(() => Deferred.succeed(storageAnswers, undefined));
+
+      yield* paid;
+      // The premise: a write per transaction is in storage, and none has landed.
+      const inStorage = hashesNoted(
+        yield* eventually(timeline, (events) => hashesNoted(events, 'v1 write started ').length >= DUST_EVENT_COUNT),
+        'v1 write started ',
+      );
+      expect(new Set(inStorage).size).toBe(DUST_EVENT_COUNT);
+
+      yield* boundary;
+      yield* replay;
+      // The hand-over has begun: the runtime is closing the V1 variant. Time to finish it is given, bounded, before the
+      // storage answers.
+      const handOverBegun = yield* v1SyncStopped.pipe(Effect.timeoutOption(Duration.seconds(5)));
+      yield* Effect.sleep(Duration.millis(300));
+      const tagWhileInStorage = yield* wallet.activeTag;
+      const migratedWhileInStorage = Option.isSome(yield* wallet.migration);
+      yield* Deferred.succeed(storageAnswers, undefined);
+      yield* wallet.awaitMigration;
+      yield* wallet.awaitState(v2SettledAndOwingNothing);
+
+      expect(Option.isSome(handOverBegun)).toBe(true);
+      expect(tagWhileInStorage).toBe(V1Tag);
+      expect(migratedWhileInStorage).toBe(false);
+      expect(yield* wallet.activeTag).toBe(V2Tag);
+      const events = yield* Ref.get(timeline);
+      expect(hashesNoted(events, 'v1 write landed ').toSorted()).toEqual(inStorage.toSorted());
+      expect(
+        hashesNoted(events, 'v2 write started ').filter(
+          (hash) => events.indexOf(`v1 write landed ${hash}`) > events.indexOf(`v2 write started ${hash}`),
+        ),
+      ).toEqual([]);
+      expect(yield* receivedPerTransaction(storage)).toEqual(eachRecordedOnce(inStorage));
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('should wait for each V1 write already in storage when stop() is called, however long it takes, then owe nothing, because a write cut off may land after a later one', async () =>
+    Effect.gen(function* () {
+      const storage = dustStorage();
+      const builtIn = builtInHistories(storage);
+      const release = yield* Deferred.make<void>();
+      const started = yield* Ref.make<readonly string[]>([]);
+      const landed = yield* Ref.make<readonly string[]>([]);
+      const landingOnRelease = <E>(hash: string, write: Effect.Effect<void, E>) =>
+        Ref.update(started, (hashes) => [...hashes, hash]).pipe(
+          Effect.zipRight(Deferred.await(release)),
+          Effect.zipRight(write),
+          Effect.zipRight(Ref.update(landed, (hashes) => [...hashes, hash])),
+        );
+      const { wallet, paid } = yield* walletOverTheChain({
+        v1History: {
+          getTransactionDetails: (hash) => Effect.succeed(transactionDetailsOf(hash)),
+          write: (change, metadata) =>
+            landingOnRelease(change.hash, builtIn.v1.write?.(change, metadata) ?? Effect.void),
+          put: (changes, metadata, protocolVersion) =>
+            landingOnRelease(changes.source, builtIn.v1.put(changes, metadata, protocolVersion)),
+        },
+      });
+      // Registered after the wallet's own stop, so it runs first: a stop waiting on these writes cannot hold the test.
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+
+      yield* paid;
+      // The premise: the V1 variant runs, a write per transaction is in storage, and none has landed.
+      expect(yield* wallet.activeTag).toBe(V1Tag);
+      const inStorage = yield* eventually(started, (hashes) => hashes.length >= DUST_EVENT_COUNT);
+      expect(new Set(inStorage).size).toBe(DUST_EVENT_COUNT);
+      expect(yield* Ref.get(landed)).toEqual([]);
+
+      // The storage answers a second and a half after the wallet is asked to stop.
+      yield* Deferred.succeed(release, undefined).pipe(Effect.delay(Duration.millis(1500)), Effect.forkDaemon);
+      yield* wallet.stop;
+
+      expect((yield* Ref.get(landed)).toSorted()).toEqual(inStorage.toSorted());
+      expect(yield* receivedPerTransaction(storage)).toEqual(eachRecordedOnce(inStorage));
+      const snapshot = JSON.parse(yield* Effect.promise(() => wallet.dust.serializeState())) as {
+        historyBacklog?: readonly unknown[];
+      };
+      expect(snapshot.historyBacklog ?? []).toEqual([]);
+    }).pipe(Effect.scoped, Effect.runPromise));
 });

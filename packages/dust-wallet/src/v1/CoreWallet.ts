@@ -30,6 +30,7 @@ import { Array as Arr, Option, pipe } from 'effect';
 import { type Dust, type PendingDust } from './types/Dust.js';
 import { type CoinWithValue } from './CoinsAndBalances.js';
 import { type NetworkId, type UnprovenDustSpend } from './types/ledger.js';
+import { type OwedHistoryChange } from '../SnapshotFormat.js';
 
 export type PublicKey = {
   publicKey: DustPublicKey;
@@ -53,6 +54,11 @@ export type CoreWallet = Readonly<{
   progress: SyncProgress.SyncProgress;
   networkId: NetworkId;
   pendingDust: Array<PendingDust>;
+  /**
+   * The dust this wallet has applied and not yet written to its transaction history, oldest first, one entry per
+   * transaction. Absent when there is none, so a snapshot of a wallet that owes nothing keeps the bytes it had.
+   */
+  historyBacklog?: readonly OwedHistoryChange[];
   /**
    * The snapshot fields this variant's schema does not declare, exactly as they were read, written back with the next
    * snapshot so a later release that wrote them still finds them. Absent when the snapshot carried none.

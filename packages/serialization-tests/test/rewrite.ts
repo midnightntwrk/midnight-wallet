@@ -165,6 +165,35 @@ const owedShieldedHistory = [
   },
 ];
 
+/** A dust UTxO the frozen dust wallet owes history for, whole as the ledger reports it. */
+const owedDustUtxo = (nonce: bigint, initialValue: bigint, mtIndex: bigint) => ({
+  initialValue,
+  owner: 41375247691748868435111298282257970623714242361865791457190425084566622432751n,
+  nonce,
+  seq: 3,
+  ctime: new Date('2026-03-01T12:00:00.123Z'),
+  backingNight: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+  mtIndex,
+});
+
+/**
+ * The history a dust wallet owes: two transactions it has applied but not yet written, one applied by the V1 variant
+ * and carried across the v9 fork, one applied by the V2 variant. Each UTxO is owed whole, owner and creation time
+ * included; an initial value beyond 64 bits pins how the amounts are written.
+ */
+const owedDustHistory = [
+  {
+    hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+    protocolVersion: 8,
+    dust: { receivedUtxos: [owedDustUtxo(11n, 100n, 3n)], spentUtxos: [] },
+  },
+  {
+    hash: '9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7',
+    protocolVersion: 9,
+    dust: { receivedUtxos: [], spentUtxos: [owedDustUtxo(12n, 2n ** 70n, 0n)] },
+  },
+];
+
 /**
  * A booked coin's record — when sync first saw the booking, and its transaction's TTL — is written only once a sync
  * update has seen it, so no stored payload carries it before the wallet has run. The `pending` fixture holds the
@@ -183,6 +212,12 @@ export const DERIVED_BASELINES: readonly DerivedBaseline[] = [
   },
   {
     surface: 'shielded',
+    variant: 'owing',
+    from: '',
+    step: 'owes the history of two applied transactions it has not yet written, one applied at ledger-v8, one at ledger-v9',
+  },
+  {
+    surface: 'dust',
     variant: 'owing',
     from: '',
     step: 'owes the history of two applied transactions it has not yet written, one applied at ledger-v8, one at ledger-v9',
@@ -211,6 +246,11 @@ const derivedSteps: Record<Writer, Record<string, (serialized: string) => string
         ...EitherOps.getOrThrowLeft(shieldedV1.deserialize(null, s)),
         historyBacklog: owedShieldedHistory,
       }),
+    'dust-owing': (s) =>
+      dustV1.serialize({
+        ...EitherOps.getOrThrowLeft(dustV1.deserialize(null, s)),
+        historyBacklog: owedDustHistory,
+      }),
   },
   v2: {
     'shielded-booked': (s) =>
@@ -225,6 +265,11 @@ const derivedSteps: Record<Writer, Record<string, (serialized: string) => string
       shieldedV2.serialize({
         ...EitherOps.getOrThrowLeft(shieldedV2.deserialize(null, s)),
         historyBacklog: owedShieldedHistory,
+      }),
+    'dust-owing': (s) =>
+      dustV2.serialize({
+        ...EitherOps.getOrThrowLeft(dustV2.deserialize(null, s)),
+        historyBacklog: owedDustHistory,
       }),
   },
 };

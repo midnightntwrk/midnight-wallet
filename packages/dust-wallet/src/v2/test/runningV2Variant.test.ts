@@ -238,6 +238,7 @@ type HistoryCall = Readonly<{
 type HistoryBehaviour = Readonly<{
   lookUp?: (hash: string) => Effect.Effect<void, TransactionHistoryError | BlocklessFinalizedEntryError>;
   write?: (change: HistoryChange) => Effect.Effect<void, TransactionHistoryError>;
+  put?: (changes: DustStateChanges) => Effect.Effect<void, TransactionHistoryError>;
 }>;
 
 /**
@@ -258,7 +259,9 @@ const recordingHistory = (behaviour: HistoryBehaviour = {}) =>
         Effect.as(detailsOf(hash)),
       );
     const put = (changes: DustStateChanges, metadata: TransactionDetails, protocolVersion: number) =>
-      record({ kind: 'put', hash: changes.source, handed: changes, metadata, protocolVersion });
+      record({ kind: 'put', hash: changes.source, handed: changes, metadata, protocolVersion }).pipe(
+        Effect.zipRight(behaviour.put?.(changes) ?? Effect.void),
+      );
     const withWrite: TransactionHistoryService = {
       getTransactionDetails,
       write: (change, metadata) =>
@@ -400,21 +403,32 @@ describe('RunningV2Variant owing its transaction history', () => {
       }),
     ));
 
-  it('should hand a service that only offers the deprecated put the ledger’s own changes for every owed transaction, each UTxO whole', () =>
+  it('should hand a service that only offers the deprecated put the ledger’s own changes for every owed transaction, each UTxO whole, and owe each until its put lands', () =>
     runTest(
       Effect.gen(function* () {
-        const history = yield* recordingHistory();
+        const putsLand = yield* gate();
+        const history = yield* recordingHistory({ put: () => Deferred.await(putsLand) });
         const update = payments(1, 2);
         const { stateRef, sync } = yield* startedVariant(Stream.make(update), history.putOnly);
 
         yield* sync;
         yield* letItRun;
+        // While both puts are in storage, the state still owes each transaction whole.
+        expect((yield* SubscriptionRef.get(stateRef)).historyBacklog).toEqual(update.map(owedFor));
+        yield* Deferred.succeed(putsLand, undefined);
+        yield* letItRun;
 
         const handed = (yield* history.puts).map(({ handed }) => handed);
         expect(handed.every((changes) => changes instanceof DustStateChanges)).toBe(true);
-        expect(handed.map((changes) => [changes?.source, changes?.receivedUtxos, changes?.spentUtxos])).toEqual(
-          update.map((changes) => [changes.source, changes.receivedUtxos, []]),
-        );
+        expect(
+          (yield* history.puts).map(({ handed, metadata, protocolVersion }) => [
+            handed?.source,
+            handed?.receivedUtxos,
+            handed?.spentUtxos,
+            metadata,
+            protocolVersion,
+          ]),
+        ).toEqual(update.map((changes) => [changes.source, changes.receivedUtxos, [], detailsOf(changes.source), 1]));
         expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
       }),
     ));
@@ -740,7 +754,19 @@ describe('RunningV2Variant sync serialization', () => {
       const variant = new RunningV2Variant(
         scope,
         { stateRef, activationRange: fullRange },
-        variantContextOf([], immediateHistoryService(recorded), gatedSyncService),
+        {
+          ...variantContextOf([], immediateHistoryService(recorded), gatedSyncService),
+          // Each update applied moves the cursor one step, so the state says how many were applied.
+          syncCapability: {
+            applyUpdate: (state, sources, range) => {
+              const [applied, changes] = fakeSyncCapability.applyUpdate(state, sources, range);
+              return [
+                CoreWallet.updateProgress(applied, { appliedIndex: applied.progress.appliedIndex + 1n }),
+                changes,
+              ];
+            },
+          },
+        },
       );
 
       const first = yield* Effect.fork(
@@ -755,11 +781,13 @@ describe('RunningV2Variant sync serialization', () => {
       yield* Fiber.join(first);
       yield* Scope.close(scope, Exit.void);
 
-      return { subscriptionsDuringFirst, owed: owedHashes(yield* SubscriptionRef.get(stateRef)) };
+      const settled = yield* SubscriptionRef.get(stateRef);
+      return { subscriptionsDuringFirst, applied: settled.progress.appliedIndex, owed: owedHashes(settled) };
     }).pipe(Effect.runPromise);
 
     expect(result.subscriptionsDuringFirst).toBe(1);
-    // Only the first stream's one update was applied: the state owes its transaction and nothing of the second's.
+    // Only the first stream's one update was applied, once: the state owes its transaction and nothing of the second's.
+    expect(result.applied).toBe(1n);
     expect(result.owed).toEqual(['a1']);
   });
 

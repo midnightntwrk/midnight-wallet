@@ -91,12 +91,16 @@ export type CapturedMigration = Readonly<{
     networkId: string;
     protocolVersion: bigint;
     appliedIndex: bigint;
+    /** The transactions the wallet owed its history, by hash, oldest first. */
+    owedHashes: readonly string[];
   }>;
   to: Readonly<{
     dustPublicKey: bigint;
     networkId: string;
     protocolVersion: bigint;
     appliedIndex: bigint;
+    /** The transactions the wallet owes its history, by hash, oldest first. */
+    owedHashes: readonly string[];
     dustCount: number;
     pendingDustCount: number;
     commitmentTreeRoot: bigint | undefined;
@@ -118,6 +122,7 @@ const captureInput = (previousState: V2Migration.PreviousLedgerWallet): Captured
   networkId: previousState.networkId,
   protocolVersion: previousState.protocolVersion,
   appliedIndex: previousState.progress.appliedIndex,
+  owedHashes: (previousState.historyBacklog ?? []).map((owed) => owed.hash),
 });
 
 const captureOutput = (migrated: V2CoreWallet): CapturedMigration['to'] => ({
@@ -125,6 +130,7 @@ const captureOutput = (migrated: V2CoreWallet): CapturedMigration['to'] => ({
   networkId: migrated.networkId,
   protocolVersion: migrated.protocolVersion,
   appliedIndex: migrated.progress.appliedIndex,
+  owedHashes: (migrated.historyBacklog ?? []).map((owed) => owed.hash),
   dustCount: migrated.state.utxos.length,
   pendingDustCount: migrated.pendingDust.length,
   commitmentTreeRoot: migrated.state.commitmentTreeRoot(),
