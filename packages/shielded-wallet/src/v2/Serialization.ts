@@ -14,6 +14,8 @@ import { Effect, ParseResult, Either, pipe, Schema } from 'effect';
 import { type WalletError } from './WalletError.js';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { CoreWallet } from './CoreWallet.js';
+import { withHistoryBacklog } from './HistoryDrain.js';
+import { HistoryChangeSchema } from '../types/ShieldedWalletTypes.js';
 import { SNAPSHOT_FORMAT_VERSION } from '../SnapshotFormat.js';
 // Re-exported because the version this variant writes is part of its serialization surface, as on the V1 twin.
 export { SNAPSHOT_FORMAT_VERSION } from '../SnapshotFormat.js';
@@ -108,6 +110,10 @@ export const makeDefaultV2SerializationCapability = (): SerializationCapability<
         }),
       }),
     ),
+    // The transaction-history sections the wallet has applied and not yet written (see `CoreWallet.historyBacklog`), so
+    // a wallet restored from this snapshot writes them. Optional: absent when the wallet owes nothing, and absent from
+    // every snapshot written before it existed.
+    historyBacklog: Schema.optional(Schema.Array(HistoryChangeSchema)),
   });
 
   type Snapshot = Schema.Schema.Type<typeof SnapshotSchema>;
@@ -127,6 +133,7 @@ export const makeDefaultV2SerializationCapability = (): SerializationCapability<
         ...(w.legacyTxHistory !== undefined ? { txHistory: w.legacyTxHistory } : {}),
         ...(w.coinHashesPending !== undefined ? { coinHashesPending: w.coinHashesPending } : {}),
         ...(w.bookings !== undefined ? { bookings: w.bookings } : {}),
+        ...(w.historyBacklog !== undefined && w.historyBacklog.length > 0 ? { historyBacklog: w.historyBacklog } : {}),
       });
 
       return SnapshotFormat.writeSnapshot(SnapshotSchema, buildSnapshot(wallet), wallet.unknownFields);
@@ -150,7 +157,10 @@ export const makeDefaultV2SerializationCapability = (): SerializationCapability<
 
           const withStoredExtras = (wallet: CoreWallet): CoreWallet =>
             SnapshotFormat.withUnknownFields(
-              snapshot.bookings !== undefined ? { ...wallet, bookings: snapshot.bookings } : wallet,
+              withHistoryBacklog(
+                snapshot.bookings !== undefined ? { ...wallet, bookings: snapshot.bookings } : wallet,
+                snapshot.historyBacklog ?? [],
+              ),
               unknownFields,
             );
 

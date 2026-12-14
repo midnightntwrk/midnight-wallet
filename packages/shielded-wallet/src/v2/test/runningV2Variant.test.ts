@@ -123,7 +123,7 @@ type HistoryCall = Readonly<{
 
 type HistoryBehaviour = Readonly<{
   lookUp?: (hash: string) => Effect.Effect<void, TransactionHistoryError | BlocklessFinalizedEntryError>;
-  write?: (change: HistoryChange) => Effect.Effect<void>;
+  write?: (change: HistoryChange) => Effect.Effect<void, TransactionHistoryError>;
 }>;
 
 /**
@@ -426,6 +426,26 @@ describe('RunningV2Variant owing its transaction history', () => {
         yield* TestClock.adjust(Duration.seconds(1));
 
         expect((yield* history.lookUps).map(({ at }) => at)).toEqual([0, 1000]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should write a section again a second after its write fails, even when the failure says a request was refused, because only a lookup can be refused', () =>
+    runTest(
+      Effect.gen(function* () {
+        const failedOnce = yield* Ref.make(false);
+        const history = yield* recordingHistory({
+          write: (change) =>
+            Ref.getAndSet(failedOnce, true).pipe(
+              Effect.flatMap((already) => (already ? Effect.void : Effect.fail(refusing(change.hash)))),
+            ),
+        });
+        const { stateRef, sync } = yield* startedVariant(Stream.make(paying(txHash(1))), history.withWrite);
+
+        yield* sync;
+        yield* TestClock.adjust(Duration.seconds(1));
+
+        expect((yield* history.writes).map(({ at }) => at)).toEqual([0, 1000]);
         expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
       }),
     ));

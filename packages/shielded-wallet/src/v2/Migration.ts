@@ -15,6 +15,7 @@ import { type NetworkId, SnapshotFormat, type SyncProgress, WalletSeed } from '@
 import { EitherOps, LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Effect, Either, pipe } from 'effect';
 import { CoreWallet, PublicKeys } from './CoreWallet.js';
+import { withHistoryBacklog } from './HistoryDrain.js';
 import { type WalletError } from './WalletError.js';
 import { type HistoryChange } from '../types/ShieldedWalletTypes.js';
 
@@ -147,14 +148,20 @@ export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet>
       Either.map((state) =>
         // Snapshot fields neither variant declares cross with the wallet, so its first save on this side writes them.
         SnapshotFormat.withUnknownFields(
-          CoreWallet.fromPreviousVersion({
-            state,
-            publicKeys: previousState.publicKeys,
-            networkId: previousState.networkId,
-            protocolVersion: previousState.protocolVersion,
-            progress: previousState.progress,
-            ...(previousState.legacyTxHistory === undefined ? {} : { legacyTxHistory: previousState.legacyTxHistory }),
-          }),
+          withHistoryBacklog(
+            CoreWallet.fromPreviousVersion({
+              state,
+              publicKeys: previousState.publicKeys,
+              networkId: previousState.networkId,
+              protocolVersion: previousState.protocolVersion,
+              progress: previousState.progress,
+              ...(previousState.legacyTxHistory === undefined
+                ? {}
+                : { legacyTxHistory: previousState.legacyTxHistory }),
+            }),
+            // Owed by the previous variant and not yet written: this variant's drainer writes it.
+            previousState.historyBacklog ?? [],
+          ),
           previousState.unknownFields ?? {},
         ),
       ),
