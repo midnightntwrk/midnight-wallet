@@ -15,7 +15,8 @@ import { SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstractions';
 import * as ledger from '@midnightntwrk/ledger-v8';
 import { OtherWalletError, type WalletError } from './WalletError.js';
 import { CoreWallet } from './CoreWallet.js';
-import { withHistoryBacklog } from './HistoryDrain.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
+import { historyChangeTrait, withHistoryBacklog } from './HistoryDrain.js';
 
 export type SerializationCapability<TWallet, TAux, TSerialized> = {
   serialize(wallet: TWallet): TSerialized;
@@ -146,7 +147,7 @@ export const makeDefaultV1SerializationCapability = (): SerializationCapability<
                     snapshot.protocolVersion,
                     snapshot.networkId,
                   ),
-                  snapshot.historyBacklog ?? [],
+                  HistoryBacklog.fromEntries(historyChangeTrait, snapshot.historyBacklog ?? []),
                 ),
                 unknownFields,
               ),

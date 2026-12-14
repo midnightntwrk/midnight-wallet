@@ -14,7 +14,8 @@ import { Effect, ParseResult, Either, pipe, Schema } from 'effect';
 import { type WalletError } from './WalletError.js';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { CoreWallet } from './CoreWallet.js';
-import { withHistoryBacklog } from './HistoryDrain.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
+import { historyChangeTrait, withHistoryBacklog } from './HistoryDrain.js';
 import { HistoryChangeSchema } from '../types/ShieldedWalletTypes.js';
 import { SNAPSHOT_FORMAT_VERSION } from '../SnapshotFormat.js';
 // Re-exported because the version this variant writes is part of its serialization surface, as on the V1 twin.
@@ -159,7 +160,7 @@ export const makeDefaultV2SerializationCapability = (): SerializationCapability<
             SnapshotFormat.withUnknownFields(
               withHistoryBacklog(
                 snapshot.bookings !== undefined ? { ...wallet, bookings: snapshot.bookings } : wallet,
-                snapshot.historyBacklog ?? [],
+                HistoryBacklog.fromEntries(historyChangeTrait, snapshot.historyBacklog ?? []),
               ),
               unknownFields,
             );

@@ -65,8 +65,9 @@ export const add = <TEntry>(
  * record of it merged into the place of its first, exactly as {@link add} would have owed them one by one.
  *
  * @remarks
- *   A wallet never stores two entries for one transaction, but whatever it reads back is a trust boundary. Two entries of
- *   one transaction would each be handed to the storage, and the first written would settle only one of them.
+ *   A backlog built with {@link add} owes each transaction once, and a wallet stores the backlog it holds, but what it
+ *   reads back is a trust boundary: a snapshot may have been edited or corrupted. Two entries of one transaction would
+ *   each be handed to the storage, and the first written would settle only one of them.
  * @example
  *   const owed = HistoryBacklog.fromEntries(trait, snapshot.historyBacklog ?? []);
  *
@@ -75,9 +76,9 @@ export const add = <TEntry>(
  * @returns The backlog owing them, at most one entry per transaction hash.
  */
 export const fromEntries = <TEntry>(
-  _trait: HistoryBacklogTrait<TEntry>,
+  trait: HistoryBacklogTrait<TEntry>,
   entries: readonly TEntry[],
-): HistoryBacklog<TEntry> => entries;
+): HistoryBacklog<TEntry> => entries.reduce<HistoryBacklog<TEntry>>((backlog, entry) => add(trait, backlog, entry), []);
 
 /**
  * Drops a written entry from the backlog, unless a later part of its transaction was merged in while it was being

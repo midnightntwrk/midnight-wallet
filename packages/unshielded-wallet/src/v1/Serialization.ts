@@ -71,7 +71,8 @@ export type DefaultSerializationConfiguration = {
 // writes, because that is part of its serialization surface.
 export { V1_SNAPSHOT_FORMAT_VERSION as SNAPSHOT_FORMAT_VERSION } from '../SnapshotFormat.js';
 import { OwedHistoryUpdateSchema, V1_SNAPSHOT_FORMAT_VERSION as SNAPSHOT_FORMAT_VERSION } from '../SnapshotFormat.js';
-import { withHistoryBacklog } from './HistoryDrain.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
+import { historyUpdateTrait, withHistoryBacklog } from './HistoryDrain.js';
 /**
  * How long a booking restored from a snapshot that predates booking expiries is given, measured from the moment the
  * snapshot is loaded. It matches the transaction lifetime the facade hands out by default, so such a booking is bounded
@@ -192,7 +193,7 @@ export const makeDefaultV1SerializationCapability = ({
             snapshot.networkId,
           );
           return SnapshotFormat.withUnknownFields(
-            withHistoryBacklog(restored, snapshot.historyBacklog ?? []),
+            withHistoryBacklog(restored, HistoryBacklog.fromEntries(historyUpdateTrait, snapshot.historyBacklog ?? [])),
             unknownFields,
           );
         }),

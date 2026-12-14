@@ -14,7 +14,8 @@ import { Effect, ParseResult, Either, pipe, Schema } from 'effect';
 import { type WalletError } from './WalletError.js';
 import * as ledger from '@midnightntwrk/ledger-v8';
 import { CoreWallet } from './CoreWallet.js';
-import { withHistoryBacklog } from './HistoryDrain.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
+import { historyChangeTrait, withHistoryBacklog } from './HistoryDrain.js';
 import { HistoryChangeSchema } from '../types/ShieldedWalletTypes.js';
 import { type NetworkId, SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstractions';
 
@@ -167,7 +168,7 @@ export const makeDefaultV1SerializationCapability = (): SerializationCapability<
               SnapshotFormat.withUnknownFields(
                 withHistoryBacklog(
                   snapshot.bookings !== undefined ? { ...wallet, bookings: snapshot.bookings } : wallet,
-                  snapshot.historyBacklog ?? [],
+                  HistoryBacklog.fromEntries(historyChangeTrait, snapshot.historyBacklog ?? []),
                 ),
                 unknownFields,
               ),

@@ -21,7 +21,8 @@ import {
   V1_SNAPSHOT_FORMAT_VERSION,
   upgradeSnapshotV1ToV2,
 } from '../SnapshotFormat.js';
-import { withHistoryBacklog } from './HistoryDrain.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
+import { historyUpdateTrait, withHistoryBacklog } from './HistoryDrain.js';
 // Re-exported because the version this variant writes is part of its serialization surface, as on the V1 twin.
 export { SNAPSHOT_FORMAT_VERSION } from '../SnapshotFormat.js';
 import { type NetworkId, ProtocolVersion, SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -184,7 +185,7 @@ export const makeDefaultV2SerializationCapability = ({
             snapshot.networkId,
           );
           return SnapshotFormat.withUnknownFields(
-            withHistoryBacklog(restored, snapshot.historyBacklog ?? []),
+            withHistoryBacklog(restored, HistoryBacklog.fromEntries(historyUpdateTrait, snapshot.historyBacklog ?? [])),
             unknownFields,
           );
         }),

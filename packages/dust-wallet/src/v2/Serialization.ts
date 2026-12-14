@@ -15,7 +15,8 @@ import { SnapshotFormat, type SyncProgress } from '@midnightntwrk/wallet-sdk-abs
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { OtherWalletError, type WalletError } from './WalletError.js';
 import { CoreWallet } from './CoreWallet.js';
-import { withHistoryBacklog } from './HistoryDrain.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
+import { historyChangeTrait, withHistoryBacklog } from './HistoryDrain.js';
 import {
   FieldElementSchema,
   OffsetSchema,
@@ -171,7 +172,7 @@ export const makeDefaultV2SerializationCapability = (): SerializationCapability<
                     snapshot.networkId,
                     snapshot.syncKind,
                   ),
-                  snapshot.historyBacklog ?? [],
+                  HistoryBacklog.fromEntries(historyChangeTrait, snapshot.historyBacklog ?? []),
                 ),
                 unknownFields,
               ),
