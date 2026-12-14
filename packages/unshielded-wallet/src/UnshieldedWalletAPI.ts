@@ -280,6 +280,20 @@ export type UnshieldedWalletAPI<TSerialized = string> = {
 
   signUnboundTransaction(transaction: AnyTx, signSegment: SignSegment): Promise<UnboundTx>;
 
+  /**
+   * Serializes the wallet's most recent state, to restore it from later.
+   *
+   * @remarks
+   *   The snapshot holds every transaction the wallet has applied but not yet written to its transaction history. A
+   *   wallet restored from it writes them as soon as it is restored, before `start`. A snapshot taken after `stop()`
+   *   may still hold transactions written during the stop; writing them again records nothing twice. Serialize every
+   *   wallet's snapshot before the transaction history, and store the history before the snapshots, or all at once:
+   *   then the stored history holds everything the stored snapshots no longer owe.
+   * @example
+   *   const snapshot = await wallet.serializeState();
+   *
+   * @returns The snapshot.
+   */
   serializeState(): Promise<TSerialized>;
 
   waitForSyncedState(allowedGap?: bigint): Promise<UnshieldedWalletState<TSerialized>>;
@@ -346,5 +360,17 @@ export type UnshieldedWalletAPI<TSerialized = string> = {
 
   getAddress(): Promise<UnshieldedAddress>;
 
+  /**
+   * Stops the wallet. It waits for a transaction history write already handed to the storage, however long that takes;
+   * what it has not written stays owed in its state.
+   *
+   * @remarks
+   *   A `stop()` called while the wallet hands over to the V2 variant may return before a write the V1 variant handed to
+   *   the storage has landed.
+   * @example
+   *   await wallet.stop();
+   *
+   * @returns A promise that resolves once the wallet has stopped.
+   */
   stop(): Promise<void>;
 };

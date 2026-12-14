@@ -15,7 +15,3 @@ the last event the indexer holds — then applied and written in one go; a walle
 ends part-way, fetches it again from the start. A batch is emitted as soon as it holds `batchUpdates.size` events or
 more, and may exceed `size` by the rest of the transaction that filled it, since a transaction is never split. A batch
 ends only between transactions, so a transaction still arriving is held past `batchUpdates.timeout`.
-
-History writes for a batch the variant has applied now run beyond the variant, so a hand-over to the next variant no
-longer cuts them off, and wallet calls go to the next variant at once while they finish. `stop()` gives them a short
-grace to land, then interrupts the rest; a write it interrupts is logged, with its transaction hash.

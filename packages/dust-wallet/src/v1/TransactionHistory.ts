@@ -54,11 +54,11 @@ export type DefaultTransactionHistoryConfiguration = {
   txHistoryStorage: DustHistoryStorage;
   indexerClientConnection: { indexerHttpUrl: string };
   /**
-   * How long after a transaction's details first fail to arrive the wallet keeps asking the indexer for them often (a
-   * second after the first failure, doubling to at most 30 s apart), before asking once a minute. A lookup the indexer
-   * refuses is not asked again until more of the transaction arrives or the wallet starts again. The wallet never gives
-   * up: dust it has not written stays owed, in the state and in every snapshot, until it is written. Default: 10
-   * minutes.
+   * How long after a transaction's details first fail to arrive the wallet keeps asking the indexer for them often
+   * (about a second after the first failure, doubling to at most 30 s apart), before asking about once a minute. A
+   * lookup the indexer refuses, with a 4xx response other than 429 or a GraphQL error, is not asked again until more of
+   * the transaction arrives, the wallet starts again, or it hands over to the V2 variant. The wallet never gives up:
+   * dust it has not written stays owed, in the state and in every snapshot, until it is written. Default: 10 minutes.
    */
   transactionDetailsRetryWindow?: Duration.DurationInput;
 };

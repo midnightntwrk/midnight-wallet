@@ -33,7 +33,10 @@ await txHistoryStorage.gotFinalized({
   finalizedBlock: { hash: 'block-hash', height: 42, timestamp: new Date('2026-04-01T00:00:00.000Z') },
 });
 
-// Save this string wherever the wallet snapshot is saved.
+// Save this string wherever the wallet snapshots are saved, in this order: serialize every wallet's snapshot first and
+// the history after them, then store the history before the snapshots, or all at once. A snapshot owes whatever its
+// wallet has not yet written to the history, and a wallet restored from it writes that again, so in this order the
+// stored history holds everything the stored snapshots no longer owe. Let one save finish before the next begins.
 const savedHistory = await txHistoryStorage.serialize();
 // #endregion persist
 

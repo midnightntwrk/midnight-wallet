@@ -68,7 +68,9 @@ const entryUnknownFieldsOf = (raw: unknown, encoded: unknown): UnknownFields =>
  * input minus its `lifecycle` field, and the storage attaches the appropriate lifecycle.
  *
  * An optional `merge` function controls how an incoming write combines with an existing entry under the same hash.
- * Default is a shallow spread (`{ ...existing, ...incoming }`).
+ * Default is a shallow spread (`{ ...existing, ...incoming }`), which replaces a wallet section written again rather
+ * than combining it, so it does not meet `gotFinalized`'s contract for a wallet's history: pass a merge that combines
+ * sections, such as the facade's `mergeWalletEntries`.
  *
  * Because the merge runs **synchronously** inside the lifecycle methods, the single-threaded nature of JavaScript
  * guarantees atomicity — no external semaphore is needed.
