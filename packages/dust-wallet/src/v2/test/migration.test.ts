@@ -171,6 +171,33 @@ describe('the cross-ledger migration', () => {
     expect(JSON.parse(makeDefaultV2SerializationCapability().serialize(wallet))).toMatchObject(unknownFields);
   });
 
+  it('should carry what the wallet owed its history, so the variant it hands over to writes it', async () => {
+    const owed = [
+      {
+        hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+        protocolVersion: 6,
+        dust: {
+          receivedUtxos: [
+            {
+              initialValue: 100n,
+              owner: PublicKey.fromSecretKey(secretKey()).publicKey,
+              nonce: 11n,
+              seq: 0,
+              ctime: new Date('2026-03-01T12:00:00.000Z'),
+              backingNight: 'bb'.repeat(32),
+              mtIndex: 3n,
+            },
+          ],
+          spentUtxos: [],
+        },
+      },
+    ];
+
+    const wallet = await Effect.runPromise(migration().migrate({ ...previousWallet(), historyBacklog: owed }));
+
+    expect(wallet.historyBacklog).toEqual(owed);
+  });
+
   it('does not invent unknown fields for a wallet that carried none', async () => {
     const wallet = await Effect.runPromise(migration().migrate(previousWallet()));
 

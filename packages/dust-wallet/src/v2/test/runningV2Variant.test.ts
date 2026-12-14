@@ -13,21 +13,27 @@
 import {
   DustLocalState,
   DustSecretKey,
-  type DustStateChanges,
+  DustStateChanges,
   type FinalizedTransaction,
   LedgerParameters,
+  type QualifiedDustOutput,
 } from '@midnightntwrk/ledger-v9';
-import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { InMemoryTransactionHistoryStorage, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
 import {
   Chunk,
+  Clock,
   Context,
   Deferred,
   Duration,
+  Array as EArray,
   Effect,
   Exit,
   Fiber,
   Layer,
+  Option,
   pipe,
+  Random,
   Ref,
   Schedule,
   Scope,
@@ -36,7 +42,7 @@ import {
   TestClock,
   TestContext,
 } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chooseCoin, makeDefaultCoinsAndBalancesCapability } from '../CoinsAndBalances.js';
 import { CoreWallet, PublicKey } from '../CoreWallet.js';
 import { makeDefaultKeysCapability } from '../Keys.js';
@@ -45,7 +51,17 @@ import { RunningV2Variant, syncRetrySchedule } from '../RunningV2Variant.js';
 import { makeDefaultV2SerializationCapability } from '../Serialization.js';
 import { BackgroundRepeat, type ChangesResult, type SyncCapability, type SyncService } from '../Sync.js';
 import { makeDefaultTransactingCapability } from '../Transacting.js';
-import { type TransactionHistoryService } from '../TransactionHistory.js';
+import { drainHistory } from '../HistoryDrain.js';
+import {
+  DustTransactionHistoryEntrySchema,
+  type HistoryChange,
+  makeDefaultTransactionHistoryService,
+  type TransactionDetails,
+  type TransactionHistoryService,
+} from '../TransactionHistory.js';
+import { type DefaultV2Configuration, V2Builder } from '../V2Builder.js';
+import { type BlocklessFinalizedEntryError, TransactionHistoryError } from '../WalletError.js';
+import { type OwedHistoryChange } from '../../SnapshotFormat.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -83,34 +99,6 @@ const syncServiceOf = (batches: readonly FakeSyncUpdate[]): SyncService<CoreWall
 const fakeSyncCapability: SyncCapability<CoreWallet, FakeSyncUpdate, ChangesResult> = {
   applyUpdate: (state, sources) => [state, { changes: sources.map(changeOf), protocolVersion: 1 }],
 };
-
-type FanOutCounters = {
-  inFlight: Ref.Ref<number>;
-  maxInFlight: Ref.Ref<number>;
-  recorded: Ref.Ref<number>;
-};
-
-/**
- * A tx-history service whose `getTransactionDetails` parks on the (test) clock while counting how many lookups are in
- * flight at once. Overlapping sync batches therefore overlap here, which is exactly what the test observes.
- */
-const trackingHistoryService = (counters: FanOutCounters): TransactionHistoryService => ({
-  getTransactionDetails: (hash) =>
-    Effect.gen(function* () {
-      const current = yield* Ref.updateAndGet(counters.inFlight, (n) => n + 1);
-      yield* Ref.update(counters.maxInFlight, (max) => Math.max(max, current));
-      yield* Effect.sleep(Duration.seconds(10));
-      yield* Ref.update(counters.inFlight, (n) => n - 1);
-      return {
-        hash,
-        block: { hash: 'block-hash', height: 1, timestamp: 1_700_000_000 },
-        status: 'SUCCESS' as const,
-        identifiers: [],
-        fees: null,
-      };
-    }),
-  put: () => Ref.update(counters.recorded, (n) => n + 1),
-});
 
 /** A tx-history service that records without parking, for the tests that run on the real clock. */
 const immediateHistoryService = (recorded: Ref.Ref<number>): TransactionHistoryService => ({
@@ -165,57 +153,543 @@ const variantContextOf = (
   };
 };
 
-describe('RunningV2Variant.startSync tx-history fan-out', () => {
-  it('caps in-flight lookups at 8 across overlapping sync batches, and still records every change', async () => {
-    // Two batches of 6: each batch alone is below the fan-out limit of 8, so any excess concurrency can only come
-    // from batches failing to share a single cap.
-    const batches: readonly FakeSyncUpdate[] = [
-      ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'],
-      ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'],
-    ];
+/** A sync update in the history tests: the ledger's changes it carries, which the fake capability reports as they are. */
+type HistoryUpdate = readonly DustStateChanges[];
 
-    const result = await Effect.gen(function* () {
-      const counters: FanOutCounters = {
-        inFlight: yield* Ref.make(0),
-        maxInFlight: yield* Ref.make(0),
-        recorded: yield* Ref.make(0),
-      };
-      const secretKey = DustSecretKey.fromSeed(Buffer.alloc(32, 1));
-      const stateRef = yield* SubscriptionRef.make(
-        CoreWallet.initEmpty(LedgerParameters.initialParameters().dust, secretKey, networkId),
+/** A transaction hash: 64 hex digits, as the ledger expects one. */
+const txHash = (n: number): string => n.toString(16).padStart(64, '0');
+
+const owner = DustSecretKey.fromSeed(Buffer.alloc(32, 1)).publicKey;
+
+/** A dust UTxO worth one unit, in full, as the ledger reports one. */
+const utxoOf = (nonce: bigint, mtIndex = 0n): QualifiedDustOutput => ({
+  initialValue: 1n,
+  owner,
+  nonce,
+  seq: 0,
+  ctime: new Date('2026-03-01T12:00:00.000Z'),
+  backingNight: 'ab'.repeat(32),
+  mtIndex,
+});
+
+/** The changes sync reports for transaction `n`: by default, one UTxO received whose nonce is `n`. */
+const txChanges = (n: number, receivedUtxos: readonly QualifiedDustOutput[] = [utxoOf(BigInt(n))]): DustStateChanges =>
+  new DustStateChanges(txHash(n), [...receivedUtxos], []);
+
+/** A sync update paying each of transactions `ns` one UTxO. */
+const payments = (...ns: readonly number[]): HistoryUpdate => ns.map((n) => txChanges(n));
+
+/** What the wallet owes for `changes`, applied at protocol version 1: every UTxO whole. */
+const owedFor = (changes: DustStateChanges): OwedHistoryChange => ({
+  hash: changes.source,
+  protocolVersion: 1,
+  dust: { receivedUtxos: changes.receivedUtxos, spentUtxos: changes.spentUtxos },
+});
+
+/** The fields of a dust UTxO the stored history section keeps. */
+const asStored = ({ initialValue, nonce, seq, backingNight, mtIndex }: QualifiedDustOutput) => ({
+  initialValue,
+  nonce,
+  seq,
+  backingNight,
+  mtIndex,
+});
+
+/** The section `write` is handed for `changes`, applied at protocol version 1. */
+const writtenFor = (changes: DustStateChanges): HistoryChange => ({
+  hash: changes.source,
+  protocolVersion: 1,
+  dust: { receivedUtxos: changes.receivedUtxos.map(asStored), spentUtxos: changes.spentUtxos.map(asStored) },
+});
+
+// Each update moves the cursor one step, so a state that has applied it can be told from one that has not.
+const historySyncCapability: SyncCapability<CoreWallet, HistoryUpdate, ChangesResult> = {
+  applyUpdate: (state, changes) => [
+    CoreWallet.updateProgress(state, { appliedIndex: state.progress.appliedIndex + 1n }),
+    { changes: [...changes], protocolVersion: 1 },
+  ],
+};
+
+const detailsOf = (hash: string): TransactionDetails => ({
+  hash,
+  block: { hash: 'block-hash', height: 1, timestamp: 1_700_000_000 },
+  status: 'SUCCESS',
+  identifiers: [],
+  fees: null,
+});
+
+/** A history service that answers every lookup and records nothing. */
+const quietHistory: TransactionHistoryService = {
+  getTransactionDetails: (hash) => Effect.succeed(detailsOf(hash)),
+  put: () => Effect.void,
+};
+
+/** One call a history service received, and when. */
+type HistoryCall = Readonly<{
+  kind: 'lookUp' | 'write' | 'put';
+  hash: string;
+  at: number;
+  written?: HistoryChange;
+  handed?: DustStateChanges;
+  metadata?: TransactionDetails;
+  protocolVersion?: number;
+}>;
+
+type HistoryBehaviour = Readonly<{
+  lookUp?: (hash: string) => Effect.Effect<void, TransactionHistoryError | BlocklessFinalizedEntryError>;
+  write?: (change: HistoryChange) => Effect.Effect<void, TransactionHistoryError>;
+}>;
+
+/**
+ * A history service recording each call as it starts, with when on the clock; `behaviour` can hold or fail a lookup or
+ * a write. `withWrite` offers `write`; `putOnly` offers only the deprecated `put`, as a service written before
+ * `write`.
+ */
+const recordingHistory = (behaviour: HistoryBehaviour = {}) =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<readonly HistoryCall[]>([]);
+    const record = (call: Omit<HistoryCall, 'at'>) =>
+      Clock.currentTimeMillis.pipe(Effect.flatMap((at) => Ref.update(calls, EArray.append({ ...call, at }))));
+    const callsOf = (kind: HistoryCall['kind']) =>
+      Ref.get(calls).pipe(Effect.map(EArray.filter((call) => call.kind === kind)));
+    const getTransactionDetails = (hash: string) =>
+      record({ kind: 'lookUp', hash }).pipe(
+        Effect.zipRight(behaviour.lookUp?.(hash) ?? Effect.void),
+        Effect.as(detailsOf(hash)),
       );
-      const scope = yield* Scope.make();
-      const variant = new RunningV2Variant(
-        scope,
-        {
-          stateRef,
-          activationRange: ProtocolVersion.makeRange(
-            ProtocolVersion.MinSupportedVersion,
-            ProtocolVersion.MaxSupportedVersion,
-          ),
-        },
-        variantContextOf(batches, trackingHistoryService(counters)),
-      );
-
-      // Drain the sync stream: both batches apply and fork their tx-history lookups into the variant scope.
-      yield* variant.startSync(null).pipe(Stream.runDrain, Effect.provideService(Scope.Scope, scope));
-      // Let every forked lookup start and park on the clock; none can finish yet (each holds for 10s).
-      yield* TestClock.adjust(Duration.millis(1));
-      const maxInFlight = yield* Ref.get(counters.maxInFlight);
-
-      // Now let the queue drain fully and check nothing was dropped by the cap.
-      yield* TestClock.adjust(Duration.minutes(1));
-      const recorded = yield* Ref.get(counters.recorded);
-
-      yield* Scope.close(scope, Exit.void);
-      return { maxInFlight, recorded };
-    }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
-
-    // The cap must hold globally: 12 pending lookups against a shared limit of 8 saturate it exactly.
-    expect(result.maxInFlight).toBe(8);
-    // The cap only queues work, it never drops it.
-    expect(result.recorded).toBe(12);
+    const put = (changes: DustStateChanges, metadata: TransactionDetails, protocolVersion: number) =>
+      record({ kind: 'put', hash: changes.source, handed: changes, metadata, protocolVersion });
+    const withWrite: TransactionHistoryService = {
+      getTransactionDetails,
+      write: (change, metadata) =>
+        record({ kind: 'write', hash: change.hash, written: change, metadata }).pipe(
+          Effect.zipRight(behaviour.write?.(change) ?? Effect.void),
+        ),
+      put,
+    };
+    const putOnly: TransactionHistoryService = { getTransactionDetails, put };
+    return { withWrite, putOnly, lookUps: callsOf('lookUp'), writes: callsOf('write'), puts: callsOf('put') };
   });
+
+/** A gate a test opens; it opens by itself when the test's scope closes, so a failed assertion cannot hang the test. */
+const gate = () => Effect.acquireRelease(Deferred.make<void>(), (opened) => Deferred.succeed(opened, undefined));
+
+const temporarily = (message: string) =>
+  new TransactionHistoryError({ message, cause: new ServerError({ message: 'HTTP 503: Service Unavailable' }) });
+
+const refusing = (message: string) =>
+  new TransactionHistoryError({ message, cause: new ClientError({ message: 'HTTP 400: Bad Request' }) });
+
+const everyVersion = ProtocolVersion.makeRange(
+  ProtocolVersion.MinSupportedVersion,
+  ProtocolVersion.MaxSupportedVersion,
+);
+
+const emptyWallet = (): CoreWallet =>
+  CoreWallet.initEmpty(
+    LedgerParameters.initialParameters().dust,
+    DustSecretKey.fromSeed(Buffer.alloc(32, 1)),
+    networkId,
+  );
+
+const owedHashes = (wallet: CoreWallet): readonly string[] => (wallet.historyBacklog ?? []).map((owed) => owed.hash);
+
+/** Seconds between consecutive calls. */
+const gapsBetween = (calls: readonly HistoryCall[]): readonly number[] =>
+  EArray.zipWith(EArray.drop(calls, 1), calls, (later, earlier) => (later.at - earlier.at) / 1000);
+
+const letItRun = TestClock.adjust(Duration.zero);
+
+const runTest = <A, E>(program: Effect.Effect<A, E, Scope.Scope>): Promise<A> =>
+  Effect.runPromise(program.pipe(Effect.scoped, Effect.provide(TestContext.TestContext)));
+
+const historyContextOf = (
+  updates: Stream.Stream<HistoryUpdate>,
+  transactionHistoryService: TransactionHistoryService,
+): RunningV2Variant.Context<string, HistoryUpdate, FinalizedTransaction, null> => ({
+  ...variantContextOf([], transactionHistoryService),
+  syncService: {
+    backgroundRepeat: BackgroundRepeat.Once(),
+    updates: () => updates,
+    blockData: syncServiceOf([]).blockData,
+  },
+  syncCapability: historySyncCapability,
+});
+
+/**
+ * A variant syncing `updates`, beside the drainer its builder starts with it, in a scope of its own. `sync` runs every
+ * update. The drainer draws no jitter, so a retry falls exactly on its backoff. A test may close the scope itself;
+ * otherwise it closes when the test ends.
+ */
+const startedVariant = (updates: Stream.Stream<HistoryUpdate>, transactionHistoryService: TransactionHistoryService) =>
+  Effect.gen(function* () {
+    const stateRef = yield* SubscriptionRef.make(emptyWallet());
+    const scope = yield* Scope.make();
+    // Closed without waiting: a write the test still holds in storage is released by the test's gates, which open
+    // after this runs.
+    yield* Effect.addFinalizer(() => Effect.forkDaemon(Scope.close(scope, Exit.void)));
+    const variant = new RunningV2Variant(
+      scope,
+      { stateRef, activationRange: everyVersion },
+      historyContextOf(updates, transactionHistoryService),
+    );
+    yield* Effect.forkIn(
+      drainHistory({ stateRef, transactionHistoryService }).pipe(Effect.withRandom(Random.fixed([0]))),
+      scope,
+    );
+    const sync = variant.startSync(null).pipe(Stream.runDrain, Effect.provideService(Scope.Scope, scope));
+    return { stateRef, scope, sync };
+  });
+
+describe('RunningV2Variant owing its transaction history', () => {
+  it('should owe each transaction in the same state update that applies it, so no state has applied a transaction it neither wrote nor owes', () =>
+    runTest(
+      Effect.gen(function* () {
+        const lookUpsHeld = yield* gate();
+        const history = yield* recordingHistory({ lookUp: () => Deferred.await(lookUpsHeld) });
+        const { stateRef, sync } = yield* startedVariant(Stream.make(payments(1, 2), payments(3)), history.withWrite);
+
+        const observed = yield* Effect.fork(
+          stateRef.changes.pipe(
+            Stream.takeUntil((state) => state.progress.appliedIndex >= 2n),
+            Stream.runCollect,
+          ),
+        );
+        yield* letItRun;
+        yield* sync;
+
+        expect(
+          Chunk.toArray(yield* Fiber.join(observed)).map((state) => [state.progress.appliedIndex, owedHashes(state)]),
+        ).toEqual([
+          [0n, []],
+          [1n, [txHash(1), txHash(2)]],
+          [2n, [txHash(1), txHash(2), txHash(3)]],
+        ]);
+      }),
+    ));
+
+  it('should owe every UTxO whole, owner and creation time included, so a service that only offers put can still be handed it', () =>
+    runTest(
+      Effect.gen(function* () {
+        const lookUpsHeld = yield* gate();
+        const history = yield* recordingHistory({ lookUp: () => Deferred.await(lookUpsHeld) });
+        const changes = new DustStateChanges(txHash(1), [utxoOf(11n, 2n)], [utxoOf(21n, 4n)]);
+        const { stateRef, sync } = yield* startedVariant(Stream.make([changes]), history.withWrite);
+
+        yield* sync;
+
+        expect((yield* SubscriptionRef.get(stateRef)).historyBacklog).toEqual([owedFor(changes)]);
+      }),
+    ));
+
+  it('should write every owed transaction through write alone, as the section the history storage keeps with the transaction’s details, then owe nothing', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingHistory();
+        const update = payments(1, 2);
+        const { stateRef, sync } = yield* startedVariant(Stream.make(update), history.withWrite);
+
+        yield* sync;
+        yield* letItRun;
+
+        expect((yield* history.writes).map(({ written, metadata }) => [written, metadata])).toEqual(
+          update.map((changes) => [writtenFor(changes), detailsOf(changes.source)]),
+        );
+        expect(yield* history.puts).toEqual([]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should hand a service that only offers the deprecated put the ledger’s own changes for every owed transaction, each UTxO whole', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingHistory();
+        const update = payments(1, 2);
+        const { stateRef, sync } = yield* startedVariant(Stream.make(update), history.putOnly);
+
+        yield* sync;
+        yield* letItRun;
+
+        const handed = (yield* history.puts).map(({ handed }) => handed);
+        expect(handed.every((changes) => changes instanceof DustStateChanges)).toBe(true);
+        expect(handed.map((changes) => [changes?.source, changes?.receivedUtxos, changes?.spentUtxos])).toEqual(
+          update.map((changes) => [changes.source, changes.receivedUtxos, []]),
+        );
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should merge a later part of a transaction into what it owes while the earlier part is in storage, and write the merged section once that write lands', () =>
+    runTest(
+      Effect.gen(function* () {
+        const earlier = txChanges(1, [utxoOf(11n, 0n)]);
+        const later = txChanges(1, [utxoOf(12n, 1n)]);
+        const whole = txChanges(1, [utxoOf(11n, 0n), utxoOf(12n, 1n)]);
+        const earlierWriteLands = yield* gate();
+        const laterPartArrives = yield* gate();
+        const history = yield* recordingHistory({
+          write: (change) => (change.dust.receivedUtxos.length === 1 ? Deferred.await(earlierWriteLands) : Effect.void),
+        });
+        const updates = Stream.make([earlier]).pipe(
+          Stream.concat(Stream.fromEffect(Deferred.await(laterPartArrives).pipe(Effect.as([later])))),
+        );
+        const { stateRef, sync } = yield* startedVariant(updates, history.withWrite);
+
+        const syncing = yield* Effect.fork(sync);
+        yield* letItRun;
+        // The premise: the earlier part is in storage when the later part is applied.
+        expect((yield* history.writes).map(({ written }) => written)).toEqual([writtenFor(earlier)]);
+        yield* Deferred.succeed(laterPartArrives, undefined);
+        yield* Fiber.join(syncing);
+
+        expect((yield* SubscriptionRef.get(stateRef)).historyBacklog).toEqual([owedFor(whole)]);
+        yield* Deferred.succeed(earlierWriteLands, undefined);
+        yield* letItRun;
+
+        expect((yield* history.writes).map(({ written }) => written)).toEqual([writtenFor(earlier), writtenFor(whole)]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should look up at most 8 owed transactions at once across overlapping sync batches, and still write every one', () =>
+    runTest(
+      Effect.gen(function* () {
+        // Two batches of 6: each alone is below the limit of 8, so any excess can only come from the batches failing to
+        // share one limit.
+        const inFlight = yield* Ref.make(0);
+        const mostInFlight = yield* Ref.make(0);
+        const history = yield* recordingHistory({
+          lookUp: () =>
+            Ref.updateAndGet(inFlight, (n) => n + 1).pipe(
+              Effect.flatMap((now) => Ref.update(mostInFlight, (most) => Math.max(most, now))),
+              Effect.zipRight(Effect.sleep(Duration.seconds(10))),
+              Effect.zipRight(Ref.update(inFlight, (n) => n - 1)),
+            ),
+        });
+        const batches = [EArray.makeBy(6, (i) => i + 1), EArray.makeBy(6, (i) => i + 11)];
+        const { stateRef, sync } = yield* startedVariant(
+          Stream.make(payments(...batches[0]), payments(...batches[1])),
+          history.withWrite,
+        );
+
+        yield* sync;
+        yield* TestClock.adjust(Duration.millis(1));
+        const mostAtFirst = yield* Ref.get(mostInFlight);
+        yield* TestClock.adjust(Duration.minutes(1));
+
+        expect(mostAtFirst).toBe(8);
+        expect((yield* history.writes).map(({ hash }) => hash).toSorted()).toEqual(
+          batches.flat().map(txHash).toSorted(),
+        );
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should cut every lookup when the variant closes, and leave each transaction owed in its state', () =>
+    runTest(
+      Effect.gen(function* () {
+        const cut = yield* Ref.make(0);
+        const history = yield* recordingHistory({
+          lookUp: () => Effect.never.pipe(Effect.onInterrupt(() => Ref.update(cut, (n) => n + 1))),
+        });
+        const { stateRef, scope, sync } = yield* startedVariant(Stream.make(payments(1, 2)), history.withWrite);
+
+        yield* sync;
+        yield* letItRun;
+        yield* Scope.close(scope, Exit.void);
+
+        expect(yield* Ref.get(cut)).toBe(2);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([txHash(1), txHash(2)]);
+      }),
+    ));
+
+  it('should wait for a write already in storage when the variant closes, and owe nothing for that transaction once closed', () =>
+    runTest(
+      Effect.gen(function* () {
+        const storageAnswers = yield* gate();
+        const history = yield* recordingHistory({ write: () => Deferred.await(storageAnswers) });
+        const { stateRef, scope, sync } = yield* startedVariant(Stream.make(payments(1)), history.withWrite);
+
+        yield* sync;
+        yield* letItRun;
+        const closing = yield* Effect.fork(Scope.close(scope, Exit.void));
+        yield* letItRun;
+        const closedBeforeTheWriteEnded = Option.isSome(yield* Fiber.poll(closing));
+        yield* Deferred.succeed(storageAnswers, undefined);
+        yield* Fiber.join(closing);
+
+        expect((yield* history.writes).map(({ hash }) => hash)).toEqual([txHash(1)]);
+        expect(closedBeforeTheWriteEnded).toBe(false);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should leave a transaction whose lookup is refused owed, without looking it up again', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingHistory({ lookUp: (hash) => Effect.fail(refusing(hash)) });
+        const { stateRef, sync } = yield* startedVariant(Stream.make(payments(1)), history.withWrite);
+
+        yield* sync;
+        yield* TestClock.adjust(Duration.minutes(30));
+
+        expect(yield* history.lookUps).toHaveLength(1);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([txHash(1)]);
+      }),
+    ));
+
+  it('should look a transaction up again a second after a temporary failure, and owe nothing once that lookup succeeds', () =>
+    runTest(
+      Effect.gen(function* () {
+        const failedOnce = yield* Ref.make(false);
+        const history = yield* recordingHistory({
+          lookUp: (hash) =>
+            Ref.getAndSet(failedOnce, true).pipe(
+              Effect.flatMap((already) => (already ? Effect.void : Effect.fail(temporarily(hash)))),
+            ),
+        });
+        const { stateRef, sync } = yield* startedVariant(Stream.make(payments(1)), history.withWrite);
+
+        yield* sync;
+        yield* TestClock.adjust(Duration.seconds(1));
+
+        expect((yield* history.lookUps).map(({ at }) => at)).toEqual([0, 1000]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should write a transaction again a second after its write fails, even when the failure says a request was refused, because only a lookup can be refused', () =>
+    runTest(
+      Effect.gen(function* () {
+        const failedOnce = yield* Ref.make(false);
+        const history = yield* recordingHistory({
+          write: (change) =>
+            Ref.getAndSet(failedOnce, true).pipe(
+              Effect.flatMap((already) => (already ? Effect.void : Effect.fail(refusing(change.hash)))),
+            ),
+        });
+        const { stateRef, sync } = yield* startedVariant(Stream.make(payments(1)), history.withWrite);
+
+        yield* sync;
+        yield* TestClock.adjust(Duration.seconds(1));
+
+        expect((yield* history.writes).map(({ at }) => at)).toEqual([0, 1000]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+});
+
+describe('the V2 variant as its builder starts it', () => {
+  const configuration: DefaultV2Configuration = {
+    networkId,
+    costParameters: { feeBlocksMargin: 5 },
+    indexerClientConnection: { indexerHttpUrl: 'http://unused:0' },
+    txHistoryStorage: new InMemoryTransactionHistoryStorage(DustTransactionHistoryEntrySchema),
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Starts a variant built with `transactionHistoryService` on `initial`, without starting its sync. */
+  const startBuilt = (
+    transactionHistoryService: TransactionHistoryService,
+    initial: CoreWallet,
+    extra: Partial<DefaultV2Configuration> = {},
+  ) =>
+    Effect.gen(function* () {
+      const stateRef = yield* SubscriptionRef.make(initial);
+      const variant = new V2Builder()
+        .withDefaults()
+        .withTransactionHistory(() => transactionHistoryService)
+        .build({ ...configuration, ...extra });
+      yield* variant.start({ stateRef, activationRange: everyVersion }).pipe(Effect.withRandom(Random.fixed([0])));
+      return stateRef;
+    });
+
+  const owing = (...ns: readonly number[]): CoreWallet => ({
+    ...emptyWallet(),
+    historyBacklog: ns.map((n) => owedFor(txChanges(n))),
+  });
+
+  it('should hand a service that only offers the deprecated put what a restored state owes, each UTxO whole, with the protocol version it was applied at', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingHistory();
+        const [received, spent] = [utxoOf(11n, 2n), utxoOf(21n, 4n)];
+        const owed: OwedHistoryChange = {
+          hash: txHash(1),
+          protocolVersion: 7,
+          dust: { receivedUtxos: [received], spentUtxos: [spent] },
+        };
+        const stateRef = yield* startBuilt(history.putOnly, { ...emptyWallet(), historyBacklog: [owed] });
+
+        yield* letItRun;
+
+        expect(
+          (yield* history.puts).map(({ handed, metadata, protocolVersion }) => [
+            handed?.source,
+            handed?.receivedUtxos,
+            handed?.spentUtxos,
+            metadata,
+            protocolVersion,
+          ]),
+        ).toEqual([[txHash(1), [received], [spent], detailsOf(txHash(1)), 7]]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should write what a restored state owes as soon as the variant starts, before its sync is started', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingHistory();
+        const stateRef = yield* startBuilt(history.withWrite, owing(1));
+
+        yield* letItRun;
+
+        expect((yield* history.writes).map(({ written }) => written)).toEqual([writtenFor(txChanges(1))]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should look a transaction up once a minute from the transactionDetailsRetryWindow its configuration sets', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingHistory({ lookUp: (hash) => Effect.fail(temporarily(hash)) });
+        yield* startBuilt(history.withWrite, owing(1), { transactionDetailsRetryWindow: Duration.minutes(2) });
+
+        yield* TestClock.adjust(Duration.seconds(240));
+
+        expect(gapsBetween(yield* history.lookUps)).toEqual([1, 2, 4, 8, 16, 30, 30, 30, 60]);
+      }),
+    ));
+
+  it('should, against an indexer answering 503, wait at most 30 s between lookups for ten minutes after the first failure, then look up once a minute, each lookup being 4 requests', () =>
+    runTest(
+      Effect.gen(function* () {
+        const fetchStub = vi.fn(() =>
+          Promise.resolve(new Response(null, { status: 503, statusText: 'Service Unavailable' })),
+        );
+        vi.stubGlobal('fetch', fetchStub);
+        const lookUps = yield* Ref.make<readonly HistoryCall[]>([]);
+        const builtIn = makeDefaultTransactionHistoryService(configuration, () => undefined);
+        const timed: TransactionHistoryService = {
+          ...builtIn,
+          getTransactionDetails: (hash) =>
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((at) => Ref.update(lookUps, EArray.append({ kind: 'lookUp' as const, hash, at }))),
+              Effect.zipRight(builtIn.getTransactionDetails(hash)),
+            ),
+        };
+        yield* startBuilt(timed, owing(1));
+
+        yield* TestClock.adjust(Duration.seconds(721));
+
+        const seen = yield* Ref.get(lookUps);
+        expect(gapsBetween(seen)).toEqual([1, 2, 4, 8, 16, ...EArray.replicate(30, 19), 60, 60]);
+        expect(fetchStub).toHaveBeenCalledTimes(4 * seen.length);
+      }),
+    ));
 });
 
 describe('RunningV2Variant sync serialization', () => {
@@ -281,11 +755,12 @@ describe('RunningV2Variant sync serialization', () => {
       yield* Fiber.join(first);
       yield* Scope.close(scope, Exit.void);
 
-      return { subscriptionsDuringFirst, recorded: yield* Ref.get(recorded) };
+      return { subscriptionsDuringFirst, owed: owedHashes(yield* SubscriptionRef.get(stateRef)) };
     }).pipe(Effect.runPromise);
 
     expect(result.subscriptionsDuringFirst).toBe(1);
-    expect(result.recorded).toBe(1);
+    // Only the first stream's one update was applied: the state owes its transaction and nothing of the second's.
+    expect(result.owed).toEqual(['a1']);
   });
 
   it('releases the lock when the stream ends, so a one-shot sync can be run again', async () => {
@@ -383,18 +858,7 @@ describe('RunningV2Variant.state protocol version signalling', () => {
     Effect.gen(function* () {
       const stateRef = yield* SubscriptionRef.make(initialState);
       const scope = yield* Scope.make();
-      const variant = new RunningV2Variant(
-        scope,
-        { stateRef, activationRange },
-        variantContextOf(
-          [],
-          trackingHistoryService({
-            inFlight: yield* Ref.make(0),
-            maxInFlight: yield* Ref.make(0),
-            recorded: yield* Ref.make(0),
-          }),
-        ),
-      );
+      const variant = new RunningV2Variant(scope, { stateRef, activationRange }, variantContextOf([], quietHistory));
 
       const collector = yield* Effect.fork(
         variant.state.pipe(Stream.interruptAfter(Duration.millis(300)), Stream.runCollect),

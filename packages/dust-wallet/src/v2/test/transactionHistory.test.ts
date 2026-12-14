@@ -15,8 +15,11 @@ import {
   type TransactionHistoryStorage,
 } from '@midnightntwrk/wallet-sdk-abstractions';
 import { TransactionHistoryDetail, type TransactionHistoryDetailQuery } from '@midnightntwrk/wallet-sdk-indexer-client';
-import { ClientError } from '@midnightntwrk/wallet-sdk-utilities/networking';
-import { Cause, Clock, Duration, Effect, Exit, Fiber, Option, Ref, TestClock, TestContext } from 'effect';
+import * as ledger from '@midnightntwrk/ledger-v9';
+import { ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
+import { Cause, Duration, Effect, Exit, Fiber, Option, Ref, TestClock, TestContext } from 'effect';
+import { afterEach, vi } from 'vitest';
+import { isRefusal } from '../HistoryDrain.js';
 import { describe, expect, it } from 'vitest';
 import {
   makeDefaultTransactionHistoryService,
@@ -47,44 +50,34 @@ const populatedResponse: TransactionHistoryDetailQuery = {
 const config: DefaultTransactionHistoryConfiguration = {
   txHistoryStorage: new InMemoryTransactionHistoryStorage(DustTransactionHistoryEntrySchema),
   indexerClientConnection: { indexerHttpUrl: 'http://localhost:9999/graphql' },
-  // Keep the retry window short so the TestClock only has to advance a few seconds; the behaviour under test
-  // (retry-then-succeed vs. exhaust-then-typed-fail) is independent of the production default (2 minutes).
-  transactionDetailsRetryWindow: Duration.seconds(5),
 };
 
 /**
- * Fork the effect, fast-forward the TestClock past the whole retry window, then await the result. Retries in
- * `getTransactionDetails` sleep on the (test) clock, so advancing it releases each attempt without real waiting.
+ * Fork the effect, fast-forward the TestClock three minutes, then take its result: anything the lookup scheduled on the
+ * clock, such as a retry, has had its chance to run, a two-minute retry window included. A lookup still running by then
+ * is a defect, so a test sees it fail instead of waiting on it.
  */
 const runToExit = <A, E>(
   effect: Effect.Effect<A, E>,
-  adjustBy: Duration.DurationInput = Duration.seconds(60),
+  adjustBy: Duration.DurationInput = Duration.minutes(3),
 ): Promise<Exit.Exit<A, E>> =>
   Effect.gen(function* () {
     const fiber = yield* Effect.fork(effect);
     yield* TestClock.adjust(adjustBy);
-    return yield* Fiber.await(fiber);
+    const result = yield* Fiber.poll(fiber);
+    yield* Fiber.interrupt(fiber);
+    return Option.getOrElse(result, () => Exit.die(`still running ${Duration.format(adjustBy)} later`));
   }).pipe(Effect.provide(TestContext.TestContext), Effect.runPromise);
 
-describe('makeDefaultTransactionHistoryService.getTransactionDetails (dust)', () => {
-  it('retries an empty indexer response and eventually returns the populated details', async () => {
+describe('makeDefaultTransactionHistoryService.getTransactionDetails', () => {
+  it('should return the details of a transaction the indexer has indexed', async () => {
     const service = makeDefaultTransactionHistoryService(config, () => undefined);
 
-    const program = Effect.gen(function* () {
-      // First call: the indexer has delivered the WS event but not yet ingested the tx over HTTP.
-      // Second call: the tx is now indexed.
-      const callCount = yield* Ref.make(0);
-      const fakeQuery = () =>
-        Ref.getAndUpdate(callCount, (n) => n + 1).pipe(
-          Effect.map((n) => (n === 0 ? emptyResponse : populatedResponse)),
-        );
-
-      return yield* service
+    const exit = await runToExit(
+      service
         .getTransactionDetails(hash)
-        .pipe(Effect.provideService(TransactionHistoryDetail.tag, fakeQuery));
-    });
-
-    const exit = await runToExit(program);
+        .pipe(Effect.provideService(TransactionHistoryDetail.tag, () => Effect.succeed(populatedResponse))),
+    );
 
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {
@@ -96,66 +89,26 @@ describe('makeDefaultTransactionHistoryService.getTransactionDetails (dust)', ()
     }
   });
 
-  it('fails fast on errors other than the not-yet-indexed case, instead of retrying through the window', async () => {
+  it('should ask the indexer once per call, and fail as temporary while it has not indexed the transaction, because the wallet retries owed entries itself', async () => {
     const service = makeDefaultTransactionHistoryService(config, () => undefined);
-    // A permanent failure (bad URL, 4xx, schema mismatch): waiting cannot turn it into a success, so the
-    // retry-for-indexer-lag schedule must not engage for it.
-    const clientError = new ClientError({ message: 'HTTP 400: Bad Request' });
 
-    const program = Effect.gen(function* () {
-      const callCount = yield* Ref.make(0);
-      const fakeQuery = () => Ref.update(callCount, (n) => n + 1).pipe(Effect.andThen(Effect.fail(clientError)));
-      const exit = yield* service
-        .getTransactionDetails(hash)
-        .pipe(Effect.provideService(TransactionHistoryDetail.tag, fakeQuery), Effect.exit);
-      const calls = yield* Ref.get(callCount);
-      return { exit, calls };
-    });
-
-    const result = await runToExit(program);
+    const result = await runToExit(
+      Effect.gen(function* () {
+        const queries = yield* Ref.make(0);
+        const emptyEachTime = () => Ref.update(queries, (n) => n + 1).pipe(Effect.as(emptyResponse));
+        const exit = yield* service
+          .getTransactionDetails(hash)
+          .pipe(Effect.provideService(TransactionHistoryDetail.tag, emptyEachTime), Effect.exit);
+        return { exit, queries: yield* Ref.get(queries) };
+      }),
+    );
 
     expect(Exit.isSuccess(result)).toBe(true);
     if (Exit.isSuccess(result)) {
-      const { exit, calls } = result.value;
-      // Exactly one query: a failure that can never succeed must not burn the retry window
-      // (holding a fan-out slot for its full duration) before surfacing.
-      expect(calls).toBe(1);
-      expect(Exit.isFailure(exit)).toBe(true);
-      if (Exit.isFailure(exit)) {
-        const failure = Cause.failureOption(exit.cause);
-        expect(Option.isSome(failure)).toBe(true);
-        if (Option.isSome(failure)) {
-          expect(failure.value).toBeInstanceOf(TransactionHistoryError);
-          expect(failure.value.cause).toBe(clientError);
-        }
-      }
-    }
-  });
-
-  it('keeps probing at most ~10s apart late in the window, so a late indexer recovery is seen promptly', async () => {
-    // With uncapped exponential doubling the probes land at ~1, 3, 7, 15, 31, 63, 127s: an indexer recovering at
-    // t=70s would not be queried again until ~127s (>=101s with jitter) — a minute-long dead gap, overshooting the
-    // window. With the delay capped at 10s, the probe after the last pre-recovery one arrives within one capped,
-    // jittered delay: no later than 70s + 10s * 1.2.
-    const recoveryMillis = 70_000;
-    const service = makeDefaultTransactionHistoryService(
-      { ...config, transactionDetailsRetryWindow: Duration.minutes(2) },
-      () => undefined,
-    );
-
-    const program = Effect.gen(function* () {
-      const fakeQuery = () =>
-        Effect.map(Clock.currentTimeMillis, (now) => (now >= recoveryMillis ? populatedResponse : emptyResponse));
-      yield* service.getTransactionDetails(hash).pipe(Effect.provideService(TransactionHistoryDetail.tag, fakeQuery));
-      return yield* Clock.currentTimeMillis;
-    });
-
-    const exit = await runToExit(program, Duration.minutes(5));
-
-    expect(Exit.isSuccess(exit)).toBe(true);
-    if (Exit.isSuccess(exit)) {
-      expect(exit.value).toBeGreaterThanOrEqual(recoveryMillis);
-      expect(exit.value).toBeLessThanOrEqual(recoveryMillis + 12_000);
+      const failure = failureOf(result.value.exit);
+      expect(result.value.queries).toBe(1);
+      expect(failure).toBeInstanceOf(TransactionHistoryError);
+      expect(failure !== undefined && isRefusal(failure)).toBe(false);
     }
   });
 
@@ -228,7 +181,65 @@ const failureOf = <A, E>(exit: Exit.Exit<A, E>): E | undefined =>
 const failureMessageOf = <A>(exit: Exit.Exit<A, { readonly message: string }>): string | undefined =>
   failureOf(exit)?.message;
 
-describe('makeSimulatorTransactionHistoryService.getTransactionDetails (dust)', () => {
+describe('makeDefaultTransactionHistoryService.getTransactionDetails against the indexer over HTTP', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Answers every request with `status`, counting the requests. */
+  const indexerAnswering = (status: number, statusText: string) => {
+    const fetchStub = vi.fn(() => Promise.resolve(new Response(null, { status, statusText })));
+    vi.stubGlobal('fetch', fetchStub);
+    return fetchStub;
+  };
+
+  const lookUpOverHttp = () =>
+    Effect.runPromiseExit(makeDefaultTransactionHistoryService(config, () => undefined).getTransactionDetails(hash));
+
+  it.each([
+    { status: 503, statusText: 'Service Unavailable', requests: 4 },
+    { status: 429, statusText: 'Too Many Requests', requests: 1 },
+  ])(
+    'should fail a $status as temporary after $requests request(s), because the indexer may answer later',
+    async ({ status, statusText, requests }) => {
+      const fetchStub = indexerAnswering(status, statusText);
+
+      const failure = failureOf(await lookUpOverHttp());
+
+      expect(fetchStub).toHaveBeenCalledTimes(requests);
+      expect(failure).toBeInstanceOf(TransactionHistoryError);
+      expect(failure?.cause).toBeInstanceOf(ServerError);
+      expect(failure !== undefined && isRefusal(failure)).toBe(false);
+    },
+  );
+
+  it.each([
+    { status: 400, statusText: 'Bad Request' },
+    { status: 404, statusText: 'Not Found' },
+  ])(
+    'should fail a $status as refused after one request, because sending it again cannot succeed',
+    async ({ status, statusText }) => {
+      const fetchStub = indexerAnswering(status, statusText);
+
+      const failure = failureOf(await lookUpOverHttp());
+
+      expect(fetchStub).toHaveBeenCalledTimes(1);
+      expect(failure).toBeInstanceOf(TransactionHistoryError);
+      expect(failure?.cause).toBeInstanceOf(ClientError);
+      expect(failure !== undefined && isRefusal(failure)).toBe(true);
+    },
+  );
+});
+
+describe('makeSimulatorTransactionHistoryService.getTransactionDetails', () => {
+  it('should count a blockless finalized entry as refused and a missing one as temporary, because only the second can appear later', async () => {
+    const missing = failureOf(await simulatorDetails(undefined));
+    const blockless = failureOf(await simulatorDetails(blocklessFinalizedEntry));
+
+    expect(missing !== undefined && isRefusal(missing)).toBe(false);
+    expect(blockless !== undefined && isRefusal(blockless)).toBe(true);
+  });
+
   it('reports a blockless finalized entry differently from a missing one', async () => {
     const missing = failureMessageOf(await simulatorDetails(undefined));
     const blockless = failureMessageOf(await simulatorDetails(blocklessFinalizedEntry));
@@ -255,4 +266,88 @@ describe('makeSimulatorTransactionHistoryService.getTransactionDetails (dust)', 
       expect(exit.value.hash).toBe(hash);
     }
   });
+});
+
+describe('writing a section through write rather than the deprecated put', () => {
+  const owner = ledger.DustSecretKey.fromSeed(Buffer.alloc(32, 1)).publicKey;
+  const utxo = (nonce: bigint, initialValue: bigint, mtIndex: bigint): ledger.QualifiedDustOutput => ({
+    initialValue,
+    owner,
+    nonce,
+    seq: 2,
+    ctime: new Date('2026-03-01T12:00:00.000Z'),
+    backingNight: 'ab'.repeat(32),
+    mtIndex,
+  });
+  const asStored = ({ initialValue, nonce, seq, backingNight, mtIndex }: ledger.QualifiedDustOutput) => ({
+    initialValue,
+    nonce,
+    seq,
+    backingNight,
+    mtIndex,
+  });
+  const received = utxo(11n, 100n, 3n);
+  const spent = utxo(12n, 40n, 1n);
+  const metadata = {
+    hash,
+    block: { hash: 'block-hash', height: 42, timestamp: 1_700_000_000 },
+    status: 'SUCCESS' as const,
+    identifiers: ['identifier-1'],
+    fees: 1234n,
+  };
+
+  const recordedBy = async (
+    makeService: typeof makeDefaultTransactionHistoryService,
+    record: (service: ReturnType<typeof makeDefaultTransactionHistoryService>) => Effect.Effect<void, unknown>,
+  ) => {
+    const txHistoryStorage = new InMemoryTransactionHistoryStorage(DustTransactionHistoryEntrySchema);
+    await Effect.runPromise(record(makeService({ ...config, txHistoryStorage }, () => undefined)));
+    return txHistoryStorage.getAll();
+  };
+
+  /** The entry the storage holds once the section is recorded; the simulator also stamps the block's time. */
+  const recorded = (extra: Readonly<Record<string, unknown>>) => ({
+    hash,
+    protocolVersion: 9,
+    status: 'SUCCESS',
+    identifiers: ['identifier-1'],
+    fees: 1234n,
+    dust: { receivedUtxos: [asStored(received)], spentUtxos: [asStored(spent)] },
+    ...extra,
+    lifecycle: {
+      status: 'finalized',
+      finalizedBlock: { hash: 'block-hash', height: 42, timestamp: new Date(1_700_000_000) },
+    },
+  });
+
+  it.each([
+    { name: 'default', makeService: makeDefaultTransactionHistoryService, extra: {} },
+    {
+      name: 'simulator',
+      makeService: makeSimulatorTransactionHistoryService,
+      extra: { timestamp: new Date(1_700_000_000) },
+    },
+  ])(
+    'should record through write exactly what put records for the same section, with the $name service',
+    async ({ makeService, extra }) => {
+      const throughPut = await recordedBy(makeService, (service) =>
+        service.put(new ledger.DustStateChanges(hash, [received], [spent]), metadata, 9),
+      );
+      const throughWrite = await recordedBy(makeService, (service) =>
+        service.write === undefined
+          ? Effect.void
+          : service.write(
+              {
+                hash,
+                protocolVersion: 9,
+                dust: { receivedUtxos: [asStored(received)], spentUtxos: [asStored(spent)] },
+              },
+              metadata,
+            ),
+      );
+
+      expect(throughPut).toEqual([recorded(extra)]);
+      expect(throughWrite).toEqual(throughPut);
+    },
+  );
 });

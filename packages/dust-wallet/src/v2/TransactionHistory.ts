@@ -21,9 +21,12 @@ import {
   type DustSectionSchema,
   type DustHistoryStorage,
   type DustTransactionHistoryEntry,
+  type HistoryChange,
 } from '../types/DustWalletTypes.js';
 
 export {
+  HistoryChangeSchema,
+  type HistoryChange,
   DustSectionSchema,
   DustTransactionHistoryEntrySchema,
   DustUtxoInfoSchema,
@@ -75,6 +78,7 @@ export type TransactionDetails = {
 };
 
 export type TransactionHistoryService = {
+  write?(change: HistoryChange, metadata: TransactionDetails): Effect.Effect<void, TransactionHistoryError>;
   put(
     changes: ledger.DustStateChanges,
     metadata: TransactionDetails,
@@ -133,6 +137,7 @@ export const makeDefaultTransactionHistoryService = (
   const retryWindow = config.transactionDetailsRetryWindow ?? Duration.minutes(2);
 
   return {
+    write: (): Effect.Effect<void, TransactionHistoryError> => Effect.void,
     put: (
       changes: ledger.DustStateChanges,
       metadata: TransactionDetails,
@@ -211,6 +216,7 @@ export const makeSimulatorTransactionHistoryService = (
   const txHistoryStorage = config.txHistoryStorage;
 
   return {
+    write: (): Effect.Effect<void, TransactionHistoryError> => Effect.void,
     put: (
       changes: ledger.DustStateChanges,
       metadata: TransactionDetails,

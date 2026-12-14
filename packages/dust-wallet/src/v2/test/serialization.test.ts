@@ -368,3 +368,82 @@ describe('V2 dust snapshot field bounds', () => {
     expect(restored.networkId).toBe('my-custom-network');
   });
 });
+
+describe('V2 dust snapshot carrying what the wallet owes its transaction history', () => {
+  const capability = makeDefaultV2SerializationCapability();
+  const secretKey = DustSecretKey.fromSeed(Buffer.from(seedHex, 'hex'));
+  const emptyWallet = () => CoreWallet.initEmpty(dustParameters, secretKey, networkId);
+  const owedUtxo = (nonce: bigint, initialValue: bigint, mtIndex: bigint): QualifiedDustOutput => ({
+    initialValue,
+    owner: secretKey.publicKey,
+    nonce,
+    seq: 3,
+    ctime: new Date('2026-03-01T12:00:00.123Z'),
+    backingNight: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    mtIndex,
+  });
+  /** Two transactions the wallet has applied and not yet written to its history. */
+  const owedHistory = [
+    {
+      hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+      protocolVersion: 9,
+      dust: { receivedUtxos: [owedUtxo(11n, 100n, 3n)], spentUtxos: [] },
+    },
+    {
+      hash: '9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7',
+      protocolVersion: 9,
+      dust: { receivedUtxos: [], spentUtxos: [owedUtxo(12n, 2n ** 70n, 0n)] },
+    },
+  ];
+  const serializedOwing = () =>
+    JSON.parse(capability.serialize({ ...emptyWallet(), historyBacklog: owedHistory })) as Record<string, unknown>;
+
+  it('should restore everything the wallet owes, each UTxO whole with its owner and creation time, so a restart writes what the wallet had not written', () => {
+    const restored = pipe(
+      capability.deserialize(null, capability.serialize({ ...emptyWallet(), historyBacklog: owedHistory })),
+      EitherOps.getOrThrowLeft,
+    );
+
+    expect(restored.historyBacklog).toEqual(owedHistory);
+  });
+
+  it('should write no field for a wallet that owes nothing, so its snapshot keeps the bytes it had', () => {
+    const rewritten = JSON.parse(capability.serialize({ ...emptyWallet(), historyBacklog: [] })) as Record<
+      string,
+      unknown
+    >;
+
+    expect('historyBacklog' in rewritten).toBe(false);
+    expect(capability.serialize({ ...emptyWallet(), historyBacklog: [] })).toEqual(capability.serialize(emptyWallet()));
+  });
+
+  it('should read a snapshot without the field as a wallet that owes nothing', () => {
+    const restored = pipe(capability.deserialize(null, capability.serialize(emptyWallet())), EitherOps.getOrThrowLeft);
+
+    expect(restored.historyBacklog ?? []).toEqual([]);
+  });
+
+  it('should carry a field from a later release beside what the wallet owes, and keep it once the wallet owes nothing', () => {
+    const fromALaterRelease = { fieldFromALaterRelease: { kept: ['exactly', 'as', 'written'] } };
+    const restored = pipe(
+      capability.deserialize(null, JSON.stringify({ ...serializedOwing(), ...fromALaterRelease })),
+      EitherOps.getOrThrowLeft,
+    );
+    const rewritten = JSON.parse(capability.serialize(restored)) as Record<string, unknown>;
+    const owingNothing = JSON.parse(capability.serialize({ ...restored, historyBacklog: [] })) as Record<
+      string,
+      unknown
+    >;
+
+    expect(restored.historyBacklog).toEqual(owedHistory);
+    expect(rewritten).toMatchObject(fromALaterRelease);
+    expect(owingNothing).toMatchObject(fromALaterRelease);
+    expect('historyBacklog' in owingNothing).toBe(false);
+  });
+
+  it('should refuse a snapshot whose owed history is malformed, rather than drop what it owes', () => {
+    const malformed = JSON.stringify({ ...serializedOwing(), historyBacklog: [{ hash: 42 }] });
+
+    expect(Either.isLeft(capability.deserialize(null, malformed))).toBe(true);
+  });
+});

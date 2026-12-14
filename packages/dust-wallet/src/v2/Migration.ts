@@ -16,6 +16,7 @@ import { Effect } from 'effect';
 import { CoreWallet } from './CoreWallet.js';
 import { type NetworkId } from './types/ledger.js';
 import { type WalletError } from './WalletError.js';
+import { type OwedHistoryChange } from '../SnapshotFormat.js';
 
 /**
  * How this variant produces its first state from whatever came before it.
@@ -99,6 +100,8 @@ export type PreviousLedgerWallet = Readonly<{
   networkId: string;
   protocolVersion: bigint;
   progress: SyncProgress.SyncProgressData;
+  /** The dust the previous wallet owed its transaction history, when it owed any. */
+  historyBacklog?: readonly OwedHistoryChange[];
   /** The snapshot fields the previous wallet was restored with and did not declare, when it carried any. */
   unknownFields?: SnapshotFormat.UnknownFields;
 }>;

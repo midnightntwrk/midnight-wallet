@@ -103,6 +103,27 @@ export const PendingDustSchema = Schema.Struct({
 });
 
 /**
+ * One transaction's dust, as the wallet owes it to its transaction history until it is written: every UTxO the
+ * transaction gave or took, whole, as the ledger reported it, so a history service that only offers the deprecated
+ * `put` is handed what it always was. The section `write` records keeps fewer of their fields.
+ *
+ * @remarks
+ *   Plain data, held to the bounds the ledger accepts, so that the wallet can keep it in its snapshot and carry it across
+ *   the v9 hand-over.
+ */
+export const OwedHistoryChangeSchema = Schema.Struct({
+  hash: Schema.String,
+  protocolVersion: Schema.Number,
+  dust: Schema.Struct({
+    receivedUtxos: Schema.Array(PendingDustSchema.fields.coin),
+    spentUtxos: Schema.Array(PendingDustSchema.fields.coin),
+  }),
+});
+
+/** One transaction's dust the wallet owes its transaction history. See {@link OwedHistoryChangeSchema}. */
+export type OwedHistoryChange = Schema.Schema.Type<typeof OwedHistoryChangeSchema>;
+
+/**
  * A snapshot's `protocolVersion`: from `MinSupportedVersion` up to, but not including, `MaxSupportedVersion`, which is
  * the exclusive end of every variant's range, so a wallet restored at it would have no variant to run it.
  */

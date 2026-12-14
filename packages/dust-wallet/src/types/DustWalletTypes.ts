@@ -231,6 +231,22 @@ export const mergeDustSections = (existing: DustSection, incoming: DustSection):
 });
 
 /**
+ * One transaction's dust section, as a history service's `write` records it.
+ *
+ * @remarks
+ *   Plain data, with no ledger types in it. `dust` is the section the wallet writes under `hash`, exactly as
+ *   `gotFinalized` records it.
+ */
+export const HistoryChangeSchema = Schema.Struct({
+  hash: Schema.String,
+  protocolVersion: Schema.Number,
+  dust: DustSectionSchema,
+});
+
+/** One transaction's dust section, as a history service's `write` records it. See {@link HistoryChangeSchema}. */
+export type HistoryChange = Schema.Schema.Type<typeof HistoryChangeSchema>;
+
+/**
  * Dust entry schema. Extends the common entry shape with an optional `dust` section. Tightening — required `dust` plus
  * required `protocolVersion`/`status`/`fees` — happens at the writer-input type, not on the stored shape.
  */
