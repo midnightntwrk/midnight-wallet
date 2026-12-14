@@ -456,12 +456,18 @@ const walletOverTheChain = (
 const eachRecordedOnce = (hashes: readonly string[]) =>
   hashes.toSorted((a, b) => a.localeCompare(b)).map((hash) => [hash, 1] as const);
 
-/** What `ref` holds once `until` holds of it, or after two seconds, whichever comes first. */
-const eventually = <A>(ref: Ref.Ref<A>, until: (value: A) => boolean): Effect.Effect<A> =>
-  Ref.get(ref).pipe(
+/** What `check` gives once `until` holds of it, or after two seconds, whichever comes first. */
+const eventually = <A>(check: Effect.Effect<A>, until: (value: A) => boolean): Effect.Effect<A> =>
+  check.pipe(
     Effect.filterOrFail(until),
     Effect.retry(Schedule.spaced(Duration.millis(10)).pipe(Schedule.upTo(Duration.seconds(2)))),
-    Effect.orElse(() => Ref.get(ref)),
+    Effect.orElse(() => check),
+  );
+
+/** The hashes of what a snapshot owes its transaction history. */
+const owedIn = (snapshot: string): readonly string[] =>
+  ((JSON.parse(snapshot) as { historyBacklog?: readonly { hash: string }[] }).historyBacklog ?? []).map(
+    (owed) => owed.hash,
   );
 
 /** The hashes of the timeline's events that begin with `prefix`, in order. */
@@ -507,13 +513,13 @@ describe('a dust wallet’s transaction history across a hard fork', () => {
 
       yield* paid;
       // The premise: the V1 variant is looking up each transaction when the fork arrives.
-      expect(yield* eventually(v1LookUpsStarted, (hashes) => hashes.length >= DUST_EVENT_COUNT)).toHaveLength(
+      expect(yield* eventually(Ref.get(v1LookUpsStarted), (hashes) => hashes.length >= DUST_EVENT_COUNT)).toHaveLength(
         DUST_EVENT_COUNT,
       );
       yield* boundary;
       const migration = yield* wallet.awaitMigration;
       // The replay is held back: whatever the V2 variant writes now, it writes from what the V1 variant owed.
-      const drained = yield* eventually(v2Written, (written) => written.length >= DUST_EVENT_COUNT);
+      const drained = yield* eventually(Ref.get(v2Written), (written) => written.length >= DUST_EVENT_COUNT);
       yield* replay;
       yield* wallet.awaitState(v2SettledAndOwingNothing);
 
@@ -567,7 +573,10 @@ describe('a dust wallet’s transaction history across a hard fork', () => {
       yield* paid;
       // The premise: a write per transaction is in storage, and none has landed.
       const inStorage = hashesNoted(
-        yield* eventually(timeline, (events) => hashesNoted(events, 'v1 write started ').length >= DUST_EVENT_COUNT),
+        yield* eventually(
+          Ref.get(timeline),
+          (events) => hashesNoted(events, 'v1 write started ').length >= DUST_EVENT_COUNT,
+        ),
         'v1 write started ',
       );
       expect(new Set(inStorage).size).toBe(DUST_EVENT_COUNT);
@@ -598,7 +607,7 @@ describe('a dust wallet’s transaction history across a hard fork', () => {
       expect(yield* receivedPerTransaction(storage)).toEqual(eachRecordedOnce(inStorage));
     }).pipe(Effect.scoped, Effect.runPromise));
 
-  it('should wait for each V1 write already in storage when stop() is called, however long it takes, then owe nothing, because a write cut off may land after a later one', async () =>
+  it('should wait for each V1 write already in storage when stop() is called, however long it takes, and leave nothing a restored wallet would record twice, because a write cut off may land after a later one', async () =>
     Effect.gen(function* () {
       const storage = dustStorage();
       const builtIn = builtInHistories(storage);
@@ -626,7 +635,7 @@ describe('a dust wallet’s transaction history across a hard fork', () => {
       yield* paid;
       // The premise: the V1 variant runs, a write per transaction is in storage, and none has landed.
       expect(yield* wallet.activeTag).toBe(V1Tag);
-      const inStorage = yield* eventually(started, (hashes) => hashes.length >= DUST_EVENT_COUNT);
+      const inStorage = yield* eventually(Ref.get(started), (hashes) => hashes.length >= DUST_EVENT_COUNT);
       expect(new Set(inStorage).size).toBe(DUST_EVENT_COUNT);
       expect(yield* Ref.get(landed)).toEqual([]);
 
@@ -636,9 +645,21 @@ describe('a dust wallet’s transaction history across a hard fork', () => {
 
       expect((yield* Ref.get(landed)).toSorted()).toEqual(inStorage.toSorted());
       expect(yield* receivedPerTransaction(storage)).toEqual(eachRecordedOnce(inStorage));
-      const snapshot = JSON.parse(yield* Effect.promise(() => wallet.dust.serializeState())) as {
-        historyBacklog?: readonly unknown[];
-      };
-      expect(snapshot.historyBacklog ?? []).toEqual([]);
+
+      // The snapshot taken after stop() may still owe what landed during it: the wallet stops publishing its state
+      // before it waits on those writes. A wallet restored from it writes them again, which records nothing twice.
+      const stoppedSnapshot = yield* Effect.promise(() => wallet.dust.serializeState());
+      const restored = wallet.walletClass.restore(stoppedSnapshot);
+      yield* Effect.addFinalizer(() => Effect.promise(() => restored.stop()));
+      yield* Effect.promise(() => restored.start(wallet.keys));
+      const restoredSnapshot = yield* eventually(
+        Effect.promise(() => restored.serializeState()),
+        (snapshot) => owedIn(snapshot).length === 0,
+      );
+
+      expect(owedIn(restoredSnapshot)).toEqual([]);
+      // What the snapshot still owed is written again, and nothing else.
+      expect((yield* Ref.get(landed)).slice(inStorage.length).toSorted()).toEqual(owedIn(stoppedSnapshot).toSorted());
+      expect(yield* receivedPerTransaction(storage)).toEqual(eachRecordedOnce(inStorage));
     }).pipe(Effect.scoped, Effect.runPromise));
 });
