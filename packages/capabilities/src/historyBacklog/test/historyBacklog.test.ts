@@ -55,6 +55,31 @@ describe('HistoryBacklog', () => {
     });
   });
 
+  describe('fromEntries', () => {
+    it('should owe each transaction once, merging every later record of it into the place of its first, so entries read back are owed as adding them one by one would owe them', () => {
+      const readBack = [
+        entry('a', 'a1'),
+        entry('b', 'b1'),
+        entry('a', 'a2'),
+        entry('c', 'c1'),
+        entry('b', 'b2'),
+        entry('a', 'a1', 'a3'),
+      ];
+
+      expect(HistoryBacklog.fromEntries(trait, readBack)).toEqual([
+        entry('a', 'a1', 'a2', 'a3'),
+        entry('b', 'b1', 'b2'),
+        entry('c', 'c1'),
+      ]);
+    });
+
+    it('should keep entries that are each for another transaction exactly as they are, in their order', () => {
+      const readBack = [entry('c', 'c1'), entry('a', 'a1'), entry('b', 'b1')];
+
+      expect(HistoryBacklog.fromEntries(trait, readBack)).toEqual(readBack);
+    });
+  });
+
   describe('removeIfUnchanged', () => {
     it('should drop a written entry that nothing was merged into during the write, keeping the others in order', () => {
       const backlog = [entry('c', 'c1'), entry('a', 'a1'), entry('b', 'b1')];

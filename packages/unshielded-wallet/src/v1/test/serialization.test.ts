@@ -389,6 +389,22 @@ describe('V1 unshielded snapshot carrying what the wallet owes its transaction h
     expect(restored.historyBacklog ?? []).toEqual([]);
   });
 
+  it('should owe a transaction once when its snapshot records it twice, merging the later record into the place of the first, so it is written once', () => {
+    const first = owedHistory[0];
+    const createdLater = { ...first.createdUtxos[0], utxo: { ...first.createdUtxos[0].utxo, outputNo: 4 } };
+    const laterPartOfFirst = { ...first, createdUtxos: [createdLater], spentUtxos: [] };
+    const snapshot = capability.serialize({ ...wallet(), historyBacklog: [first, owedHistory[1], laterPartOfFirst] });
+    // The premise: the snapshot itself holds both records, so only restoring it can merge them.
+    expect((JSON.parse(snapshot) as { historyBacklog: readonly unknown[] }).historyBacklog).toHaveLength(3);
+
+    const restored = pipe(capability.deserialize(snapshot), EitherOps.getOrThrowLeft);
+
+    expect(restored.historyBacklog).toEqual([
+      { ...first, createdUtxos: [...first.createdUtxos, createdLater] },
+      owedHistory[1],
+    ]);
+  });
+
   it('should carry a field from a later release beside what the wallet owes, and keep it once the wallet owes nothing', () => {
     const fromALaterRelease = { fieldFromALaterRelease: { kept: ['exactly', 'as', 'written'] } };
     const restored = pipe(

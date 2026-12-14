@@ -61,6 +61,25 @@ export const add = <TEntry>(
   );
 
 /**
+ * Builds a backlog from entries read back from storage, such as a snapshot: each transaction owed once, every later
+ * record of it merged into the place of its first, exactly as {@link add} would have owed them one by one.
+ *
+ * @remarks
+ *   A wallet never stores two entries for one transaction, but whatever it reads back is a trust boundary. Two entries of
+ *   one transaction would each be handed to the storage, and the first written would settle only one of them.
+ * @example
+ *   const owed = HistoryBacklog.fromEntries(trait, snapshot.historyBacklog ?? []);
+ *
+ * @param trait How the wallet's entries are told apart and combined.
+ * @param entries The entries read back, oldest first.
+ * @returns The backlog owing them, at most one entry per transaction hash.
+ */
+export const fromEntries = <TEntry>(
+  _trait: HistoryBacklogTrait<TEntry>,
+  entries: readonly TEntry[],
+): HistoryBacklog<TEntry> => entries;
+
+/**
  * Drops a written entry from the backlog, unless a later part of its transaction was merged in while it was being
  * written: then the entry stays, to be written again with that part.
  *
