@@ -42,6 +42,7 @@ import { type CoinsAndBalancesCapability, makeDefaultCoinsAndBalancesCapability 
 import { type KeysCapability, makeDefaultKeysCapability } from './Keys.js';
 import { type CoinSelection, chooseCoin } from '@midnightntwrk/wallet-sdk-capabilities';
 import { type CoreWallet } from './CoreWallet.js';
+import { drainHistory } from './HistoryDrain.js';
 import {
   type DefaultTransactionHistoryConfiguration,
   type TransactionHistoryService,
@@ -396,6 +397,16 @@ export class V2Builder<
       ): Effect.Effect<RunningV2Variant<TSerialized, TSyncUpdate>, WalletRuntimeError, Scope.Scope> {
         return Effect.gen(function* () {
           const scope = yield* Scope.Scope;
+          // One drainer for as long as this variant runs, from its start, so it puts what a restored or migrated state
+          // owes as well as what sync adds. Closing the variant interrupts it once a put already in storage has landed;
+          // whatever is still owed stays in the state.
+          yield* Effect.forkIn(
+            drainHistory({
+              stateRef: context.stateRef,
+              transactionHistoryService: v2Context.transactionHistoryService,
+            }),
+            scope,
+          );
           return new RunningV2Variant(scope, context, v2Context);
         });
       },
