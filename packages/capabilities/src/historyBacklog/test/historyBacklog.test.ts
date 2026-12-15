@@ -10,7 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import { Array as EArray } from 'effect';
+import { Array as EArray, RedBlackTree } from 'effect';
 import { describe, expect, it } from 'vitest';
 import * as HistoryBacklog from '../HistoryBacklog.js';
 
@@ -179,6 +179,24 @@ describe('HistoryBacklog', () => {
       const backlog = owing(entry('b', 'x1'));
 
       expect(entries(HistoryBacklog.removeIfUnchanged(trait, backlog, entry('a', 'x1')))).toEqual([entry('b', 'x1')]);
+    });
+
+    it('should keep nothing of an entry it drops, nor of the earlier place of a part merged into it, so a backlog holds only what it still owes however many transactions it has written', () => {
+      const backlog = HistoryBacklog.add(
+        trait,
+        owing(entry('a', 'a1'), entry('b', 'b1'), entry('c', 'c1')),
+        entry('a', 'a2'),
+      );
+
+      const drained = [entry('a', 'a1', 'a2'), entry('c', 'c1')].reduce(
+        (remaining, written) => HistoryBacklog.removeIfUnchanged(trait, remaining, written),
+        backlog,
+      );
+
+      // The premise: only b is still owed.
+      expect(entries(drained)).toEqual([entry('b', 'b1')]);
+      expect(Array.from(RedBlackTree.values(drained.byOwed))).toEqual(['b']);
+      expect(Array.from(RedBlackTree.values(drained.byChange))).toEqual(['b']);
     });
 
     it('should read no entry owed for another transaction when it removes a written one, so writing out n owed transactions takes time linear in n', () => {
