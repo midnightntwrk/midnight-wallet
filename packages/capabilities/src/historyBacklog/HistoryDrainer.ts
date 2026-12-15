@@ -223,7 +223,7 @@ export const run = <TState, TEntry, TDetails, E>(
       settle(hash, (owed) => (trait.equals(owed, entry) ? refusedAs(entry) : queued)).pipe(
         Effect.zipRight(
           Effect.logWarning(
-            `The history entry for transaction ${hash} was refused. It stays owed, and is tried again once more of the transaction arrives or the wallet starts again.`,
+            `The history entry for transaction ${hash} was refused. It stays owed, and is tried again once more of the transaction arrives, the wallet starts again, or it hands over to another variant.`,
           ),
         ),
       );
