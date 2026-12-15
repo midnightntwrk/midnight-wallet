@@ -111,7 +111,9 @@ const waitBeforeRetry = (failures: Failures, pastWindow: boolean, draw: number):
  *   fails waits for its retry outside the workers, and one refused waits for a later part, or for the next drainer. A
  *   defect, thrown or not, is retried like a temporary failure, even when it comes with a refusal: it says nothing
  *   about the entry. Interrupting the drainer cancels every lookup at once and waits only for the writes already handed
- *   to the storage.
+ *   to the storage, however long they take. A storage that merges repeated writes, as `gotFinalized` requires, would
+ *   lose nothing if one landed after a later write, but one that replaces what it holds, as the in-memory storage's
+ *   default merge does, would keep the older. The cost is that a write that never settles holds up the interruption.
  * @example
  *   yield * Effect.forkScoped(HistoryDrainer.run(options));
  *

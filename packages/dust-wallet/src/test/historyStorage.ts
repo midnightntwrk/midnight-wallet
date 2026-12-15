@@ -39,7 +39,7 @@ export const mergeDustEntries = (
 
 /**
  * A dust history storage: an empty one, or one restored from what an earlier one serialized. The SDK's in-memory
- * storage with the section-union merge every SDK example passes it.
+ * storage with the section-union merge every docs snippet passes it.
  *
  * @remarks
  *   Both variants' built-in history services take it: the stored entry shape is ledger-free and shared by the twins.

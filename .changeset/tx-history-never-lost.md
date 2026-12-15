@@ -5,6 +5,7 @@
 '@midnightntwrk/wallet-sdk-capabilities': minor
 '@midnightntwrk/wallet-sdk-indexer-client': patch
 '@midnightntwrk/wallet-sdk-abstractions': patch
+'@midnightntwrk/wallet-sdk-facade': patch
 ---
 
 fix: never lose a transaction history entry
@@ -26,6 +27,9 @@ A history write that failed, or that `stop()` or the v9 hand-over cut off, was l
 - Shielded and Dust: `TransactionHistoryService` gains an optional `write(change, metadata)` taking a ledger-free
   `HistoryChange`; `put` is deprecated, and called only on a service without `write`.
 - `@midnightntwrk/wallet-sdk-capabilities`: adds `HistoryBacklog` and `HistoryDrainer`.
+- `@midnightntwrk/wallet-sdk-facade`: `WalletFacade.stop()` waits for the wallets' history writes already in storage,
+  and a restored facade writes what its wallets owe before `start()`, looking shielded and Dust transactions up at the
+  indexer.
 - `@midnightntwrk/wallet-sdk-indexer-client`: a 429 now fails as `ServerError`, not `ClientError`.
 - `@midnightntwrk/wallet-sdk-abstractions`: `gotFinalized` states what a storage must do with repeated writes; the
   in-memory storage's default merge does not, `mergeWalletEntries` does.
