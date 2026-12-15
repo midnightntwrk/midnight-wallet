@@ -27,6 +27,7 @@
 // data and the wire format is JSON, so there is no ledger encoding for a translation to be faithful to. The two
 // variants are nonetheless the genuine ledger-v8 and ledger-v9 trees, each with its own ledger module, and the
 // identities are derived through each version's real keystore.
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import {
   InMemoryTransactionHistoryStorage,
   NetworkId,
@@ -547,7 +548,7 @@ const everyHash = timeline.map((item) => `hash-${item.id}`);
 const v2SettledAndOwingNothing = (state: ForkedState): boolean =>
   state.version >= forkVersion &&
   state.state.progress.appliedId === 6n &&
-  (state.state.historyBacklog ?? []).length === 0;
+  HistoryBacklog.size(state.state.historyBacklog ?? HistoryBacklog.empty()) === 0;
 
 describe('an unshielded wallet’s transaction history across a hard fork', () => {
   it('should carry what the V1 variant owes across the fork and put it through the V2 variant, each transaction exactly as the V1 variant’s sync delivered it, at ledger-v8, and each once', async () =>

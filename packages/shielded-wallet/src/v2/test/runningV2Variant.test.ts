@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { InMemoryTransactionHistoryStorage, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { StateChange, VersionChangeType } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
@@ -35,7 +36,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeDefaultCoinsAndBalancesCapability } from '../CoinsAndBalances.js';
 import { CoreWallet } from '../CoreWallet.js';
-import { drainHistory } from '../HistoryDrain.js';
+import { drainHistory, historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 import { makeDefaultKeysCapability } from '../Keys.js';
 import { RunningV2Variant } from '../RunningV2Variant.js';
 import { makeDefaultV2SerializationCapability } from '../Serialization.js';
@@ -173,7 +174,7 @@ const fullRange = ProtocolVersion.makeRange(ProtocolVersion.MinSupportedVersion,
 const emptyWallet = (): CoreWallet =>
   CoreWallet.init(new ledger.ZswapLocalState(), ledger.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 1)), networkId);
 
-const owedHashes = (wallet: CoreWallet): readonly string[] => (wallet.historyBacklog ?? []).map((owed) => owed.hash);
+const owedHashes = (wallet: CoreWallet): readonly string[] => historyOwedBy(wallet).map((owed) => owed.hash);
 
 /** Seconds between consecutive calls. */
 const gapsBetween = (calls: readonly HistoryCall[]): readonly number[] =>
@@ -322,7 +323,7 @@ describe('RunningV2Variant owing its transaction history', () => {
         yield* Deferred.succeed(laterPartArrives, undefined);
         yield* Fiber.join(syncing);
 
-        expect((yield* SubscriptionRef.get(stateRef)).historyBacklog).toEqual([owedFor(whole)]);
+        expect(historyOwedBy(yield* SubscriptionRef.get(stateRef))).toEqual([owedFor(whole)]);
         yield* Deferred.succeed(earlierWriteLands, undefined);
         yield* letItRun;
 
@@ -487,7 +488,7 @@ describe('the V2 variant as its builder starts it', () => {
 
   const owing = (...sources: readonly string[]): CoreWallet => ({
     ...emptyWallet(),
-    historyBacklog: sources.map(owedForPayment),
+    historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, sources.map(owedForPayment)),
   });
 
   it('should hand a service that only offers the deprecated put each section a restored state owes, with the protocol version it was applied at', () =>
@@ -501,7 +502,10 @@ describe('the V2 variant as its builder starts it', () => {
           protocolVersion: 7,
           shielded: { receivedCoins: [asOwed(received)], spentCoins: [asOwed(spent)] },
         };
-        const stateRef = yield* startBuilt(history.putOnly, { ...emptyWallet(), historyBacklog: [owed] });
+        const stateRef = yield* startBuilt(history.putOnly, {
+          ...emptyWallet(),
+          historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, [owed]),
+        });
 
         yield* letItRun;
 

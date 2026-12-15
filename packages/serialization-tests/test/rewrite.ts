@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { InMemoryTransactionHistoryStorage } from '@midnightntwrk/wallet-sdk-abstractions';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { Lifecycle } from '@midnightntwrk/wallet-sdk-capabilities/transactionLifecycle';
 import { Serialization as DustV1Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v1';
 import { Serialization as DustV2Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v2';
@@ -177,6 +178,16 @@ const owedDustUtxo = (nonce: bigint, initialValue: bigint, mtIndex: bigint) => (
 });
 
 /**
+ * A backlog owing each of `owed`, as the wallet that applied them holds it. Each is for a transaction of its own, so
+ * owing them reads only their hashes and never merges two.
+ */
+const owing = <TEntry>(
+  hashOf: (entry: TEntry) => string,
+  owed: readonly TEntry[],
+): HistoryBacklog.HistoryBacklog<TEntry> =>
+  HistoryBacklog.fromEntries({ hashOf, merge: (_owed, later) => later, equals: () => true }, owed);
+
+/**
  * The history a dust wallet owes: two transactions it has applied but not yet written, one applied by the V1 variant
  * and carried across the v9 fork, one applied by the V2 variant. Each UTxO is owed whole, owner and creation time
  * included; an initial value beyond 64 bits pins how the amounts are written.
@@ -212,7 +223,10 @@ const owedUnshieldedUtxo = (value: bigint, intentHash: string, outputNo: number)
  * the last the frozen wallet applied. The first carries every optional field and the second none, so both shapes are
  * pinned; a value beyond 64 bits pins how the amounts are written.
  */
-const owedUnshieldedHistory: NonNullable<Parameters<typeof unshieldedV2.serialize>[0]['historyBacklog']> = [
+/** What a wallet's backlog field owes one of. */
+type OwedIn<TField> = NonNullable<TField> extends HistoryBacklog.HistoryBacklog<infer TEntry> ? TEntry : never;
+
+const owedUnshieldedHistory: readonly OwedIn<Parameters<typeof unshieldedV2.serialize>[0]['historyBacklog']>[] = [
   {
     type: 'UnshieldedTransaction',
     transaction: {
@@ -300,17 +314,17 @@ const derivedSteps: Record<Writer, Record<string, (serialized: string) => string
     'shielded-owing': (s) =>
       shieldedV1.serialize({
         ...EitherOps.getOrThrowLeft(shieldedV1.deserialize(null, s)),
-        historyBacklog: owedShieldedHistory,
+        historyBacklog: owing((owed) => owed.hash, owedShieldedHistory),
       }),
     'dust-owing': (s) =>
       dustV1.serialize({
         ...EitherOps.getOrThrowLeft(dustV1.deserialize(null, s)),
-        historyBacklog: owedDustHistory,
+        historyBacklog: owing((owed) => owed.hash, owedDustHistory),
       }),
     'unshielded-owing': (s) =>
       unshieldedV1.serialize({
         ...EitherOps.getOrThrowLeft(unshieldedV1.deserialize(s)),
-        historyBacklog: owedUnshieldedHistory,
+        historyBacklog: owing((owed) => owed.transaction.hash, owedUnshieldedHistory),
       }),
   },
   v2: {
@@ -325,17 +339,17 @@ const derivedSteps: Record<Writer, Record<string, (serialized: string) => string
     'shielded-owing': (s) =>
       shieldedV2.serialize({
         ...EitherOps.getOrThrowLeft(shieldedV2.deserialize(null, s)),
-        historyBacklog: owedShieldedHistory,
+        historyBacklog: owing((owed) => owed.hash, owedShieldedHistory),
       }),
     'dust-owing': (s) =>
       dustV2.serialize({
         ...EitherOps.getOrThrowLeft(dustV2.deserialize(null, s)),
-        historyBacklog: owedDustHistory,
+        historyBacklog: owing((owed) => owed.hash, owedDustHistory),
       }),
     'unshielded-owing': (s) =>
       unshieldedV2.serialize({
         ...EitherOps.getOrThrowLeft(unshieldedV2.deserialize(s)),
-        historyBacklog: owedUnshieldedHistory,
+        historyBacklog: owing((owed) => owed.transaction.hash, owedUnshieldedHistory),
       }),
   },
 };

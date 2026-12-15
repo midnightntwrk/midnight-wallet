@@ -16,6 +16,7 @@
 // beyond the end of the variant's activation range is not applied AT ALL — no UTXO change, no `appliedId` bump, no
 // transaction owed to the history — and only its version is recorded, which is what triggers the hand-over. Because the
 // cursor did not move, the next variant re-fetches that same transaction and applies it exactly once.
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { IndexerLiveness, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Either, HashMap } from 'effect';
@@ -27,6 +28,7 @@ import { VersionSignalSyncUpdate } from '../SyncSchema.js';
 import { UnshieldedState } from '../UnshieldedState.js';
 import { fixtureOwner, fixtureProgress, fixtureTransaction, fixtureUtxo, recordingHistory } from './syncFixtures.js';
 import { LATER_FIELD, laterFieldIn, storedByLaterRelease } from '../../test/laterReleaseField.js';
+import { historyOwedBy, historyUpdateTrait } from '../HistoryDrain.js';
 
 /** The running variant owns versions 0..6; 7 and above belong to whatever replaces it. */
 const activeRange = ProtocolVersion.makeRange(ProtocolVersion.MinSupportedVersion, ProtocolVersion.ProtocolVersion(7n));
@@ -45,7 +47,7 @@ const setup = () => {
 };
 
 /** What a wallet owes its transaction history. */
-const owedOf = (wallet: CoreWallet) => wallet.historyBacklog ?? [];
+const owedOf = (wallet: CoreWallet) => historyOwedBy(wallet);
 
 const emptyWallet = (protocolVersion: bigint = 0n, appliedId: bigint = 0n): CoreWallet =>
   CoreWallet.restore(
@@ -98,7 +100,7 @@ describe('unshielded sync capability at a variant boundary', () => {
         spentUtxos: [],
         status: 'SUCCESS',
       }).pipe(EitherOps.getOrThrowLeft),
-      historyBacklog: [alreadyOwed],
+      historyBacklog: HistoryBacklog.fromEntries(historyUpdateTrait, [alreadyOwed]),
     };
 
     const boundaryTx = fixtureTransaction({

@@ -28,16 +28,46 @@ const trait: HistoryBacklog.HistoryBacklogTrait<Entry> = {
 
 const entry = (txHash: string, ...coins: readonly string[]): Entry => ({ txHash, coins });
 
+/** A backlog owing these entries, as a wallet owing them one by one would hold it. */
+const owing = (...owed: readonly Entry[]): HistoryBacklog.HistoryBacklog<Entry> =>
+  HistoryBacklog.fromEntries(trait, owed);
+
+const { entries } = HistoryBacklog;
+
+/**
+ * The trait, recording the transaction of every entry it is handed. The trait is the backlog's only way to read an
+ * entry, so one that is handed only the entries of the transaction at hand does not walk the others.
+ */
+const reading = () => {
+  // Test instrumentation: the trait's functions return plain values, so the hashes go into an array the test reads.
+  const read: string[] = [];
+  const readingTrait: HistoryBacklog.HistoryBacklogTrait<Entry> = {
+    hashOf: (owed) => {
+      read.push(owed.txHash);
+      return trait.hashOf(owed);
+    },
+    merge: (owed, later) => {
+      read.push(owed.txHash, later.txHash);
+      return trait.merge(owed, later);
+    },
+    equals: (a, b) => {
+      read.push(a.txHash, b.txHash);
+      return trait.equals(a, b);
+    },
+  };
+  return { read, trait: readingTrait };
+};
+
 describe('HistoryBacklog', () => {
   describe('add', () => {
     it('should owe an entry on an empty backlog', () => {
-      expect(HistoryBacklog.add(trait, [], entry('a', 'a1'))).toEqual([entry('a', 'a1')]);
+      expect(entries(HistoryBacklog.add(trait, HistoryBacklog.empty(), entry('a', 'a1')))).toEqual([entry('a', 'a1')]);
     });
 
     it('should append an entry for a transaction not owed yet after the entries already owed, so the oldest is written first', () => {
-      const backlog = [entry('c', 'c1'), entry('a', 'a1')];
+      const backlog = owing(entry('c', 'c1'), entry('a', 'a1'));
 
-      expect(HistoryBacklog.add(trait, backlog, entry('b', 'b1'))).toEqual([
+      expect(entries(HistoryBacklog.add(trait, backlog, entry('b', 'b1')))).toEqual([
         entry('c', 'c1'),
         entry('a', 'a1'),
         entry('b', 'b1'),
@@ -45,13 +75,31 @@ describe('HistoryBacklog', () => {
     });
 
     it('should merge a later part of an owed transaction into its entry, which keeps its place, so a transaction is owed once', () => {
-      const backlog = [entry('c', 'c1'), entry('a', 'a1'), entry('b', 'b1')];
+      const backlog = owing(entry('c', 'c1'), entry('a', 'a1'), entry('b', 'b1'));
 
-      expect(HistoryBacklog.add(trait, backlog, entry('a', 'a2'))).toEqual([
+      expect(entries(HistoryBacklog.add(trait, backlog, entry('a', 'a2')))).toEqual([
         entry('c', 'c1'),
         entry('a', 'a1', 'a2'),
         entry('b', 'b1'),
       ]);
+    });
+
+    it('should read no entry owed for another transaction when it owes a new one, so owing n transactions one by one takes time linear in n', () => {
+      const backlog = owing(entry('c', 'c1'), entry('b', 'b1'), entry('d', 'd1'));
+      const { read, trait: readingTrait } = reading();
+
+      HistoryBacklog.add(readingTrait, backlog, entry('a', 'a1'));
+
+      expect(read.filter((hash) => hash !== 'a')).toEqual([]);
+    });
+
+    it('should read no entry owed for another transaction when it merges a later part into an owed one, so a transaction arriving in parts costs the same however much else is owed', () => {
+      const backlog = owing(entry('c', 'c1'), entry('a', 'a1'), entry('b', 'b1'));
+      const { read, trait: readingTrait } = reading();
+
+      HistoryBacklog.add(readingTrait, backlog, entry('a', 'a2'));
+
+      expect(read.filter((hash) => hash !== 'a')).toEqual([]);
     });
   });
 
@@ -66,7 +114,7 @@ describe('HistoryBacklog', () => {
         entry('a', 'a1', 'a3'),
       ];
 
-      expect(HistoryBacklog.fromEntries(trait, readBack)).toEqual([
+      expect(entries(HistoryBacklog.fromEntries(trait, readBack))).toEqual([
         entry('a', 'a1', 'a2', 'a3'),
         entry('b', 'b1', 'b2'),
         entry('c', 'c1'),
@@ -76,50 +124,70 @@ describe('HistoryBacklog', () => {
     it('should keep entries that are each for another transaction exactly as they are, in their order', () => {
       const readBack = [entry('c', 'c1'), entry('a', 'a1'), entry('b', 'b1')];
 
-      expect(HistoryBacklog.fromEntries(trait, readBack)).toEqual(readBack);
+      expect(entries(HistoryBacklog.fromEntries(trait, readBack))).toEqual(readBack);
+    });
+  });
+
+  describe('size', () => {
+    it('should count the transactions owed, each once however many parts of it were owed', () => {
+      const backlog = HistoryBacklog.add(trait, owing(entry('c', 'c1'), entry('a', 'a1')), entry('a', 'a2'));
+
+      expect(HistoryBacklog.size(backlog)).toBe(2);
+      expect(HistoryBacklog.size(HistoryBacklog.empty())).toBe(0);
     });
   });
 
   describe('removeIfUnchanged', () => {
     it('should drop a written entry that nothing was merged into during the write, keeping the others in order', () => {
-      const backlog = [entry('c', 'c1'), entry('a', 'a1'), entry('b', 'b1')];
+      const backlog = owing(entry('c', 'c1'), entry('a', 'a1'), entry('b', 'b1'));
 
-      expect(HistoryBacklog.removeIfUnchanged(trait, backlog, entry('a', 'a1'))).toEqual([
+      expect(entries(HistoryBacklog.removeIfUnchanged(trait, backlog, entry('a', 'a1')))).toEqual([
         entry('c', 'c1'),
         entry('b', 'b1'),
       ]);
     });
 
     it('should keep an entry that a later part was merged into during the write, so that part is written too', () => {
-      const backlog = [entry('a', 'a1', 'a2')];
+      const backlog = owing(entry('a', 'a1', 'a2'));
 
-      expect(HistoryBacklog.removeIfUnchanged(trait, backlog, entry('a', 'a1'))).toEqual([entry('a', 'a1', 'a2')]);
+      expect(entries(HistoryBacklog.removeIfUnchanged(trait, backlog, entry('a', 'a1')))).toEqual([
+        entry('a', 'a1', 'a2'),
+      ]);
     });
 
     it('should keep an entry a part was added to after it was handed to a writer, and leave the handed entry as it was, so the part is not dropped with it', () => {
-      const backlog = [entry('c', 'c1'), entry('a', 'a1')];
-      const handedToWriter = backlog[1];
+      const backlog = owing(entry('c', 'c1'), entry('a', 'a1'));
+      const handedToWriter = entries(backlog)[1];
 
       const owed = HistoryBacklog.add(trait, backlog, entry('a', 'a2'));
 
       expect(handedToWriter).toEqual(entry('a', 'a1'));
-      expect(backlog).toEqual([entry('c', 'c1'), entry('a', 'a1')]);
-      expect(HistoryBacklog.removeIfUnchanged(trait, owed, handedToWriter)).toEqual([
+      expect(entries(backlog)).toEqual([entry('c', 'c1'), entry('a', 'a1')]);
+      expect(entries(HistoryBacklog.removeIfUnchanged(trait, owed, handedToWriter))).toEqual([
         entry('c', 'c1'),
         entry('a', 'a1', 'a2'),
       ]);
     });
 
     it('should drop an entry the trait counts as unchanged though its fields are not identical, because the wallet decides what a write recorded', () => {
-      const backlog = [entry('a', 'a2', 'a1')];
+      const backlog = owing(entry('a', 'a2', 'a1'));
 
-      expect(HistoryBacklog.removeIfUnchanged(trait, backlog, entry('a', 'a1', 'a2'))).toEqual([]);
+      expect(entries(HistoryBacklog.removeIfUnchanged(trait, backlog, entry('a', 'a1', 'a2')))).toEqual([]);
     });
 
     it('should leave the entry of another transaction in place, even one recording the same coins, when the written one is no longer owed', () => {
-      const backlog = [entry('b', 'x1')];
+      const backlog = owing(entry('b', 'x1'));
 
-      expect(HistoryBacklog.removeIfUnchanged(trait, backlog, entry('a', 'x1'))).toEqual([entry('b', 'x1')]);
+      expect(entries(HistoryBacklog.removeIfUnchanged(trait, backlog, entry('a', 'x1')))).toEqual([entry('b', 'x1')]);
+    });
+
+    it('should read no entry owed for another transaction when it removes a written one, so writing out n owed transactions takes time linear in n', () => {
+      const backlog = owing(entry('c', 'c1'), entry('b', 'b1'), entry('a', 'a1'), entry('d', 'd1'));
+      const { read, trait: readingTrait } = reading();
+
+      HistoryBacklog.removeIfUnchanged(readingTrait, backlog, entry('a', 'a1'));
+
+      expect(read.filter((hash) => hash !== 'a')).toEqual([]);
     });
   });
 });

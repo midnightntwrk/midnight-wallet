@@ -20,6 +20,7 @@
  *   version boundary, identity only.
  */
 
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Effect } from 'effect';
@@ -32,6 +33,7 @@ import {
   makeEmptyWalletMigration,
 } from '../Migration.js';
 import { makeDefaultV2SerializationCapability } from '../Serialization.js';
+import { historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 const seed = Buffer.alloc(32, 7);
@@ -193,9 +195,14 @@ describe('the cross-ledger migration', () => {
       },
     ];
 
-    const wallet = await Effect.runPromise(migration().migrate({ ...previousWallet(), historyBacklog: owed }));
+    const wallet = await Effect.runPromise(
+      migration().migrate({
+        ...previousWallet(),
+        historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owed),
+      }),
+    );
 
-    expect(wallet.historyBacklog).toEqual(owed);
+    expect(historyOwedBy(wallet)).toEqual(owed);
   });
 
   it('does not invent unknown fields for a wallet that carried none', async () => {

@@ -38,6 +38,7 @@
  *   same claims against the ledger team's own translation.
  */
 
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion, type SyncProgress } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -602,7 +603,9 @@ describe('a shielded wallet crossing a hard fork', () => {
       yield* wallet.awaitMigration;
       // Once the V2 variant owes nothing, every write it was to make has been made.
       yield* wallet.awaitState(
-        (state) => state.version >= forkVersion && (state.state.historyBacklog ?? []).length === 0,
+        (state) =>
+          state.version >= forkVersion &&
+          HistoryBacklog.size(state.state.historyBacklog ?? HistoryBacklog.empty()) === 0,
       );
 
       expect(tagWhileInStorage).toBe(V1Tag);

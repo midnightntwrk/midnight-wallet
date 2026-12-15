@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import {
   DustLocalState,
   DustSecretKey,
@@ -51,7 +52,7 @@ import { RunningV1Variant, syncRetrySchedule } from '../RunningV1Variant.js';
 import { makeDefaultV1SerializationCapability } from '../Serialization.js';
 import { BackgroundRepeat, type ChangesResult, type SyncCapability, type SyncService } from '../Sync.js';
 import { makeDefaultTransactingCapability } from '../Transacting.js';
-import { drainHistory } from '../HistoryDrain.js';
+import { drainHistory, historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 import {
   DustTransactionHistoryEntrySchema,
   type HistoryChange,
@@ -273,7 +274,7 @@ const emptyWallet = (): CoreWallet =>
     networkId,
   );
 
-const owedHashes = (wallet: CoreWallet): readonly string[] => (wallet.historyBacklog ?? []).map((owed) => owed.hash);
+const owedHashes = (wallet: CoreWallet): readonly string[] => historyOwedBy(wallet).map((owed) => owed.hash);
 
 /** Seconds between consecutive calls. */
 const gapsBetween = (calls: readonly HistoryCall[]): readonly number[] =>
@@ -363,7 +364,7 @@ describe('RunningV1Variant owing its transaction history', () => {
 
         yield* sync;
 
-        expect((yield* SubscriptionRef.get(stateRef)).historyBacklog).toEqual([owedFor(changes)]);
+        expect(historyOwedBy(yield* SubscriptionRef.get(stateRef))).toEqual([owedFor(changes)]);
       }),
     ));
 
@@ -396,7 +397,7 @@ describe('RunningV1Variant owing its transaction history', () => {
         yield* sync;
         yield* letItRun;
         // While both puts are in storage, the state still owes each transaction whole.
-        expect((yield* SubscriptionRef.get(stateRef)).historyBacklog).toEqual(update.map(owedFor));
+        expect(historyOwedBy(yield* SubscriptionRef.get(stateRef))).toEqual(update.map(owedFor));
         yield* Deferred.succeed(putsLand, undefined);
         yield* letItRun;
 
@@ -436,7 +437,7 @@ describe('RunningV1Variant owing its transaction history', () => {
         yield* Deferred.succeed(laterPartArrives, undefined);
         yield* Fiber.join(syncing);
 
-        expect((yield* SubscriptionRef.get(stateRef)).historyBacklog).toEqual([owedFor(whole)]);
+        expect(historyOwedBy(yield* SubscriptionRef.get(stateRef))).toEqual([owedFor(whole)]);
         yield* Deferred.succeed(earlierWriteLands, undefined);
         yield* letItRun;
 
@@ -603,7 +604,10 @@ describe('the V1 variant as its builder starts it', () => {
 
   const owing = (...ns: readonly number[]): CoreWallet => ({
     ...emptyWallet(),
-    historyBacklog: ns.map((n) => owedFor(txChanges(n))),
+    historyBacklog: HistoryBacklog.fromEntries(
+      historyChangeTrait,
+      ns.map((n) => owedFor(txChanges(n))),
+    ),
   });
 
   it('should hand a service that only offers the deprecated put what a restored state owes, each UTxO whole, with the protocol version it was applied at', () =>
@@ -616,7 +620,10 @@ describe('the V1 variant as its builder starts it', () => {
           protocolVersion: 7,
           dust: { receivedUtxos: [received], spentUtxos: [spent] },
         };
-        const stateRef = yield* startBuilt(history.putOnly, { ...emptyWallet(), historyBacklog: [owed] });
+        const stateRef = yield* startBuilt(history.putOnly, {
+          ...emptyWallet(),
+          historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, [owed]),
+        });
 
         yield* letItRun;
 

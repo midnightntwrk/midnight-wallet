@@ -16,6 +16,7 @@
 // no key transformation to perform, since v8 verifying keys are already bare hex strings on both sides. Every UTXO
 // crosses, and every one of them crosses as AVAILABLE — a booking made for a transaction of the previous ledger
 // version outlives its own reason at the boundary.
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { IndexerLiveness, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Effect, HashMap, Option } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -29,6 +30,7 @@ import {
 import { makeDefaultV1SerializationCapability } from '../Serialization.js';
 import { UnshieldedState } from '../UnshieldedState.js';
 import { fixtureOwner, fixtureTransaction, fixtureUtxo } from './syncFixtures.js';
+import { historyOwedBy, historyUpdateTrait } from '../HistoryDrain.js';
 
 const owner = fixtureOwner();
 
@@ -103,9 +105,14 @@ describe('unshielded state migration', () => {
       ];
       const previous = previousWallet({ available: [], appliedId: 4n, protocolVersion: 6n });
 
-      const wallet = await Effect.runPromise(makeCrossLedgerMigration().migrate({ ...previous, historyBacklog: owed }));
+      const wallet = await Effect.runPromise(
+        makeCrossLedgerMigration().migrate({
+          ...previous,
+          historyBacklog: HistoryBacklog.fromEntries(historyUpdateTrait, owed),
+        }),
+      );
 
-      expect(wallet.historyBacklog).toEqual(owed);
+      expect(historyOwedBy(wallet)).toEqual(owed);
     });
 
     it('carries every UTXO across, value for value', async () => {

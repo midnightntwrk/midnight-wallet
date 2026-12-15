@@ -35,6 +35,7 @@ import {
   type ProtocolVersion,
   type VariantState,
 } from '@midnightntwrk/wallet-sdk-abstractions';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import * as Variants from '@midnightntwrk/wallet-sdk-utilities/testing/variants';
@@ -108,9 +109,10 @@ const sideOf = (wallet: V1CoreWallet | V2CoreWallet): MigrationSide => ({
   owedHashes: owedHashesOf(wallet.historyBacklog),
 });
 
-const owedHashesOf = (
-  backlog: readonly { readonly transaction: { readonly hash: string } }[] | undefined,
-): readonly string[] => (backlog ?? []).map((owed) => owed.transaction.hash);
+const owedHashesOf = <TEntry extends { readonly transaction: { readonly hash: string } }>(
+  backlog: HistoryBacklog.HistoryBacklog<TEntry> | undefined,
+): readonly string[] =>
+  HistoryBacklog.entries(backlog ?? HistoryBacklog.empty<TEntry>()).map((owed) => owed.transaction.hash);
 
 /** A held UTXO reduced to plain data, comparable across the two ledger versions. */
 const plainUtxo = (held: {

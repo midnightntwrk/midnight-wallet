@@ -15,6 +15,7 @@
 // there that a snapshot's address really derives from its verifying key, and reports a mismatch as the cross-scheme
 // mix it is. Only the SCHEME LABELLING of that error is v9-only — ledger-v8 has a single signature scheme — so the v8
 // variant makes the same assertion and reports it as an ordinary wallet error.
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import * as ledger from '@midnightntwrk/ledger-v8';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
@@ -27,6 +28,7 @@ import { type PendingUtxo, UnshieldedState, UtxoWithMeta } from '../UnshieldedSt
 import { OtherWalletError } from '../WalletError.js';
 import { generateMockUtxoWithMeta, utxoHash } from './testUtils.js';
 import { type OwedHistoryUpdate } from '../../SnapshotFormat.js';
+import { historyOwedBy, historyUpdateTrait } from '../HistoryDrain.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -369,37 +371,54 @@ describe('V1 unshielded snapshot carrying what the wallet owes its transaction h
 
   it('should restore everything the wallet owes, each transaction exactly as sync delivered it, so a restart writes what the wallet had not written', () => {
     const restored = pipe(
-      capability.deserialize(capability.serialize({ ...wallet(), historyBacklog: owedHistory })),
+      capability.deserialize(
+        capability.serialize({
+          ...wallet(),
+          historyBacklog: HistoryBacklog.fromEntries(historyUpdateTrait, owedHistory),
+        }),
+      ),
       EitherOps.getOrThrowLeft,
     );
 
-    expect(restored.historyBacklog).toEqual(owedHistory);
+    expect(historyOwedBy(restored)).toEqual(owedHistory);
   });
 
   it('should write no field for a wallet that owes nothing, so its snapshot keeps the bytes it had', () => {
     const rewritten = JSON.parse(capability.serialize({ ...wallet(), historyBacklog: [] })) as Record<string, unknown>;
 
     expect('historyBacklog' in rewritten).toBe(false);
-    expect(capability.serialize({ ...wallet(), historyBacklog: [] })).toEqual(capability.serialize(wallet()));
+    expect(capability.serialize({ ...wallet(), historyBacklog: HistoryBacklog.empty() })).toEqual(
+      capability.serialize(wallet()),
+    );
   });
 
   it('should read a snapshot without the field as a wallet that owes nothing', () => {
     const restored = pipe(capability.deserialize(capability.serialize(wallet())), EitherOps.getOrThrowLeft);
 
-    expect(restored.historyBacklog ?? []).toEqual([]);
+    expect(historyOwedBy(restored)).toEqual([]);
   });
 
   it('should owe a transaction once when its snapshot records it twice, merging the later record into the place of the first, so it is written once', () => {
     const first = owedHistory[0];
     const createdLater = { ...first.createdUtxos[0], utxo: { ...first.createdUtxos[0].utxo, outputNo: 4 } };
     const laterPartOfFirst = { ...first, createdUtxos: [createdLater], spentUtxos: [] };
-    const snapshot = capability.serialize({ ...wallet(), historyBacklog: [first, owedHistory[1], laterPartOfFirst] });
+    // A wallet owes each transaction once, so a snapshot recording one twice was edited or damaged after it was
+    // written: this one is a wallet's own snapshot with the later record appended to what it owes.
+    const owingAsJson = (owed: readonly (typeof first)[]) =>
+      JSON.parse(
+        capability.serialize({ ...wallet(), historyBacklog: HistoryBacklog.fromEntries(historyUpdateTrait, owed) }),
+      ) as Record<string, unknown> & { historyBacklog: readonly unknown[] };
+    const owingBoth = owingAsJson([first, owedHistory[1]]);
+    const snapshot = JSON.stringify({
+      ...owingBoth,
+      historyBacklog: [...owingBoth.historyBacklog, ...owingAsJson([laterPartOfFirst]).historyBacklog],
+    });
     // The premise: the snapshot itself holds both records, so only restoring it can merge them.
     expect((JSON.parse(snapshot) as { historyBacklog: readonly unknown[] }).historyBacklog).toHaveLength(3);
 
     const restored = pipe(capability.deserialize(snapshot), EitherOps.getOrThrowLeft);
 
-    expect(restored.historyBacklog).toEqual([
+    expect(historyOwedBy(restored)).toEqual([
       { ...first, createdUtxos: [...first.createdUtxos, createdLater] },
       owedHistory[1],
     ]);
@@ -417,7 +436,7 @@ describe('V1 unshielded snapshot carrying what the wallet owes its transaction h
       unknown
     >;
 
-    expect(restored.historyBacklog).toEqual(owedHistory);
+    expect(historyOwedBy(restored)).toEqual(owedHistory);
     expect(rewritten).toMatchObject(fromALaterRelease);
     expect(owingNothing).toMatchObject(fromALaterRelease);
     expect('historyBacklog' in owingNothing).toBe(false);

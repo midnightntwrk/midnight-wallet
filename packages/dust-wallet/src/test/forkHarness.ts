@@ -46,6 +46,7 @@ import {
   LedgerParameters as V9LedgerParameters,
 } from '@midnightntwrk/ledger-v9';
 import { type NetworkId, type ProtocolState, type ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { Deferred, Effect, FiberId, Option, Stream, pipe } from 'effect';
@@ -117,12 +118,16 @@ export type CapturedMigration = Readonly<{
   }>;
 }>;
 
+const owedHashesOf = <TEntry extends { readonly hash: string }>(
+  backlog: HistoryBacklog.HistoryBacklog<TEntry> | undefined,
+): readonly string[] => HistoryBacklog.entries(backlog ?? HistoryBacklog.empty<TEntry>()).map((owed) => owed.hash);
+
 const captureInput = (previousState: V2Migration.PreviousLedgerWallet): CapturedMigration['from'] => ({
   dustPublicKey: previousState.publicKey.publicKey,
   networkId: previousState.networkId,
   protocolVersion: previousState.protocolVersion,
   appliedIndex: previousState.progress.appliedIndex,
-  owedHashes: (previousState.historyBacklog ?? []).map((owed) => owed.hash),
+  owedHashes: owedHashesOf(previousState.historyBacklog),
 });
 
 const captureOutput = (migrated: V2CoreWallet): CapturedMigration['to'] => ({
@@ -130,7 +135,7 @@ const captureOutput = (migrated: V2CoreWallet): CapturedMigration['to'] => ({
   networkId: migrated.networkId,
   protocolVersion: migrated.protocolVersion,
   appliedIndex: migrated.progress.appliedIndex,
-  owedHashes: (migrated.historyBacklog ?? []).map((owed) => owed.hash),
+  owedHashes: owedHashesOf(migrated.historyBacklog),
   dustCount: migrated.state.utxos.length,
   pendingDustCount: migrated.pendingDust.length,
   commitmentTreeRoot: migrated.state.commitmentTreeRoot(),

@@ -22,7 +22,7 @@ import {
   NetworkId,
   ProtocolVersion,
 } from '@midnightntwrk/wallet-sdk-abstractions';
-import { chooseCoin } from '@midnightntwrk/wallet-sdk-capabilities';
+import { chooseCoin, HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { StateChange, type Variant, VersionChangeType } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { DateOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
@@ -60,6 +60,7 @@ import { UnshieldedState } from '../UnshieldedState.js';
 import { type DefaultV2Configuration, V2Builder } from '../V2Builder.js';
 import { InsufficientFundsError, SyncWalletError, TransactionHistoryError, type WalletError } from '../WalletError.js';
 import { fixtureOwner, fixtureTransaction, fixtureUtxo } from './syncFixtures.js';
+import { historyOwedBy, historyUpdateTrait } from '../HistoryDrain.js';
 
 const owner = fixtureOwner();
 
@@ -226,10 +227,13 @@ const paid = (id: number): UnshieldedUpdate =>
 const failed = (id: number): UnshieldedUpdate =>
   fixtureTransaction({ id, protocolVersion: 9, createdUtxos: [fixtureUtxo(owner, 5n, id)], status: 'FAILURE' });
 
-const owing = (...owed: readonly UnshieldedUpdate[]): CoreWallet => ({ ...walletAt(0n), historyBacklog: owed });
+const owing = (...owed: readonly UnshieldedUpdate[]): CoreWallet => ({
+  ...walletAt(0n),
+  historyBacklog: HistoryBacklog.fromEntries(historyUpdateTrait, owed),
+});
 
 const owedHashes = (wallet: CoreWallet): readonly string[] =>
-  (wallet.historyBacklog ?? []).map((owed) => owed.transaction.hash);
+  historyOwedBy(wallet).map((owed) => owed.transaction.hash);
 
 /** Seconds between consecutive puts. */
 const gapsBetween = (calls: readonly PutCall[]): readonly number[] =>
@@ -308,7 +312,7 @@ describe('the V2 variant writing the history its state owes', () => {
         yield* letItRun;
         // The premise: both puts are in storage.
         expect((yield* history.puts).map(({ update }) => update.transaction.hash)).toEqual(['hash-1', 'hash-2']);
-        expect((yield* SubscriptionRef.get(stateRef)).historyBacklog).toEqual(owed);
+        expect(historyOwedBy(yield* SubscriptionRef.get(stateRef))).toEqual(owed);
         yield* Deferred.succeed(secondLands, undefined);
         yield* letItRun;
         const owedOnceTheSecondLanded = owedHashes(yield* SubscriptionRef.get(stateRef));
@@ -409,7 +413,7 @@ describe('the V2 variant writing the history its state owes', () => {
         yield* letItRun;
 
         expect(applied.progress.appliedId).toBe(3n);
-        expect(applied.historyBacklog).toEqual(delivered);
+        expect(historyOwedBy(applied)).toEqual(delivered);
         expect((yield* history.puts).map(({ update }) => update)).toEqual(delivered);
         expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
       }),

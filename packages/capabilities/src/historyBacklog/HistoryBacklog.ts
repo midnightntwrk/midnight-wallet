@@ -36,6 +36,38 @@ export type HistoryBacklogTrait<TEntry> = {
 export type HistoryBacklog<TEntry> = readonly TEntry[];
 
 /**
+ * A backlog that owes nothing.
+ *
+ * @example
+ *   const owed = HistoryBacklog.add(trait, HistoryBacklog.empty(), entry);
+ *
+ * @returns The empty backlog.
+ */
+export const empty = <TEntry>(): HistoryBacklog<TEntry> => [];
+
+/**
+ * The entries the backlog owes, oldest first: in the order their transactions were first owed.
+ *
+ * @example
+ *   const snapshotField = HistoryBacklog.entries(wallet.historyBacklog);
+ *
+ * @param backlog The backlog.
+ * @returns One entry per transaction owed, oldest first.
+ */
+export const entries = <TEntry>(backlog: HistoryBacklog<TEntry>): readonly TEntry[] => backlog;
+
+/**
+ * How many transactions the backlog owes.
+ *
+ * @example
+ *   const owesNothing = HistoryBacklog.size(wallet.historyBacklog) === 0;
+ *
+ * @param backlog The backlog.
+ * @returns The number of transactions owed.
+ */
+export const size = <TEntry>(backlog: HistoryBacklog<TEntry>): number => backlog.length;
+
+/**
  * Adds an entry to the backlog: after the entries already owed if its transaction is not owed yet, merged into the owed
  * entry otherwise.
  *

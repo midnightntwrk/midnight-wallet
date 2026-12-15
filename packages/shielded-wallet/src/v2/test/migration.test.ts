@@ -25,6 +25,7 @@
  *   `byteCrossing.test.ts` is where that codec is characterized; this file is about what the migration does with it.
  */
 
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion, type SyncProgress } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -39,6 +40,7 @@ import {
   makeEmptyWalletMigration,
 } from '../Migration.js';
 import { makeDefaultV2SerializationCapability } from '../Serialization.js';
+import { historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 const seed = Buffer.alloc(32, 7);
@@ -164,9 +166,12 @@ describe('the cross-ledger migration', () => {
       },
     ];
 
-    const wallet = await crossed({ ...previousWallet(), historyBacklog: owed });
+    const wallet = await crossed({
+      ...previousWallet(),
+      historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owed),
+    });
 
-    expect(wallet.historyBacklog).toEqual(owed);
+    expect(historyOwedBy(wallet)).toEqual(owed);
   });
 
   it('records the version that triggered the hand-over, so the new variant starts inside its own range', async () => {

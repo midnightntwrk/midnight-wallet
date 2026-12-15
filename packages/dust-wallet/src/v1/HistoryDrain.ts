@@ -136,6 +136,15 @@ export const withHistoryBacklog = (
 };
 
 /**
+ * What the wallet owes its history, oldest first.
+ *
+ * @param wallet The wallet.
+ * @returns Every change it owes, oldest first; none when it owes nothing.
+ */
+export const historyOwedBy = (wallet: CoreWallet): readonly OwedHistoryChange[] =>
+  HistoryBacklog.entries(wallet.historyBacklog ?? HistoryBacklog.empty());
+
+/**
  * Adds the dust of transactions the wallet has just applied to what it owes its history, merging a later part of a
  * transaction it already owes into what it owes for that transaction.
  *

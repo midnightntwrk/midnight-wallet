@@ -41,6 +41,7 @@
  *   be built against is byte-identical, but no ledger is asked to accept anything.
  */
 
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import {
   DustSecretKey as V8SecretKey,
   Event as V8Event,
@@ -478,7 +479,7 @@ const hashesNoted = (events: readonly string[], prefix: string): readonly string
 const v2SettledAndOwingNothing = (state: ForkedState): boolean =>
   state.version >= forkVersion &&
   dustCount(state.state) === DUST_EVENT_COUNT &&
-  (state.state.historyBacklog ?? []).length === 0;
+  HistoryBacklog.size(state.state.historyBacklog ?? HistoryBacklog.empty()) === 0;
 
 describe('a dust wallet’s transaction history across a hard fork', () => {
   it('should carry what the V1 variant owes across the fork, cut its V1 lookups, and write it through the V2 variant before the replay arrives, each transaction kept once', async () =>

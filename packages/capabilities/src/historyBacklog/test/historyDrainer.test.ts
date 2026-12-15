@@ -94,10 +94,11 @@ const historyService = (
 
 type HistoryService = Effect.Effect.Success<ReturnType<typeof historyService>>;
 
-const owing = (...entries: readonly Entry[]) => SubscriptionRef.make<State>({ backlog: entries });
+const owing = (...entries: readonly Entry[]) =>
+  SubscriptionRef.make<State>({ backlog: HistoryBacklog.fromEntries(trait, entries) });
 
 const backlogOf = (state: SubscriptionRef.SubscriptionRef<State>) =>
-  SubscriptionRef.get(state).pipe(Effect.map((current) => current.backlog));
+  SubscriptionRef.get(state).pipe(Effect.map((current) => HistoryBacklog.entries(current.backlog)));
 
 const addPart = (state: SubscriptionRef.SubscriptionRef<State>, part: Entry) =>
   SubscriptionRef.update(state, (current) => ({ backlog: HistoryBacklog.add(trait, current.backlog, part) }));
@@ -105,11 +106,15 @@ const addPart = (state: SubscriptionRef.SubscriptionRef<State>, part: Entry) =>
 const startDrainer = (
   state: SubscriptionRef.SubscriptionRef<State>,
   service: HistoryService,
-  options: { readonly concurrency?: number; readonly retryWindow?: Duration.DurationInput } = {},
+  options: {
+    readonly concurrency?: number;
+    readonly retryWindow?: Duration.DurationInput;
+    readonly trait?: HistoryBacklog.HistoryBacklogTrait<Entry>;
+  } = {},
 ) =>
   Effect.fork(
     HistoryDrainer.run({
-      trait,
+      trait: options.trait ?? trait,
       state,
       backlogOf: (current) => current.backlog,
       withBacklog: (current, backlog) => ({ ...current, backlog }),
@@ -144,6 +149,33 @@ const capturingLogs = () => {
   );
   return { logged, layer };
 };
+
+/**
+ * The trait, recording the transaction of every entry it is handed. The trait is the drainer's only way to read an
+ * entry, so one that is handed only the entries a change touched does not walk the others for that change.
+ */
+const reading = () => {
+  // Test instrumentation: the trait's functions return plain values, so the hashes go into an array the test reads.
+  const read: string[] = [];
+  const readingTrait: HistoryBacklog.HistoryBacklogTrait<Entry> = {
+    hashOf: (owed) => {
+      read.push(owed.txHash);
+      return trait.hashOf(owed);
+    },
+    merge: (owed, later) => {
+      read.push(owed.txHash, later.txHash);
+      return trait.merge(owed, later);
+    },
+    equals: (a, b) => {
+      read.push(a.txHash, b.txHash);
+      return trait.equals(a, b);
+    },
+  };
+  return { read, trait: readingTrait };
+};
+
+/** Transactions t0 to t(count - 1), owed oldest first. */
+const manyOwed = (count: number): readonly Entry[] => EArray.makeBy(count, (i) => entry(`t${i}`, `c${i}`));
 
 // A random draw of 0 leaves every wait at its full length: jitter only ever shortens a wait.
 const fullWaits = Random.fixed([0]);
@@ -685,6 +717,105 @@ describe('HistoryDrainer', () => {
           expect(stoppedBeforeTheWriteEnded).toBe(false);
           expect(Option.isSome(yield* Fiber.poll(interrupting))).toBe(true);
           expect(yield* Fiber.join(interrupting)).toEqual([]);
+        }),
+      ));
+  });
+
+  describe('work per state change', () => {
+    it('should read no owed entry when the state changes but its backlog does not, so an unrelated update costs the same however much is owed', () =>
+      runTest(
+        Effect.gen(function* () {
+          const state = yield* owing(...manyOwed(20));
+          const service = yield* historyService({ lookUp: () => Effect.never });
+          const { read, trait: readingTrait } = reading();
+          yield* startDrainer(state, service, { trait: readingTrait });
+          yield* letItRun;
+          const readBefore = read.length;
+
+          yield* SubscriptionRef.update(state, (current) => ({ ...current }));
+          yield* letItRun;
+
+          expect(read.slice(readBefore)).toEqual([]);
+        }),
+      ));
+
+    it('should read only the new entry when one more transaction is owed, so owing n transactions while others wait costs time linear in n', () =>
+      runTest(
+        Effect.gen(function* () {
+          const state = yield* owing(...manyOwed(20));
+          const service = yield* historyService({ lookUp: () => Effect.never });
+          const { read, trait: readingTrait } = reading();
+          yield* startDrainer(state, service, { trait: readingTrait });
+          yield* letItRun;
+          const readBefore = read.length;
+
+          yield* addPart(state, entry('new', 'n1'));
+          yield* letItRun;
+
+          expect(read.slice(readBefore).filter((hash) => hash !== 'new')).toEqual([]);
+        }),
+      ));
+
+    it('should read no other owed entry when it writes one and removes it, so draining n transactions costs time linear in n', () =>
+      runTest(
+        Effect.gen(function* () {
+          const state = yield* owing(...manyOwed(20));
+          const firstWrite = yield* gate();
+          const othersHeld = yield* gate();
+          const service = yield* historyService({
+            write: (owed) => Deferred.await(owed.txHash === 't0' ? firstWrite : othersHeld),
+          });
+          const { read, trait: readingTrait } = reading();
+          yield* startDrainer(state, service, { trait: readingTrait, concurrency: 20 });
+          yield* letItRun;
+          // Every entry is already in its write, so nothing starts once t0's ends: only its write and removal count.
+          expect(yield* service.writes()).toHaveLength(20);
+          const readBefore = read.length;
+
+          yield* Deferred.succeed(firstWrite, undefined);
+          yield* letItRun;
+
+          // The premise: the write landed and its entry is no longer owed.
+          expect((yield* backlogOf(state)).map((owed) => owed.txHash)).not.toContain('t0');
+          expect(read.slice(readBefore).filter((hash) => hash !== 't0')).toEqual([]);
+        }),
+      ));
+
+    it('should write everything owed in a backlog the wallet starts afresh, after dropping the one it had emptied', () =>
+      runTest(
+        Effect.gen(function* () {
+          // A wallet that holds no backlog once it owes nothing, and starts a new one for the next transaction it owes.
+          type Dropping = Readonly<{ backlog?: HistoryBacklog.HistoryBacklog<Entry> }>;
+          const state = yield* SubscriptionRef.make<Dropping>({
+            backlog: HistoryBacklog.fromEntries(trait, [entry('a', 'a1'), entry('b', 'b1'), entry('c', 'c1')]),
+          });
+          const service = yield* historyService();
+          yield* Effect.fork(
+            HistoryDrainer.run({
+              trait,
+              state,
+              backlogOf: (current) => current.backlog ?? HistoryBacklog.empty(),
+              withBacklog: (current, backlog) => (HistoryBacklog.size(backlog) === 0 ? {} : { ...current, backlog }),
+              lookUp: service.lookUp,
+              write: service.write,
+              isRefusal: (failure) => failure.refused,
+              retryWindow: Duration.minutes(10),
+            }),
+          );
+          yield* letItRun;
+          // The premise: the first backlog was drained and dropped.
+          expect((yield* SubscriptionRef.get(state)).backlog).toBeUndefined();
+
+          const later = ['d', 'e', 'f', 'g', 'h'].map((hash) => entry(hash, `${hash}1`));
+          yield* SubscriptionRef.set(state, { backlog: HistoryBacklog.fromEntries(trait, later) });
+          yield* letItRun;
+
+          const written = EArray.sort(
+            entriesOf(yield* service.writes()).map((owed) => owed.txHash),
+            Order.string,
+          );
+          expect(written).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+          expect((yield* SubscriptionRef.get(state)).backlog).toBeUndefined();
         }),
       ));
   });

@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { NetworkId, SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Array as Arr, pipe } from 'effect';
@@ -19,6 +20,7 @@ import { makeDefaultV2SerializationCapability } from '../Serialization.js';
 import { Either } from 'effect';
 import { CoreWallet } from '../CoreWallet.js';
 import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
+import { historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 
 const minutes = (mins: number) => 1_000 * 60 * mins;
 vi.setConfig({ testTimeout: minutes(1) });
@@ -195,7 +197,10 @@ describe('V2 Wallet serialization', () => {
 
     it('should keep what the wallet owes its history on a snapshot taken mid-crossing', () => {
       const capability = makeDefaultV2SerializationCapability();
-      const owingMidCrossing: CoreWallet = { ...midCrossing(), historyBacklog: owedHistory };
+      const owingMidCrossing: CoreWallet = {
+        ...midCrossing(),
+        historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owedHistory),
+      };
 
       const restored = pipe(
         capability.deserialize(null, capability.serialize(owingMidCrossing)),
@@ -203,7 +208,7 @@ describe('V2 Wallet serialization', () => {
       );
 
       expect(restored.coinHashesPending).toBe(true);
-      expect(restored.historyBacklog).toEqual(owedHistory);
+      expect(historyOwedBy(restored)).toEqual(owedHistory);
     });
 
     it('restores a full state with no hashes over it, still marked pending', () => {
@@ -449,11 +454,17 @@ describe('V2 shielded snapshot carrying what the wallet owes its transaction his
 
   it('should restore every owed section, with its transaction, protocol version and coins, so a restart writes what the wallet had not written', () => {
     const restored = pipe(
-      capability.deserialize(null, capability.serialize({ ...emptyWallet(), historyBacklog: owedHistory })),
+      capability.deserialize(
+        null,
+        capability.serialize({
+          ...emptyWallet(),
+          historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owedHistory),
+        }),
+      ),
       EitherOps.getOrThrowLeft,
     );
 
-    expect(restored.historyBacklog).toEqual(owedHistory);
+    expect(historyOwedBy(restored)).toEqual(owedHistory);
   });
 
   it('should write no field for a wallet that owes nothing, so its snapshot keeps the bytes it had', () => {
@@ -463,29 +474,41 @@ describe('V2 shielded snapshot carrying what the wallet owes its transaction his
     >;
 
     expect('historyBacklog' in rewritten).toBe(false);
-    expect(capability.serialize({ ...emptyWallet(), historyBacklog: [] })).toEqual(capability.serialize(emptyWallet()));
+    expect(capability.serialize({ ...emptyWallet(), historyBacklog: HistoryBacklog.empty() })).toEqual(
+      capability.serialize(emptyWallet()),
+    );
   });
 
   it('should read a snapshot without the field as a wallet that owes nothing', () => {
     const restored = pipe(capability.deserialize(null, capability.serialize(emptyWallet())), EitherOps.getOrThrowLeft);
 
-    expect(restored.historyBacklog ?? []).toEqual([]);
+    expect(historyOwedBy(restored)).toEqual([]);
   });
 
   it('should owe a transaction once when its snapshot records it twice, merging the later record into the place of the first, so it is written once', () => {
     const first = owedHistory[0];
     const spentLater = { type: ledger.shieldedToken().raw, nonce: 'cc'.repeat(32), value: 7n, mtIndex: 5n };
     const laterPartOfFirst = { ...first, shielded: { receivedCoins: [], spentCoins: [spentLater] } };
-    const snapshot = capability.serialize({
-      ...emptyWallet(),
-      historyBacklog: [first, owedHistory[1], laterPartOfFirst],
+    // A wallet owes each transaction once, so a snapshot recording one twice was edited or damaged after it was
+    // written: this one is a wallet's own snapshot with the later record appended to what it owes.
+    const owingAsJson = (owed: readonly (typeof first)[]) =>
+      JSON.parse(
+        capability.serialize({
+          ...emptyWallet(),
+          historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owed),
+        }),
+      ) as Record<string, unknown> & { historyBacklog: readonly unknown[] };
+    const owingBoth = owingAsJson([first, owedHistory[1]]);
+    const snapshot = JSON.stringify({
+      ...owingBoth,
+      historyBacklog: [...owingBoth.historyBacklog, ...owingAsJson([laterPartOfFirst]).historyBacklog],
     });
     // The premise: the snapshot itself holds both records, so only restoring it can merge them.
     expect((JSON.parse(snapshot) as { historyBacklog: readonly unknown[] }).historyBacklog).toHaveLength(3);
 
     const restored = pipe(capability.deserialize(null, snapshot), EitherOps.getOrThrowLeft);
 
-    expect(restored.historyBacklog).toEqual([
+    expect(historyOwedBy(restored)).toEqual([
       { ...first, shielded: { receivedCoins: first.shielded.receivedCoins, spentCoins: [spentLater] } },
       owedHistory[1],
     ]);
