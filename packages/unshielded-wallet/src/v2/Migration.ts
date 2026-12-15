@@ -25,6 +25,7 @@ import { UnshieldedState, UtxoWithMeta } from './UnshieldedState.js';
 import { type WalletError } from './WalletError.js';
 import { type OwedHistoryUpdate } from '../SnapshotFormat.js';
 import { withHistoryBacklog } from './HistoryDrain.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 
 /**
  * How this variant produces its first state from whatever came before it.
@@ -115,7 +116,7 @@ export type PreviousLedgerWallet = Readonly<{
   protocolVersion: bigint;
   progress: SyncProgressData;
   /** The transactions the previous wallet applied and had not yet written to its history, when it owed any. */
-  historyBacklog?: readonly OwedHistoryUpdate[];
+  historyBacklog?: HistoryBacklog.HistoryBacklog<OwedHistoryUpdate>;
   /** The snapshot fields the previous wallet was restored with and did not declare, when it carried any. */
   unknownFields?: SnapshotFormat.UnknownFields;
 }>;
@@ -227,7 +228,7 @@ export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet>
             ),
             { indexerLiveness: carriedVerdict(previousState.progress.indexerLiveness) },
           ),
-          previousState.historyBacklog ?? [],
+          previousState.historyBacklog ?? HistoryBacklog.empty<OwedHistoryUpdate>(),
         ),
         previousState.unknownFields ?? {},
       ),

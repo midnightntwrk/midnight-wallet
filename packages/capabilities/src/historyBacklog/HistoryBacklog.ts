@@ -10,7 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import { Array as EArray, Option, pipe } from 'effect';
+import { Array as EArray, HashMap, Option, Order, RedBlackTree, pipe } from 'effect';
 
 /**
  * How a wallet's owed history entries are told apart, combined and compared. Each wallet supplies its own, since only
@@ -32,18 +32,51 @@ export type HistoryBacklogTrait<TEntry> = {
   equals: (a: TEntry, b: TEntry) => boolean;
 };
 
-/** The history entries a wallet still owes, oldest first, at most one per transaction hash. */
-export type HistoryBacklog<TEntry> = readonly TEntry[];
+/** Where an owed entry sits: when its transaction was first owed, and when its entry last changed. */
+type Slot<TEntry> = Readonly<{ entry: TEntry; owedAt: number; changedAt: number }>;
 
 /**
- * A backlog that owes nothing.
+ * The history entries a wallet still owes, at most one per transaction hash, oldest first. Build, change and read it
+ * only through this module.
+ *
+ * @remarks
+ *   Keyed by hash, so owing, merging and removing an entry never walk the others: each takes time logarithmic in how many
+ *   are owed. Owing or merging an entry takes the next number of the backlog's own count, so what changed since a given
+ *   number is a range of `byChange`, and `lineage` tells one backlog's changes from those of another started afresh.
+ */
+export type HistoryBacklog<TEntry> = Readonly<{
+  /** Set once by {@link empty}, and kept by every change: two backlogs that share it count their changes alike. */
+  lineage: symbol;
+  /** The number the next entry owed or merged takes. */
+  next: number;
+  /** The owed entry of each transaction hash, and where it sits. */
+  slots: HashMap.HashMap<string, Slot<TEntry>>;
+  /** Transaction hashes by when they were first owed: the order entries are read and written in. */
+  byOwed: RedBlackTree.RedBlackTree<number, string>;
+  /** Transaction hashes by when their entry last changed. */
+  byChange: RedBlackTree.RedBlackTree<number, string>;
+}>;
+
+/**
+ * A backlog that owes nothing. Each call starts a backlog of its own, whose changes are counted apart from every
+ * other's: build each backlog from its own call, never from one empty backlog kept and shared.
  *
  * @example
  *   const owed = HistoryBacklog.add(trait, HistoryBacklog.empty(), entry);
  *
- * @returns The empty backlog.
+ * @returns An empty backlog.
  */
-export const empty = <TEntry>(): HistoryBacklog<TEntry> => [];
+export const empty = <TEntry>(): HistoryBacklog<TEntry> => ({
+  lineage: Symbol('HistoryBacklog'),
+  next: 0,
+  slots: HashMap.empty(),
+  byOwed: RedBlackTree.empty(Order.number),
+  byChange: RedBlackTree.empty(Order.number),
+});
+
+/** The entries the given hashes are owed for, in the order of the hashes. */
+const entriesFor = <TEntry>(backlog: HistoryBacklog<TEntry>, hashes: Iterable<string>): readonly TEntry[] =>
+  EArray.filterMap(Array.from(hashes), (hash) => Option.map(HashMap.get(backlog.slots, hash), (slot) => slot.entry));
 
 /**
  * The entries the backlog owes, oldest first: in the order their transactions were first owed.
@@ -54,7 +87,8 @@ export const empty = <TEntry>(): HistoryBacklog<TEntry> => [];
  * @param backlog The backlog.
  * @returns One entry per transaction owed, oldest first.
  */
-export const entries = <TEntry>(backlog: HistoryBacklog<TEntry>): readonly TEntry[] => backlog;
+export const entries = <TEntry>(backlog: HistoryBacklog<TEntry>): readonly TEntry[] =>
+  entriesFor(backlog, RedBlackTree.values(backlog.byOwed));
 
 /**
  * How many transactions the backlog owes.
@@ -65,11 +99,11 @@ export const entries = <TEntry>(backlog: HistoryBacklog<TEntry>): readonly TEntr
  * @param backlog The backlog.
  * @returns The number of transactions owed.
  */
-export const size = <TEntry>(backlog: HistoryBacklog<TEntry>): number => backlog.length;
+export const size = <TEntry>(backlog: HistoryBacklog<TEntry>): number => HashMap.size(backlog.slots);
 
 /**
  * Adds an entry to the backlog: after the entries already owed if its transaction is not owed yet, merged into the owed
- * entry otherwise.
+ * entry otherwise. Reads no entry owed for another transaction.
  *
  * @example
  *   const owed = HistoryBacklog.add(trait, wallet.historyBacklog, entry);
@@ -83,14 +117,29 @@ export const add = <TEntry>(
   trait: HistoryBacklogTrait<TEntry>,
   backlog: HistoryBacklog<TEntry>,
   entry: TEntry,
-): HistoryBacklog<TEntry> =>
-  pipe(
-    EArray.findFirstIndex(backlog, (owed) => trait.hashOf(owed) === trait.hashOf(entry)),
-    Option.match({
-      onNone: () => EArray.append(backlog, entry),
-      onSome: (index) => EArray.modify(backlog, index, (owed) => trait.merge(owed, entry)),
+): HistoryBacklog<TEntry> => {
+  const hash = trait.hashOf(entry);
+  const at = backlog.next;
+  return Option.match(HashMap.get(backlog.slots, hash), {
+    onNone: () => ({
+      ...backlog,
+      next: at + 1,
+      slots: HashMap.set(backlog.slots, hash, { entry, owedAt: at, changedAt: at }),
+      byOwed: RedBlackTree.insert(backlog.byOwed, at, hash),
+      byChange: RedBlackTree.insert(backlog.byChange, at, hash),
     }),
-  );
+    onSome: (slot) => ({
+      ...backlog,
+      next: at + 1,
+      slots: HashMap.set(backlog.slots, hash, {
+        entry: trait.merge(slot.entry, entry),
+        owedAt: slot.owedAt,
+        changedAt: at,
+      }),
+      byChange: RedBlackTree.insert(RedBlackTree.removeFirst(backlog.byChange, slot.changedAt), at, hash),
+    }),
+  });
+};
 
 /**
  * Builds a backlog from entries read back from storage, such as a snapshot: each transaction owed once, every later
@@ -110,11 +159,11 @@ export const add = <TEntry>(
 export const fromEntries = <TEntry>(
   trait: HistoryBacklogTrait<TEntry>,
   entries: readonly TEntry[],
-): HistoryBacklog<TEntry> => entries.reduce<HistoryBacklog<TEntry>>((backlog, entry) => add(trait, backlog, entry), []);
+): HistoryBacklog<TEntry> => entries.reduce((backlog, entry) => add(trait, backlog, entry), empty<TEntry>());
 
 /**
  * Drops a written entry from the backlog, unless a later part of its transaction was merged in while it was being
- * written: then the entry stays, to be written again with that part.
+ * written: then the entry stays, to be written again with that part. Reads no entry owed for another transaction.
  *
  * @example
  *   const owed = HistoryBacklog.removeIfUnchanged(trait, wallet.historyBacklog, written);
@@ -128,14 +177,19 @@ export const removeIfUnchanged = <TEntry>(
   trait: HistoryBacklogTrait<TEntry>,
   backlog: HistoryBacklog<TEntry>,
   written: TEntry,
-): HistoryBacklog<TEntry> =>
-  pipe(
-    EArray.findFirstIndex(
-      backlog,
-      (owed) => trait.hashOf(owed) === trait.hashOf(written) && trait.equals(owed, written),
-    ),
+): HistoryBacklog<TEntry> => {
+  const hash = trait.hashOf(written);
+  return pipe(
+    HashMap.get(backlog.slots, hash),
+    Option.filter((slot) => trait.equals(slot.entry, written)),
     Option.match({
       onNone: () => backlog,
-      onSome: (index) => EArray.remove(backlog, index),
+      onSome: (slot) => ({
+        ...backlog,
+        slots: HashMap.remove(backlog.slots, hash),
+        byOwed: RedBlackTree.removeFirst(backlog.byOwed, slot.owedAt),
+        byChange: RedBlackTree.removeFirst(backlog.byChange, slot.changedAt),
+      }),
     }),
   );
+};

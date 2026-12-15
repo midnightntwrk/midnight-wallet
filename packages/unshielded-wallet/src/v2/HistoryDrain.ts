@@ -53,7 +53,7 @@ export const withHistoryBacklog = (
   backlog: HistoryBacklog.HistoryBacklog<OwedHistoryUpdate>,
 ): CoreWallet => {
   const { historyBacklog: _, ...rest } = wallet;
-  return backlog.length === 0 ? rest : { ...rest, historyBacklog: backlog };
+  return HistoryBacklog.size(backlog) === 0 ? rest : { ...rest, historyBacklog: backlog };
 };
 
 /**
@@ -63,7 +63,7 @@ export const withHistoryBacklog = (
  * @returns Every update it owes, oldest first; none when it owes nothing.
  */
 export const historyOwedBy = (wallet: CoreWallet): readonly OwedHistoryUpdate[] =>
-  HistoryBacklog.entries(wallet.historyBacklog ?? HistoryBacklog.empty());
+  HistoryBacklog.entries(wallet.historyBacklog ?? HistoryBacklog.empty<OwedHistoryUpdate>());
 
 /**
  * Adds a transaction the wallet has just applied to what it owes its history.
@@ -73,7 +73,10 @@ export const historyOwedBy = (wallet: CoreWallet): readonly OwedHistoryUpdate[] 
  * @returns The wallet owing the transaction too.
  */
 export const oweHistory = (wallet: CoreWallet, update: UnshieldedUpdate): CoreWallet =>
-  withHistoryBacklog(wallet, HistoryBacklog.add(historyUpdateTrait, wallet.historyBacklog ?? [], update));
+  withHistoryBacklog(
+    wallet,
+    HistoryBacklog.add(historyUpdateTrait, wallet.historyBacklog ?? HistoryBacklog.empty<OwedHistoryUpdate>(), update),
+  );
 
 /**
  * How long after an owed transaction's put first fails it is retried quickly, waiting from 1 s doubling to 30 s, before
@@ -103,7 +106,7 @@ export const drainHistory = (options: DrainHistoryOptions): Effect.Effect<never>
   HistoryDrainer.run({
     trait: historyUpdateTrait,
     state: options.stateRef,
-    backlogOf: (wallet: CoreWallet) => wallet.historyBacklog ?? [],
+    backlogOf: (wallet: CoreWallet) => wallet.historyBacklog ?? HistoryBacklog.empty<OwedHistoryUpdate>(),
     withBacklog: withHistoryBacklog,
     lookUp: () => Effect.void,
     write: (update) => options.transactionHistoryService.put(update),

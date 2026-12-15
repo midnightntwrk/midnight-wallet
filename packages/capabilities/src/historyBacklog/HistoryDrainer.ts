@@ -18,7 +18,6 @@ import {
   Duration,
   Effect,
   HashMap,
-  HashSet,
   Option,
   Queue,
   Random,
@@ -27,6 +26,7 @@ import {
   SubscriptionRef,
   SynchronizedRef,
 } from 'effect';
+import * as BacklogChanges from './BacklogChanges.js';
 import { type HistoryBacklog, type HistoryBacklogTrait, removeIfUnchanged } from './HistoryBacklog.js';
 
 /** What a drainer needs from the wallet it writes history for. */
@@ -35,7 +35,12 @@ export type HistoryDrainerOptions<TState, TEntry, TDetails, E> = {
   trait: HistoryBacklogTrait<TEntry>;
   /** The variant's state, which carries the backlog. */
   state: SubscriptionRef.SubscriptionRef<TState>;
-  /** Reads the backlog out of the state. */
+  /**
+   * Reads the backlog out of the state. The drainer reads only what changed since it last read, so each backlog read
+   * must be the last one read, changed since only through `HistoryBacklog`'s functions, or one started afresh with
+   * `empty` or `fromEntries`. An earlier version put back would leave unread what it owes that the later one did not.
+   * Only the drainer removes entries: the wallet adds them.
+   */
   backlogOf: (state: TState) => HistoryBacklog<TEntry>;
   /** Puts a backlog into the state, leaving everything else as it is. */
   withBacklog: (state: TState, backlog: HistoryBacklog<TEntry>) => TState;
@@ -96,14 +101,17 @@ const waitBeforeRetry = (failures: Failures, pastWindow: boolean, draw: number):
  * until interrupted.
  *
  * @remarks
- *   A scan queues every owed entry that is idle, after each change to the state and after each attempt ends. Workers take
- *   queued entries in order and read each one afresh from the state, so parts added while it waited are written with
- *   it. The write and the removal that follows it are uninterruptible: the storage call cannot be cancelled, and
- *   whoever writes the entry next must not race it. The removal leaves an entry that gained a part during the write, to
- *   be written again. An entry that fails waits for its retry outside the workers, and one refused waits for a later
- *   part, or for the next drainer. A defect, thrown or not, is retried like a temporary failure, even when it comes
- *   with a refusal: it says nothing about the entry. Interrupting the drainer cancels every lookup at once and waits
- *   only for the writes already handed to the storage.
+ *   After each change to the state, a scan queues the idle entries among those added or changed since the last scan,
+ *   oldest first, so a change costs what it touches rather than what is owed; the first scan, and one of a backlog the
+ *   wallet started afresh, read the whole backlog. An entry whose attempt ends is queued again at once if it is still
+ *   owed and due, since no later scan visits an entry that has not changed. Workers take queued entries in order and
+ *   read each one afresh from the state, so parts added while it waited are written with it. The write and the removal
+ *   that follows it are uninterruptible: the storage call cannot be cancelled, and whoever writes the entry next must
+ *   not race it. The removal leaves an entry that gained a part during the write, to be written again. An entry that
+ *   fails waits for its retry outside the workers, and one refused waits for a later part, or for the next drainer. A
+ *   defect, thrown or not, is retried like a temporary failure, even when it comes with a refusal: it says nothing
+ *   about the entry. Interrupting the drainer cancels every lookup at once and waits only for the writes already handed
+ *   to the storage.
  * @example
  *   yield * Effect.forkScoped(HistoryDrainer.run(options));
  *
@@ -131,28 +139,54 @@ export const run = <TState, TEntry, TDetails, E>(
         onSome: (current) => current._tag === 'Refused' && !trait.equals(owed, current.entry),
       });
 
-    // Queues every owed entry that is idle, oldest first, and forgets refusals of entries no longer owed.
+    // How far the scans have read the backlog's changes. Only the scanning fiber reads or sets it, inside a scan.
+    const scanned = yield* Ref.make(Option.none<BacklogChanges.Mark>());
+
+    // Queues the idle entries among those added or changed since the last scan, oldest change first. Reading the whole
+    // backlog, when it is one the last scan did not read, it also forgets refusals of entries no longer owed.
     const scan = SynchronizedRef.modifyEffect(statuses, (current) =>
-      SubscriptionRef.get(state).pipe(
-        Effect.map(backlogOf),
-        Effect.map((backlog) => {
-          const owedHashes = HashSet.fromIterable(backlog.map(trait.hashOf));
-          const due = EArray.filter(backlog, (owed) => isDue(owed, HashMap.get(current, trait.hashOf(owed)))).map(
-            trait.hashOf,
+      Effect.all([SubscriptionRef.get(state), Ref.get(scanned)]).pipe(
+        Effect.flatMap(([whole, mark]) => {
+          const backlog = backlogOf(whole);
+          const changes = BacklogChanges.changedSince(backlog, mark);
+          const due = EArray.filter(changes.entries, (owed) =>
+            isDue(owed, HashMap.get(current, trait.hashOf(owed))),
+          ).map(trait.hashOf);
+          const kept = changes.whole
+            ? HashMap.filter(
+                current,
+                (status, hash) => status._tag !== 'Refused' || Option.isSome(BacklogChanges.get(backlog, hash)),
+              )
+            : current;
+          return Ref.set(scanned, Option.some(BacklogChanges.markOf(backlog))).pipe(
+            Effect.as([due, EArray.reduce(due, kept, (next, hash) => HashMap.set(next, hash, queued))] as const),
           );
-          const kept = HashMap.filter(
-            current,
-            (status, hash) => status._tag !== 'Refused' || HashSet.has(owedHashes, hash),
-          );
-          return [due, EArray.reduce(due, kept, (next, hash) => HashMap.set(next, hash, queued))] as const;
         }),
       ),
     ).pipe(Effect.flatMap((due) => Queue.offerAll(queue, due)));
 
-    const owedEntry = (hash: string) =>
-      SubscriptionRef.get(state).pipe(
-        Effect.map((current) => EArray.findFirst(backlogOf(current), (owed) => trait.hashOf(owed) === hash)),
+    // Sets the status of an entry whose attempt ended, from the entry owed now: forgotten once it is no longer owed,
+    // queued again at once when `next` says it is due, since no later scan visits an entry that has not changed.
+    const settle = (hash: string, next: (owed: TEntry) => Status<TEntry>) =>
+      SynchronizedRef.modifyEffect(statuses, (current) =>
+        SubscriptionRef.get(state).pipe(
+          Effect.map((whole) =>
+            Option.match(BacklogChanges.get(backlogOf(whole), hash), {
+              onNone: () => [false, HashMap.remove(current, hash)] as const,
+              onSome: (owed) => {
+                const status = next(owed);
+                return [status._tag === 'Queued', HashMap.set(current, hash, status)] as const;
+              },
+            }),
+          ),
+        ),
+      ).pipe(
+        Effect.flatMap((queuedAgain) => (queuedAgain ? Queue.offer(queue, hash) : Effect.void)),
+        Effect.asVoid,
       );
+
+    const owedEntry = (hash: string) =>
+      SubscriptionRef.get(state).pipe(Effect.map((current) => BacklogChanges.get(backlogOf(current), hash)));
 
     // Refused only when every failure is a refusal and nothing died.
     const outcomeOf = (cause: Cause.Cause<E>): Outcome =>
@@ -177,20 +211,19 @@ export const run = <TState, TEntry, TDetails, E>(
         Effect.matchCause({ onSuccess: (): Outcome => 'written', onFailure: outcomeOf }),
       );
 
-    const becomeIdle = (hash: string) =>
-      SynchronizedRef.update(statuses, (current) => HashMap.remove(current, hash)).pipe(Effect.zipRight(askForScan));
+    const becomeIdle = (hash: string) => settle(hash, () => queued);
 
     const written = (hash: string) =>
       Ref.update(failures, (current) => HashMap.remove(current, hash)).pipe(Effect.zipRight(becomeIdle(hash)));
 
     const refuse = (hash: string, entry: TEntry) =>
-      SynchronizedRef.update(statuses, (current) => HashMap.set(current, hash, refusedAs(entry))).pipe(
+      // Queued again at once when a part was added while the refused attempt ran.
+      settle(hash, (owed) => (trait.equals(owed, entry) ? refusedAs(entry) : queued)).pipe(
         Effect.zipRight(
           Effect.logWarning(
             `The history entry for transaction ${hash} was refused. It stays owed, and is tried again once more of the transaction arrives or the wallet starts again.`,
           ),
         ),
-        Effect.zipRight(askForScan),
       );
 
     const retryLater = (hash: string) =>

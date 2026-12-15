@@ -137,8 +137,8 @@ export const makeDefaultV2SerializationCapability = ({
           protocolVersion: w.protocolVersion,
           networkId: w.networkId,
           appliedId: w.progress?.appliedId,
-          ...(w.historyBacklog !== undefined && w.historyBacklog.length > 0
-            ? { historyBacklog: w.historyBacklog }
+          ...(w.historyBacklog !== undefined && HistoryBacklog.size(w.historyBacklog) > 0
+            ? { historyBacklog: HistoryBacklog.entries(w.historyBacklog) }
             : {}),
         };
       };

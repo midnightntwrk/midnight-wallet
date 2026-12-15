@@ -133,7 +133,9 @@ export const makeDefaultV1SerializationCapability = (): SerializationCapability<
         ...(w.legacyTxHistory !== undefined ? { txHistory: w.legacyTxHistory } : {}),
         ...(w.foreignCoinHashesPending !== undefined ? { coinHashesPending: w.foreignCoinHashesPending } : {}),
         ...(w.bookings !== undefined ? { bookings: w.bookings } : {}),
-        ...(w.historyBacklog !== undefined && w.historyBacklog.length > 0 ? { historyBacklog: w.historyBacklog } : {}),
+        ...(w.historyBacklog !== undefined && HistoryBacklog.size(w.historyBacklog) > 0
+          ? { historyBacklog: HistoryBacklog.entries(w.historyBacklog) }
+          : {}),
       });
 
       return SnapshotFormat.writeSnapshot(SnapshotSchema, buildSnapshot(wallet), wallet.unknownFields);

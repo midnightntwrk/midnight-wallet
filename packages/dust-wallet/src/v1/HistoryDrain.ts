@@ -132,7 +132,7 @@ export const withHistoryBacklog = (
   backlog: HistoryBacklog.HistoryBacklog<OwedHistoryChange>,
 ): CoreWallet => {
   const { historyBacklog: _, ...rest } = wallet;
-  return backlog.length === 0 ? rest : { ...rest, historyBacklog: backlog };
+  return HistoryBacklog.size(backlog) === 0 ? rest : { ...rest, historyBacklog: backlog };
 };
 
 /**
@@ -142,7 +142,7 @@ export const withHistoryBacklog = (
  * @returns Every change it owes, oldest first; none when it owes nothing.
  */
 export const historyOwedBy = (wallet: CoreWallet): readonly OwedHistoryChange[] =>
-  HistoryBacklog.entries(wallet.historyBacklog ?? HistoryBacklog.empty());
+  HistoryBacklog.entries(wallet.historyBacklog ?? HistoryBacklog.empty<OwedHistoryChange>());
 
 /**
  * Adds the dust of transactions the wallet has just applied to what it owes its history, merging a later part of a
@@ -159,7 +159,7 @@ export const oweHistory = (wallet: CoreWallet, changes: readonly OwedHistoryChan
         wallet,
         changes.reduce(
           (backlog, change) => HistoryBacklog.add(historyChangeTrait, backlog, change),
-          wallet.historyBacklog ?? [],
+          wallet.historyBacklog ?? HistoryBacklog.empty<OwedHistoryChange>(),
         ),
       );
 
@@ -200,7 +200,7 @@ export const drainHistory = (options: DrainHistoryOptions): Effect.Effect<never>
   return HistoryDrainer.run<CoreWallet, OwedHistoryChange, TransactionDetails, AttemptFailure>({
     trait: historyChangeTrait,
     state: stateRef,
-    backlogOf: (wallet) => wallet.historyBacklog ?? [],
+    backlogOf: (wallet) => wallet.historyBacklog ?? HistoryBacklog.empty<OwedHistoryChange>(),
     withBacklog: withHistoryBacklog,
     lookUp: (owed) =>
       service.getTransactionDetails(owed.hash).pipe(Effect.mapError((error) => AttemptFailure.LookUpFailed({ error }))),

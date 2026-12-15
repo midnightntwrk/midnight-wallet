@@ -393,7 +393,12 @@ describe('V1 dust snapshot carrying what the wallet owes its transaction history
     },
   ];
   const serializedOwing = () =>
-    JSON.parse(capability.serialize({ ...emptyWallet(), historyBacklog: owedHistory })) as Record<string, unknown>;
+    JSON.parse(
+      capability.serialize({
+        ...emptyWallet(),
+        historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owedHistory),
+      }),
+    ) as Record<string, unknown>;
 
   it('should restore everything the wallet owes, each UTxO whole with its owner and creation time, so a restart writes what the wallet had not written', () => {
     const restored = pipe(
@@ -411,10 +416,9 @@ describe('V1 dust snapshot carrying what the wallet owes its transaction history
   });
 
   it('should write no field for a wallet that owes nothing, so its snapshot keeps the bytes it had', () => {
-    const rewritten = JSON.parse(capability.serialize({ ...emptyWallet(), historyBacklog: [] })) as Record<
-      string,
-      unknown
-    >;
+    const rewritten = JSON.parse(
+      capability.serialize({ ...emptyWallet(), historyBacklog: HistoryBacklog.empty() }),
+    ) as Record<string, unknown>;
 
     expect('historyBacklog' in rewritten).toBe(false);
     expect(capability.serialize({ ...emptyWallet(), historyBacklog: HistoryBacklog.empty() })).toEqual(
@@ -464,10 +468,9 @@ describe('V1 dust snapshot carrying what the wallet owes its transaction history
       EitherOps.getOrThrowLeft,
     );
     const rewritten = JSON.parse(capability.serialize(restored)) as Record<string, unknown>;
-    const owingNothing = JSON.parse(capability.serialize({ ...restored, historyBacklog: [] })) as Record<
-      string,
-      unknown
-    >;
+    const owingNothing = JSON.parse(
+      capability.serialize({ ...restored, historyBacklog: HistoryBacklog.empty() }),
+    ) as Record<string, unknown>;
 
     expect(historyOwedBy(restored)).toEqual(owedHistory);
     expect(rewritten).toMatchObject(fromALaterRelease);
