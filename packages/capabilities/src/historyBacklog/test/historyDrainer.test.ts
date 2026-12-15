@@ -243,6 +243,26 @@ describe('HistoryDrainer', () => {
         }),
       ));
 
+    it('should take entries owed together oldest first, even one that gained a part after a newer one was owed', () =>
+      runTest(
+        Effect.gen(function* () {
+          const state = yield* owing();
+          const service = yield* historyService();
+
+          yield* startDrainer(state, service, { concurrency: 1 });
+          yield* letItRun;
+          yield* SubscriptionRef.update(state, (current) => ({
+            backlog: [entry('a', 'a1'), entry('b', 'b1'), entry('a', 'a2')].reduce(
+              (backlog, part) => HistoryBacklog.add(trait, backlog, part),
+              current.backlog,
+            ),
+          }));
+          yield* letItRun;
+
+          expect(entriesOf(yield* service.writes())).toEqual([entry('a', 'a1', 'a2'), entry('b', 'b1')]);
+        }),
+      ));
+
     it('should start at most eight entries at once by default, the oldest, and start a ninth as soon as one of the eight finishes while another is stuck', () =>
       runTest(
         Effect.gen(function* () {
