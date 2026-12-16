@@ -1,5 +1,22 @@
 # @midnightntwrk/wallet-sdk-testkit
 
+## 1.0.2
+
+### Patch Changes
+
+- Updated dependencies [38c7ac3]
+- Updated dependencies [9cb2369]
+- Updated dependencies [413431a]
+- Updated dependencies [0e5f095]
+  - @midnightntwrk/wallet-sdk-address-format@4.0.2
+  - @midnightntwrk/wallet-sdk-indexer-client@2.0.2
+  - @midnightntwrk/wallet-sdk-dust-wallet@5.2.0
+  - @midnightntwrk/wallet-sdk-shielded@4.1.0
+  - @midnightntwrk/wallet-sdk-unshielded-wallet@4.1.0
+  - @midnightntwrk/wallet-sdk-capabilities@4.1.0
+  - @midnightntwrk/wallet-sdk-abstractions@3.0.1
+  - @midnightntwrk/wallet-sdk-facade@5.0.2
+
 ## 1.0.1
 
 ### Patch Changes
