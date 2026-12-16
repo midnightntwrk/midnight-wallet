@@ -28,6 +28,7 @@ import { WsSubscriptionClient, ConnectionHelper } from '@midnightntwrk/wallet-sd
 import { OutOfOrderSyncUpdateError, SyncWalletError, type WalletError } from './WalletError.js';
 import { WsURL } from '@midnightntwrk/wallet-sdk-utilities/networking';
 import { type TransactionHistoryService } from './TransactionHistory.js';
+import { oweHistory } from './HistoryDrain.js';
 import { Clock, EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
 import {
   type IndexerLivenessUpdate,
@@ -119,6 +120,14 @@ export type {
 } from '../types/UnshieldedWalletTypes.js';
 export { resolveNodeEndpoint } from '../types/UnshieldedWalletTypes.js';
 
+/**
+ * What the default sync capability may read from the variant.
+ *
+ * @remarks
+ *   Sync no longer writes the transaction history: it owes each transaction it applies in the state it applies it to, and
+ *   the variant's history drainer writes it. The history service stays here so that a capability built against this
+ *   context keeps building.
+ */
 export type DefaultSyncContext = {
   transactionHistoryService: TransactionHistoryService;
 };
@@ -323,10 +332,13 @@ const placeTransaction = (
 };
 
 /**
- * Folds an applicable transaction: the UTXO changes, then the cursor, the history record, the version and the sweep.
+ * Folds an applicable transaction: the UTXO changes, then the cursor, what is owed to the history, the version and the
+ * sweep.
  *
  * @remarks
- *   The history is written only once the fold has succeeded, so a rejected transaction leaves no trace there either.
+ *   The transaction is owed to the history in the same state that applies it, so no state, and no snapshot taken of one,
+ *   holds a transaction it has neither written to its history nor still owes; the variant's history drainer writes it.
+ *   A rejected transaction is not owed either.
  *
  *   Both ends of the cursor move. A delivered transaction proves the address's timeline reaches at least its id, so the
  *   far end is raised to it rather than left waiting for a progress frame to say so — the source sends those on a timer
@@ -334,14 +346,12 @@ const placeTransaction = (
  *   it had already brought up to date.
  * @param state The wallet to fold into.
  * @param update The delivered transaction.
- * @param getContext Where the transaction history lives.
  * @param sweep Releases expired bookings once the wallet is caught up; the capability decides which clock it reads.
  * @returns The folded wallet, or the fold's refusal.
  */
 const foldTransaction = (
   state: CoreWallet,
   update: UnshieldedUpdate,
-  getContext: () => DefaultSyncContext,
   sweep: (wallet: CoreWallet) => CoreWallet,
 ): Either.Either<CoreWallet, WalletError> => {
   const payload = { createdUtxos: update.createdUtxos, spentUtxos: update.spentUtxos, status: update.status };
@@ -355,8 +365,7 @@ const foldTransaction = (
         appliedId,
         highestTransactionId: EBigInt.max(wallet.progress.highestTransactionId, appliedId),
       });
-      Effect.runFork(getContext().transactionHistoryService.put(update));
-      return sweep(annotateVersion(advanced, update.transaction.protocolVersion));
+      return sweep(annotateVersion(oweHistory(advanced, update), update.transaction.protocolVersion));
     }),
   );
 };
@@ -369,7 +378,7 @@ const foldTransaction = (
  *       a UTXO some later transaction has since spent; folding a spend twice removes one some later transaction
  *       re-created. The state is handed back untouched so the retry can re-fetch in order.
  *   - `redelivered` is a no-op in the strongest sense — the same state comes back: no UTXO change, no cursor movement, no
- *       version annotation, no transaction-history write. All of that was done the first time it arrived.
+ *       version annotation, nothing owed to the transaction history. All of that was done the first time it arrived.
  *   - `deferred` is the hand-over point. The transaction belongs to the next variant, so NOTHING about it is applied; only
  *       the version is recorded, which is what makes the runtime migrate. Because the cursor did not move, the next
  *       variant re-fetches this very transaction and applies it exactly once.
@@ -378,7 +387,6 @@ const foldTransaction = (
  * @param state The wallet the transaction was delivered to.
  * @param update The delivered transaction.
  * @param activeRange The half-open protocol version range the running variant owns.
- * @param getContext Where the transaction history lives.
  * @param sweep Releases expired bookings once the wallet is caught up, applied on the `applicable` placement only.
  * @returns The next wallet, or the refusal.
  */
@@ -386,7 +394,6 @@ const applyTransaction = (
   state: CoreWallet,
   update: UnshieldedUpdate,
   activeRange: ProtocolVersion.ProtocolVersion.Range,
-  getContext: () => DefaultSyncContext,
   sweep: (wallet: CoreWallet) => CoreWallet,
 ): Either.Either<CoreWallet, WalletError> =>
   Match.value(placeTransaction(state, update, activeRange)).pipe(
@@ -403,7 +410,7 @@ const applyTransaction = (
     ),
     Match.when('redelivered', () => Either.right(state)),
     Match.when('deferred', () => Either.right(annotateVersion(state, update.transaction.protocolVersion))),
-    Match.when('applicable', () => foldTransaction(state, update, getContext, sweep)),
+    Match.when('applicable', () => foldTransaction(state, update, sweep)),
     Match.exhaustive,
   );
 
@@ -463,7 +470,7 @@ export const makeLivenessUpdates = (
 
 export const makeDefaultSyncCapability = (
   config: DefaultSyncConfiguration,
-  getContext: () => DefaultSyncContext,
+  _getContext: () => DefaultSyncContext,
 ): SyncCapability<CoreWallet, SyncUpdate> => {
   const clock = config.clock ?? Clock.systemClock;
 
@@ -499,8 +506,7 @@ export const makeDefaultSyncCapability = (
             Either.right(sweepIfCaughtUp(CoreWallet.updateProgress(state, { indexerLiveness: liveness.verdict }))),
           VersionSignal: (signal) => applyVersionSignal(state, signal),
           UnshieldedTransactionsProgress: (progress) => Either.map(applyProgress(state, progress), sweepIfCaughtUp),
-          UnshieldedTransaction: (transaction) =>
-            applyTransaction(state, transaction, activeRange, getContext, sweepIfCaughtUp),
+          UnshieldedTransaction: (transaction) => applyTransaction(state, transaction, activeRange, sweepIfCaughtUp),
         }),
       ),
   };

@@ -23,6 +23,9 @@ import { type SyncProgressData } from './SyncProgress.js';
 import { createKeystore, PublicKey } from './KeyStore.js';
 import { UnshieldedState, UtxoWithMeta } from './UnshieldedState.js';
 import { type WalletError } from './WalletError.js';
+import { type OwedHistoryUpdate } from '../SnapshotFormat.js';
+import { withHistoryBacklog } from './HistoryDrain.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 
 /**
  * How this variant produces its first state from whatever came before it.
@@ -109,6 +112,8 @@ export type PreviousLedgerWallet = Readonly<{
   networkId: string;
   protocolVersion: bigint;
   progress: SyncProgressData;
+  /** The transactions the previous wallet applied and had not yet written to its history, when it owed any. */
+  historyBacklog?: HistoryBacklog.HistoryBacklog<OwedHistoryUpdate>;
   /** The snapshot fields the previous wallet was restored with and did not declare, when it carried any. */
   unknownFields?: SnapshotFormat.UnknownFields;
 }>;
@@ -188,6 +193,10 @@ export type BookingLike = {
  *   advancing past it would lose the boundary transaction outright. The liveness verdict crosses only if it blocks
  *   completion: a `Behind` or `WrongNetwork` the previous variant proved about the shared indexer stays in force until
  *   this variant's first successful poll; anything else restarts at `Unknown`.
+ *
+ *   The transaction history the previous wallet still owes crosses with it, each transaction exactly as that wallet's
+ *   sync delivered it, and this variant writes it. It is the only way those transactions reach the history: because the
+ *   cursor crosses, this variant never re-fetches a transaction the previous one applied.
  * @returns A migration from a previous-ledger-version wallet.
  */
 export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet> => ({
@@ -195,28 +204,31 @@ export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet>
     Effect.succeed(
       // Snapshot fields neither variant declares cross with the wallet, so its first save on this side writes them.
       SnapshotFormat.withUnknownFields(
-        CoreWallet.updateProgress(
-          CoreWallet.restore(
-            UnshieldedState.restore(
-              [
-                ...Array.from(HashMap.values(previousState.state.availableUtxos), carryUtxo),
-                ...Array.from(HashMap.values(previousState.state.pendingUtxos), (booking) => carryUtxo(booking.utxo)),
-              ],
-              [],
+        withHistoryBacklog(
+          CoreWallet.updateProgress(
+            CoreWallet.restore(
+              UnshieldedState.restore(
+                [
+                  ...Array.from(HashMap.values(previousState.state.availableUtxos), carryUtxo),
+                  ...Array.from(HashMap.values(previousState.state.pendingUtxos), (booking) => carryUtxo(booking.utxo)),
+                ],
+                [],
+              ),
+              {
+                publicKey: previousState.publicKey.publicKey,
+                addressHex: previousState.publicKey.addressHex,
+                address: previousState.publicKey.address,
+              },
+              {
+                appliedId: previousState.progress.appliedId,
+                highestTransactionId: previousState.progress.highestTransactionId,
+              },
+              ProtocolVersion.ProtocolVersion(previousState.protocolVersion),
+              previousState.networkId,
             ),
-            {
-              publicKey: previousState.publicKey.publicKey,
-              addressHex: previousState.publicKey.addressHex,
-              address: previousState.publicKey.address,
-            },
-            {
-              appliedId: previousState.progress.appliedId,
-              highestTransactionId: previousState.progress.highestTransactionId,
-            },
-            ProtocolVersion.ProtocolVersion(previousState.protocolVersion),
-            previousState.networkId,
+            { indexerLiveness: carriedVerdict(previousState.progress.indexerLiveness) },
           ),
-          { indexerLiveness: carriedVerdict(previousState.progress.indexerLiveness) },
+          previousState.historyBacklog ?? HistoryBacklog.empty<OwedHistoryUpdate>(),
         ),
         previousState.unknownFields ?? {},
       ),

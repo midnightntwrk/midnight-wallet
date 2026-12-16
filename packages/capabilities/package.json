@@ -36,6 +36,10 @@
       "types": "./dist/codecs/index.d.ts",
       "import": "./dist/codecs/index.js"
     },
+    "./historyBacklog": {
+      "types": "./dist/historyBacklog/index.d.ts",
+      "import": "./dist/historyBacklog/index.js"
+    },
     "./submission": {
       "types": "./dist/submission/index.d.ts",
       "import": "./dist/submission/index.js"

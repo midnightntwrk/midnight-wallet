@@ -17,6 +17,8 @@ import { UnshieldedState, type UnshieldedUpdate, type UtxoHash } from './Unshiel
 import type * as ledger from '@midnightntwrk/ledger-v8';
 import { Either, Array as Arr, pipe } from 'effect';
 import { ApplyTransactionError, RollbackUtxoError, SpendUtxoError, type WalletError } from './WalletError.js';
+import { type OwedHistoryUpdate } from '../SnapshotFormat.js';
+import { type HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 
 export type CoreWallet = Readonly<{
   state: UnshieldedState;
@@ -24,6 +26,11 @@ export type CoreWallet = Readonly<{
   protocolVersion: ProtocolVersion.ProtocolVersion;
   progress: SyncProgress;
   networkId: string;
+  /**
+   * The transactions this wallet has applied and not yet written to its transaction history, oldest first, one per
+   * transaction. Absent when there is none, so a snapshot of a wallet that owes nothing keeps the bytes it had.
+   */
+  historyBacklog?: HistoryBacklog.HistoryBacklog<OwedHistoryUpdate>;
   /**
    * The snapshot fields this variant's schema does not declare, exactly as they were read, written back with the next
    * snapshot so a later release that wrote them still finds them. Absent when the snapshot carried none.

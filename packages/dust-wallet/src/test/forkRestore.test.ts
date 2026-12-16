@@ -32,17 +32,19 @@ import { DustSecretKey as V8SecretKey, LedgerParameters as V8LedgerParameters } 
 import { DustSecretKey as V9SecretKey } from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
-import { Deferred, Effect, Option, Queue, Schedule, type Scope, Stream, pipe } from 'effect';
+import { Deferred, Duration, Effect, Option, Queue, Ref, Schedule, type Scope, Stream, pipe } from 'effect';
 import * as rx from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { peekProtocolVersion } from '../Restore.js';
 import { V1Tag } from '../v1/RunningV1Variant.js';
 import { DUST_EVENT_COUNT, type DustChain, buildDustChain, dustSeed } from '../v1/test/dustEvents.js';
 import { V2Tag } from '../v2/RunningV2Variant.js';
+import * as V2TransactionHistory from '../v2/TransactionHistory.js';
 import { dustParameters as v9DustParameters } from '../v2/test/dustEvents.js';
 import { type ForkWallet, makeForkWallet } from './forkHarness.js';
 import { type TimelineEvent, numberedFrom } from './forkReplay.js';
 import { balanceAt, dustCount, eitherCoreStateOf } from './forkWalletAssertions.js';
+import { type DustStorage, dustStorage, receivedPerTransaction } from './historyStorage.js';
 
 // Building a real dust chain (rewards + registrations through WASM) does not fit vitest's 5s default on a CI runner.
 vi.setConfig({ testTimeout: 60_000 });
@@ -221,5 +223,208 @@ describe('a dust wallet restoring a snapshot through the class it was started fr
       expect(crossed.state.progress.appliedIndex).toBe(BigInt(boundaryId + DUST_EVENT_COUNT - 1));
       expect(balanceAt(crossed.state, chain.syncTime)).toBe(balanceAt(synced.state, chain.syncTime));
       expect(crossed.state.publicKey.publicKey).toBe(synced.state.publicKey.publicKey);
+    }).pipe(Effect.scoped, Effect.runPromise));
+});
+
+/** The hashes of what a snapshot owes its transaction history. */
+const owedIn = (snapshot: string): readonly string[] =>
+  ((JSON.parse(snapshot) as { historyBacklog?: readonly { hash: string }[] }).historyBacklog ?? []).map(
+    (owed) => owed.hash,
+  );
+
+/** Retries `check` every 10 ms for up to two seconds, then returns what it last saw. */
+const eventually = <A>(check: Effect.Effect<A>, until: (value: A) => boolean): Effect.Effect<A> =>
+  check.pipe(
+    Effect.filterOrFail(until),
+    Effect.retry(Schedule.spaced(Duration.millis(10)).pipe(Schedule.upTo(Duration.seconds(2)))),
+    Effect.orElse(() => check),
+  );
+
+/** What a {@link historyInto} service has seen, and the gate its lookups wait on. */
+type HistoryProbe = Readonly<{
+  /** The storage writes go into; a test swaps it to restore one from what an earlier one serialized. */
+  storage: Ref.Ref<DustStorage>;
+  /** Completed by the test once the indexer is to answer; every lookup waits on it until then. */
+  answers: Deferred.Deferred<void>;
+  lookUps: Ref.Ref<number>;
+  /** Lookups cut off before the indexer answered. */
+  cut: Ref.Ref<number>;
+  writes: Ref.Ref<number>;
+}>;
+
+const historyProbe: Effect.Effect<HistoryProbe> = Effect.gen(function* () {
+  return {
+    storage: yield* Ref.make(dustStorage()),
+    answers: yield* Deferred.make<void>(),
+    lookUps: yield* Ref.make(0),
+    cut: yield* Ref.make(0),
+    writes: yield* Ref.make(0),
+  };
+});
+
+/**
+ * History whose lookups wait until `probe.answers` is completed, and which writes through the built-in service into
+ * whichever storage `probe.storage` holds; `probe` counts the lookups started, those cut off, and the writes.
+ */
+const historyInto = (probe: HistoryProbe): V2TransactionHistory.TransactionHistoryService => {
+  const builtInFor = (txHistoryStorage: DustStorage) =>
+    V2TransactionHistory.makeDefaultTransactionHistoryService(
+      { txHistoryStorage, indexerClientConnection: { indexerHttpUrl: 'http://unused:0' } },
+      () => undefined,
+    );
+  const counted = <E>(write: (builtIn: ReturnType<typeof builtInFor>) => Effect.Effect<void, E>) =>
+    Ref.get(probe.storage).pipe(
+      Effect.flatMap((current) => write(builtInFor(current))),
+      Effect.zipRight(Ref.update(probe.writes, (n) => n + 1)),
+    );
+  return {
+    getTransactionDetails: (hash) =>
+      Ref.update(probe.lookUps, (n) => n + 1).pipe(
+        Effect.zipRight(
+          Deferred.await(probe.answers).pipe(Effect.onInterrupt(() => Ref.update(probe.cut, (n) => n + 1))),
+        ),
+        Effect.as({
+          hash,
+          block: { hash: 'block-hash', height: 1, timestamp: 1_700_000_000 },
+          status: 'SUCCESS' as const,
+          identifiers: [],
+          fees: null,
+        }),
+      ),
+    write: (change, metadata) => counted((builtIn) => builtIn.write?.(change, metadata) ?? Effect.void),
+    put: (changes, metadata, protocolVersion) => counted((builtIn) => builtIn.put(changes, metadata, protocolVersion)),
+  };
+};
+
+describe('a dust wallet that owes its transaction history when it is saved', () => {
+  /**
+   * A wallet on the V2 variant from the start, holding the chain's {@link DUST_EVENT_COUNT} dust, one per registration
+   * transaction, whose history goes through `history`.
+   */
+  const syncedWallet = (history: V2TransactionHistory.TransactionHistoryService) =>
+    Effect.gen(function* () {
+      const chain = yield* Effect.promise(() => buildDustChain());
+      const wire = yield* Queue.unbounded<readonly TimelineEvent[]>();
+      const wallet = yield* makeForkWallet({
+        v8: Stream.fromQueue(wire),
+        replayed: Effect.succeed(numberedFrom(chain.eventBytes, 1, Number(v9Version))),
+        networkId,
+        forkVersion,
+        seed: dustSeed(),
+        dustParameters,
+        syncTime: chain.syncTime,
+        chainVersionProbe: chainReporting(v9Version),
+        v2History: history,
+      });
+      yield* Effect.addFinalizer(() => wallet.stop);
+      yield* wallet.start;
+      yield* wallet.awaitState((state) => dustCount(state.state) === DUST_EVENT_COUNT);
+      expect(yield* wallet.activeTag).toBe(V2Tag);
+      return wallet;
+    });
+
+  /** The number of lookups `probe` has seen, once there are at least one per transaction or two seconds passed. */
+  const lookingUpEveryTransaction = (probe: HistoryProbe) =>
+    eventually(Ref.get(probe.lookUps), (started) => started >= DUST_EVENT_COUNT);
+
+  /** Each of `hashes` recorded once, with the one dust UTxO its registration gave the wallet. */
+  const eachRecordedOnce = (hashes: readonly string[]) =>
+    hashes.toSorted((a, b) => a.localeCompare(b)).map((hash) => [hash, 1] as const);
+
+  it('should cut its lookups on stop and keep what it owes, then write each owed transaction once restored, however often it is started', async () =>
+    Effect.gen(function* () {
+      const probe = yield* historyProbe;
+      const wallet = yield* syncedWallet(historyInto(probe));
+      // The premise: the wallet is looking each transaction up when it is stopped.
+      expect(yield* lookingUpEveryTransaction(probe)).toBe(DUST_EVENT_COUNT);
+
+      yield* wallet.stop;
+      const snapshot = yield* Effect.promise(() => wallet.dust.serializeState());
+      const owed = owedIn(snapshot);
+
+      expect(yield* Ref.get(probe.cut)).toBe(DUST_EVENT_COUNT);
+      expect(yield* Ref.get(probe.writes)).toBe(0);
+      expect(new Set(owed).size).toBe(DUST_EVENT_COUNT);
+
+      // Restored and started twice while every lookup is still held: one drainer looks each transaction up once.
+      const lookedUpBeforeTheRestore = yield* Ref.get(probe.lookUps);
+      const restored = wallet.walletClass.restore(snapshot);
+      yield* Effect.addFinalizer(() => Effect.promise(() => restored.stop()));
+      yield* Effect.promise(() => restored.start(wallet.keys));
+      yield* Effect.promise(() => restored.start(wallet.keys));
+      const lookedUpOnceRestored = yield* eventually(
+        Ref.get(probe.lookUps).pipe(Effect.map((n) => n - lookedUpBeforeTheRestore)),
+        (n) => n >= DUST_EVENT_COUNT,
+      );
+      // Time for a second drainer, were there one, to look them up again.
+      yield* Effect.sleep(Duration.millis(200));
+      expect(yield* Ref.get(probe.lookUps)).toBe(lookedUpBeforeTheRestore + DUST_EVENT_COUNT);
+      expect(lookedUpOnceRestored).toBe(DUST_EVENT_COUNT);
+
+      yield* Deferred.succeed(probe.answers, undefined);
+      const recorded = yield* eventually(
+        Ref.get(probe.storage).pipe(Effect.flatMap(receivedPerTransaction)),
+        (perTransaction) => perTransaction.length === DUST_EVENT_COUNT,
+      );
+      // Time for any write beyond one per transaction to land.
+      yield* Effect.sleep(Duration.millis(200));
+      expect(recorded).toEqual(eachRecordedOnce(owed));
+      expect(yield* Ref.get(probe.writes)).toBe(DUST_EVENT_COUNT);
+      expect(owedIn(yield* Effect.promise(() => restored.serializeState()))).toEqual([]);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('should lose no transaction when the app stops between storing the history and storing the snapshot, restoring only what it had stored', async () =>
+    Effect.gen(function* () {
+      const probe = yield* historyProbe;
+      const wallet = yield* syncedWallet(historyInto(probe));
+      // The premise: the wallet is looking each transaction up.
+      expect(yield* lookingUpEveryTransaction(probe)).toBe(DUST_EVENT_COUNT);
+
+      // An earlier save, stored whole: the snapshot S0 owes every transaction, and the history H0 holds none.
+      const s0 = yield* Effect.promise(() => wallet.dust.serializeState());
+      const owed = owedIn(s0);
+      expect(new Set(owed).size).toBe(DUST_EVENT_COUNT);
+
+      // The indexer answers, and the drainer writes them.
+      yield* Deferred.succeed(probe.answers, undefined);
+      expect(
+        yield* eventually(
+          Ref.get(probe.storage).pipe(Effect.flatMap(receivedPerTransaction)),
+          (perTransaction) => perTransaction.length === DUST_EVENT_COUNT,
+        ),
+      ).toEqual(eachRecordedOnce(owed));
+
+      // A new save: the snapshot S1 first, then the history H1. H1 is stored, and the app stops before storing S1.
+      const s1 = yield* eventually(
+        Effect.promise(() => wallet.dust.serializeState()),
+        (s) => owedIn(s).length === 0,
+      );
+      expect(owedIn(s1)).toEqual([]);
+      const h1 = yield* Ref.get(probe.storage).pipe(
+        Effect.flatMap((current) => Effect.promise(() => current.serialize())),
+      );
+      yield* wallet.stop;
+
+      // Restored from what was stored: S0, and a storage restored from H1.
+      const writtenBeforeTheRestore = yield* Ref.get(probe.writes);
+      const fromH1 = dustStorage(h1);
+      yield* Ref.set(probe.storage, fromH1);
+      const restored = wallet.walletClass.restore(s0);
+      yield* Effect.addFinalizer(() => Effect.promise(() => restored.stop()));
+
+      const rewritten = yield* eventually(
+        Ref.get(probe.writes).pipe(Effect.map((n) => n - writtenBeforeTheRestore)),
+        (n) => n === DUST_EVENT_COUNT,
+      );
+      expect(rewritten).toBe(DUST_EVENT_COUNT);
+      expect(
+        owedIn(
+          yield* eventually(
+            Effect.promise(() => restored.serializeState()),
+            (s) => owedIn(s).length === 0,
+          ),
+        ),
+      ).toEqual([]);
+      expect(yield* receivedPerTransaction(fromH1)).toEqual(eachRecordedOnce(owed));
     }).pipe(Effect.scoped, Effect.runPromise));
 });

@@ -46,6 +46,7 @@ import {
   LedgerParameters as V9LedgerParameters,
 } from '@midnightntwrk/ledger-v9';
 import { type NetworkId, type ProtocolState, type ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { Deferred, Effect, FiberId, Option, Stream, pipe } from 'effect';
@@ -58,11 +59,13 @@ import {
 import { CustomDustWallet, type CustomizedDustWallet } from '../SingleVariantDustWallet.js';
 import { type CoreWallet as V1CoreWallet } from '../v1/CoreWallet.js';
 import * as V1Sync from '../v1/Sync.js';
+import { type TransactionHistoryService as V1TransactionHistoryService } from '../v1/TransactionHistory.js';
 import { V1Builder } from '../v1/V1Builder.js';
 import { type CoreWallet as V2CoreWallet } from '../v2/CoreWallet.js';
 import * as V2Migration from '../v2/Migration.js';
 import * as V2Sync from '../v2/Sync.js';
 import { type BlockData as V9BlockData, WalletSyncUpdate as V2Update } from '../v2/SyncSchema.js';
+import { type TransactionHistoryService as V2TransactionHistoryService } from '../v2/TransactionHistory.js';
 import { V2Builder } from '../v2/V2Builder.js';
 import { asV2Items, asV1Items, type TimelineEvent } from './forkReplay.js';
 
@@ -89,12 +92,16 @@ export type CapturedMigration = Readonly<{
     networkId: string;
     protocolVersion: bigint;
     appliedIndex: bigint;
+    /** The transactions the wallet owed its history, by hash, oldest first. */
+    owedHashes: readonly string[];
   }>;
   to: Readonly<{
     dustPublicKey: bigint;
     networkId: string;
     protocolVersion: bigint;
     appliedIndex: bigint;
+    /** The transactions the wallet owes its history, by hash, oldest first. */
+    owedHashes: readonly string[];
     dustCount: number;
     pendingDustCount: number;
     commitmentTreeRoot: bigint | undefined;
@@ -111,11 +118,16 @@ export type CapturedMigration = Readonly<{
   }>;
 }>;
 
+const owedHashesOf = <TEntry extends { readonly hash: string }>(
+  backlog: HistoryBacklog.HistoryBacklog<TEntry> | undefined,
+): readonly string[] => HistoryBacklog.entries(backlog ?? HistoryBacklog.empty<TEntry>()).map((owed) => owed.hash);
+
 const captureInput = (previousState: V2Migration.PreviousLedgerWallet): CapturedMigration['from'] => ({
   dustPublicKey: previousState.publicKey.publicKey,
   networkId: previousState.networkId,
   protocolVersion: previousState.protocolVersion,
   appliedIndex: previousState.progress.appliedIndex,
+  owedHashes: owedHashesOf(previousState.historyBacklog),
 });
 
 const captureOutput = (migrated: V2CoreWallet): CapturedMigration['to'] => ({
@@ -123,6 +135,7 @@ const captureOutput = (migrated: V2CoreWallet): CapturedMigration['to'] => ({
   networkId: migrated.networkId,
   protocolVersion: migrated.protocolVersion,
   appliedIndex: migrated.progress.appliedIndex,
+  owedHashes: owedHashesOf(migrated.historyBacklog),
   dustCount: migrated.state.utxos.length,
   pendingDustCount: migrated.pendingDust.length,
   commitmentTreeRoot: migrated.state.commitmentTreeRoot(),
@@ -167,12 +180,12 @@ const transactionDetails = (hash: string) => ({
  *   fork. Written out once per variant because the two `TransactionHistoryService` types name their own ledger's
  *   `DustStateChanges`.
  */
-const noOpV1History = {
+const noOpV1History: V1TransactionHistoryService = {
   put: () => Effect.void,
   getTransactionDetails: (hash: string) => Effect.succeed(transactionDetails(hash)),
 };
 
-const noOpV2History = {
+const noOpV2History: V2TransactionHistoryService = {
   put: () => Effect.void,
   getTransactionDetails: (hash: string) => Effect.succeed(transactionDetails(hash)),
 };
@@ -281,14 +294,14 @@ const v2SyncService = (
  *   Left without a migration so that a single-variant wallet can be built from it too; the forking wallet below adds the
  *   migration it watches the hand-over through.
  */
-const timelineV2Builder = () =>
+const timelineV2Builder = (history: V2TransactionHistoryService = noOpV2History) =>
   new V2Builder()
     .withDefaultTransactionType()
     .withSync(v2SyncService, () => V2Sync.makeDefaultSyncCapability())
     .withSerializationDefaults()
     .withTransactingDefaults()
     .withCoinsAndBalancesDefaults()
-    .withTransactionHistory(() => noOpV2History)
+    .withTransactionHistory(() => history)
     .withKeysDefaults()
     .withStartAuxDefaults()
     .withCoinSelectionDefaults();
@@ -350,6 +363,10 @@ export type ForkWalletConfig = Readonly<{
    * Absent means it is not told, which is every wallet built without `skipLedgerV8DustHistory`.
    */
   dustTimelineStartProbe?: DustTimelineStartProbe;
+  /** The V1 variant's transaction history. Absent means history reduced to nothing. */
+  v1History?: V1TransactionHistoryService;
+  /** The V2 variant's transaction history. Absent means history reduced to nothing. */
+  v2History?: V2TransactionHistoryService;
 }>;
 
 /** A state emission, whichever variant produced it. */
@@ -413,6 +430,8 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     syncTime,
     chainVersionProbe,
     dustTimelineStartProbe,
+    v1History,
+    v2History,
   } = config;
 
   const v8Key = V8SecretKey.fromSeed(seed);
@@ -426,12 +445,14 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     .withSerializationDefaults()
     .withTransactingDefaults()
     .withCoinsAndBalancesDefaults()
-    .withTransactionHistory(() => noOpV1History)
+    .withTransactionHistory(() => v1History ?? noOpV1History)
     .withKeysDefaults()
     .withStartAuxDefaults()
     .withCoinSelectionDefaults();
 
-  const v2Builder = timelineV2Builder().withMigration(() => capturingCrossLedgerMigration(dustParameters.v9, captured));
+  const v2Builder = timelineV2Builder(v2History).withMigration(() =>
+    capturingCrossLedgerMigration(dustParameters.v9, captured),
+  );
 
   const WalletClass = CustomForkingDustWallet(
     {

@@ -15,7 +15,10 @@ import { type NetworkId, SnapshotFormat, type SyncProgress, WalletSeed } from '@
 import { EitherOps, LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Effect, Either, pipe } from 'effect';
 import { CoreWallet, PublicKeys } from './CoreWallet.js';
+import { withHistoryBacklog } from './HistoryDrain.js';
 import { type WalletError } from './WalletError.js';
+import { type HistoryChange } from '../types/ShieldedWalletTypes.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 
 /**
  * How this variant produces its first state from whatever came before it.
@@ -97,6 +100,8 @@ export type PreviousLedgerWallet = Readonly<{
   state: Readonly<{ serialize: () => Uint8Array }>;
   /** The transaction history a 1.0.0 snapshot embedded, when the previous wallet was restored from one. */
   legacyTxHistory?: readonly string[];
+  /** The transaction-history sections the previous wallet owed, when it owed any. */
+  historyBacklog?: HistoryBacklog.HistoryBacklog<HistoryChange>;
   /** The snapshot fields the previous wallet was restored with and did not declare, when it carried any. */
   unknownFields?: SnapshotFormat.UnknownFields;
 }>;
@@ -144,14 +149,20 @@ export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet>
       Either.map((state) =>
         // Snapshot fields neither variant declares cross with the wallet, so its first save on this side writes them.
         SnapshotFormat.withUnknownFields(
-          CoreWallet.fromPreviousVersion({
-            state,
-            publicKeys: previousState.publicKeys,
-            networkId: previousState.networkId,
-            protocolVersion: previousState.protocolVersion,
-            progress: previousState.progress,
-            ...(previousState.legacyTxHistory === undefined ? {} : { legacyTxHistory: previousState.legacyTxHistory }),
-          }),
+          withHistoryBacklog(
+            CoreWallet.fromPreviousVersion({
+              state,
+              publicKeys: previousState.publicKeys,
+              networkId: previousState.networkId,
+              protocolVersion: previousState.protocolVersion,
+              progress: previousState.progress,
+              ...(previousState.legacyTxHistory === undefined
+                ? {}
+                : { legacyTxHistory: previousState.legacyTxHistory }),
+            }),
+            // Owed by the previous variant and not yet written: this variant's drainer writes it.
+            previousState.historyBacklog ?? HistoryBacklog.empty<HistoryChange>(),
+          ),
           previousState.unknownFields ?? {},
         ),
       ),

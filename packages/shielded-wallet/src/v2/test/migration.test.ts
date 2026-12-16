@@ -25,6 +25,7 @@
  *   `byteCrossing.test.ts` is where that codec is characterized; this file is about what the migration does with it.
  */
 
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion, type SyncProgress } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -39,6 +40,7 @@ import {
   makeEmptyWalletMigration,
 } from '../Migration.js';
 import { makeDefaultV2SerializationCapability } from '../Serialization.js';
+import { historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 const seed = Buffer.alloc(32, 7);
@@ -150,6 +152,26 @@ describe('the cross-ledger migration', () => {
     // this wallet's on both sides of the boundary.
     expect(wallet.publicKeys).toEqual(PublicKeys.fromSecretKeys(keys()));
     expect(wallet.networkId).toBe(networkId);
+  });
+
+  it('should carry what the wallet owed its history, so the variant it hands over to writes it', async () => {
+    const owed = [
+      {
+        hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+        protocolVersion: 8,
+        shielded: {
+          receivedCoins: [{ type: ledgerV8.shieldedToken().raw, nonce: 'aa'.repeat(32), value: 100n, mtIndex: 3n }],
+          spentCoins: [],
+        },
+      },
+    ];
+
+    const wallet = await crossed({
+      ...previousWallet(),
+      historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owed),
+    });
+
+    expect(historyOwedBy(wallet)).toEqual(owed);
   });
 
   it('records the version that triggered the hand-over, so the new variant starts inside its own range', async () => {

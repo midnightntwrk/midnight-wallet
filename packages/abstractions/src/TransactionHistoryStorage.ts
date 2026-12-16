@@ -225,6 +225,14 @@ export interface TransactionHistoryWriter<T extends TransactionHistoryEntryCommo
   /**
    * Record that a tx has been confirmed on-chain. Inserts/merges the entry under its tx hash and clears every earlier
    * `pending` or `rejected` entry this entry {@link coversTransaction covers} under another hash.
+   *
+   * @remarks
+   *   Wallets record a transaction more than once: each wallet records its own section, a transaction can arrive in
+   *   parts, and a wallet restored from a snapshot records again whatever the snapshot owed. So an implementation must
+   *   merge each call into the entry atomically per hash, keep every section and every part already recorded, and
+   *   record a part it has seen before without adding anything twice. It must also settle, because a wallet that stops
+   *   or hands over waits for a call it has already made. `InMemoryTransactionHistoryStorage` meets this with a merge
+   *   that combines sections, such as the facade's `mergeWalletEntries`; its default merge replaces a section.
    */
   gotFinalized(entry: FinalizedEntryInput<T>): Promise<void>;
   /**

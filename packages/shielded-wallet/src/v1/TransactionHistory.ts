@@ -12,22 +12,26 @@
 // limitations under the License.
 import { type TransactionHistoryStorage } from '@midnightntwrk/wallet-sdk-abstractions';
 import type * as ledger from '@midnightntwrk/ledger-v8';
-import { Duration, Array as EArray, Effect, Schedule, type Schema } from 'effect';
+import { type Duration, Array as EArray, Effect, type Schema } from 'effect';
 import { TransactionHistoryDetail } from '@midnightntwrk/wallet-sdk-indexer-client';
 import { HttpQueryClient } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
+import { toHistoryChange } from './HistoryDrain.js';
 import { BlocklessFinalizedEntryError, TransactionHistoryError } from './WalletError.js';
 
 import {
+  type HistoryChange,
   type ShieldedSectionSchema,
   type ShieldedHistoryStorage,
   type ShieldedTransactionHistoryEntry,
 } from '../types/ShieldedWalletTypes.js';
 
 export {
+  HistoryChangeSchema,
   QualifiedShieldedCoinInfoSchema,
   ShieldedSectionSchema,
   ShieldedTransactionHistoryEntrySchema,
   mergeShieldedSections,
+  type HistoryChange,
   type ShieldedHistoryStorage,
   type ShieldedTransactionHistoryEntry,
 } from '../types/ShieldedWalletTypes.js';
@@ -48,9 +52,11 @@ export type DefaultTransactionHistoryConfiguration = {
   txHistoryStorage: ShieldedHistoryStorage;
   indexerClientConnection: { indexerHttpUrl: string };
   /**
-   * How long to keep re-querying the indexer for a transaction's details before giving up, when the WS event arrives
-   * ahead of HTTP ingestion. This is a bounded window, not a guarantee: if the indexer lags beyond it the shielded
-   * section is lost (the change is not re-processed, even across restarts) and the failure is logged. Default: 2
+   * How long after a transaction's details first fail to arrive the wallet keeps asking the indexer for them often
+   * (about a second after the first failure, doubling to at most 30 s apart), before asking about once a minute. A
+   * lookup the indexer refuses, with a 4xx response other than 429 or a GraphQL error, is not asked again until more of
+   * the transaction arrives, the wallet starts again, or it hands over to the V2 variant. The wallet never gives up: a
+   * section it has not written stays owed, in the state and in every snapshot, until it is written. Default: 10
    * minutes.
    */
   transactionDetailsRetryWindow?: Duration.DurationInput;
@@ -73,23 +79,46 @@ export type TransactionDetails = {
 };
 
 export type TransactionHistoryService = {
+  /**
+   * Records one transaction's shielded section in the history storage.
+   *
+   * @param change The section, with the transaction it belongs to and the protocol version it was applied at.
+   * @param metadata What the indexer knows of the transaction.
+   * @returns An effect that succeeds once the storage has recorded the section.
+   */
+  write?(change: HistoryChange, metadata: TransactionDetails): Effect.Effect<void, TransactionHistoryError>;
+  /**
+   * Records one transaction's shielded section, given as the ledger's changes.
+   *
+   * @remarks
+   *   `changes` may be a plain object with the class's declared fields rather than an instance of it, because ledger-v8
+   *   offers no way to build one outside the ledger: read only `source`, `receivedCoins` and `spentCoins`.
+   * @deprecated Implement {@link TransactionHistoryService.write}; the wallet calls `put` only on a service that does
+   *   not. `put` will be removed in the next major version.
+   * @param changes The transaction's changes, as the ledger reports them.
+   * @param metadata What the indexer knows of the transaction.
+   * @param protocolVersion The protocol version the changes were applied at.
+   * @returns An effect that succeeds once the storage has recorded the section.
+   */
   put(
     changes: ledger.ZswapStateChanges,
     metadata: TransactionDetails,
     protocolVersion: number,
   ): Effect.Effect<void, TransactionHistoryError>;
+  /**
+   * Looks up what the indexer knows of a transaction, once: the wallet retries a failed lookup itself.
+   *
+   * @param hash The transaction's hash.
+   * @returns The transaction's details, or why they could not be had.
+   */
   getTransactionDetails(
     hash: TransactionHistoryStorage.TransactionHash,
   ): Effect.Effect<TransactionDetails, TransactionHistoryError | BlocklessFinalizedEntryError>;
 };
 
-const convertUpdateToFinalizedInput = (
-  changes: ledger.ZswapStateChanges,
-  metadata: TransactionDetails,
-  protocolVersion: number,
-): ShieldedFinalizedInput => ({
-  hash: changes.source,
-  protocolVersion,
+const finalizedInputOf = (change: HistoryChange, metadata: TransactionDetails): ShieldedFinalizedInput => ({
+  hash: change.hash,
+  protocolVersion: change.protocolVersion,
   status: metadata.status,
   identifiers: metadata.identifiers,
   finalizedBlock: {
@@ -97,10 +126,7 @@ const convertUpdateToFinalizedInput = (
     height: metadata.block.height,
     timestamp: new Date(metadata.block.timestamp),
   },
-  shielded: {
-    receivedCoins: changes.receivedCoins.map(({ mt_index, ...rest }) => ({ ...rest, mtIndex: mt_index })),
-    spentCoins: changes.spentCoins.map(({ mt_index, ...rest }) => ({ ...rest, mtIndex: mt_index })),
-  } satisfies ShieldedSection,
+  shielded: change.shielded,
 });
 
 const gotFinalizedShielded = (
@@ -119,15 +145,16 @@ export const makeDefaultTransactionHistoryService = (
 ): TransactionHistoryService => {
   const txHistoryStorage = config.txHistoryStorage;
   const queryClientLayer = HttpQueryClient.layer({ url: config.indexerClientConnection.indexerHttpUrl });
-  const retryWindow = config.transactionDetailsRetryWindow ?? Duration.minutes(2);
+  const write = (change: HistoryChange, metadata: TransactionDetails): Effect.Effect<void, TransactionHistoryError> =>
+    gotFinalizedShielded(txHistoryStorage, finalizedInputOf(change, metadata));
 
   return {
+    write,
     put: (
       changes: ledger.ZswapStateChanges,
       metadata: TransactionDetails,
       protocolVersion: number,
-    ): Effect.Effect<void, TransactionHistoryError> =>
-      gotFinalizedShielded(txHistoryStorage, convertUpdateToFinalizedInput(changes, metadata, protocolVersion)),
+    ): Effect.Effect<void, TransactionHistoryError> => write(toHistoryChange(protocolVersion)(changes), metadata),
 
     getTransactionDetails: (
       hash: TransactionHistoryStorage.TransactionHash,
@@ -137,8 +164,8 @@ export const makeDefaultTransactionHistoryService = (
         const result = yield* statusQuery({ transactionHash: hash });
         // The WS ZswapEvents stream can deliver a relevant event before the indexer's HTTP `transactions(...)`
         // endpoint has ingested the same hash — a normal race on any deployed network. In that window the array
-        // is empty; fail with a *typed* error so the retry schedule below engages and re-queries once the indexer
-        // catches up (rather than dereferencing `undefined` and dying with an unretriable defect).
+        // is empty; fail with a *typed* error, which the wallet counts as temporary and retries, rather than
+        // dereferencing `undefined` and dying.
         const tx = yield* EArray.head(result.transactions).pipe(
           Effect.orElseFail(
             () => new TransactionHistoryError({ message: `Indexer has not yet indexed transaction ${hash}` }),
@@ -162,22 +189,6 @@ export const makeDefaultTransactionHistoryService = (
       }).pipe(
         Effect.provide(queryClientLayer),
         Effect.scoped,
-        // Retry for a bounded window (default 2 min) while the indexer catches up. The exponential delay is capped
-        // at 10s (`either` takes the earlier of the two schedules) so probes keep landing every ≤10s late in the
-        // window — uncapped doubling would leave minute-long gaps and overshoot the window. Jitter the delays so a
-        // batch of concurrent lookups that all hit the indexer-lag race don't retry in lockstep against an
-        // already-behind indexer. Beyond the window we give up — the change is not re-processed, so the caller logs
-        // the loss. Only the typed "not yet indexed" failure is transient; anything else (bad URL, 4xx, schema
-        // mismatch) cannot succeed by waiting, so it fails fast instead of holding a fan-out slot for the whole
-        // window.
-        Effect.retry({
-          schedule: Schedule.exponential(Duration.seconds(1)).pipe(
-            Schedule.either(Schedule.spaced(Duration.seconds(10))),
-            Schedule.jittered,
-            Schedule.upTo(retryWindow),
-          ),
-          while: (error) => error instanceof TransactionHistoryError,
-        }),
         // Let our own "not yet indexed" error through untouched; only wrap the indexer query's ClientError/ServerError.
         Effect.mapError((error) =>
           error instanceof TransactionHistoryError
@@ -196,16 +207,18 @@ export const makeSimulatorTransactionHistoryService = (
   _getContext: () => unknown,
 ): TransactionHistoryService => {
   const txHistoryStorage = config.txHistoryStorage;
+  const write = (change: HistoryChange, metadata: TransactionDetails): Effect.Effect<void, TransactionHistoryError> => {
+    const input = finalizedInputOf(change, metadata);
+    return gotFinalizedShielded(txHistoryStorage, { ...input, timestamp: input.finalizedBlock.timestamp });
+  };
 
   return {
+    write,
     put: (
       changes: ledger.ZswapStateChanges,
       metadata: TransactionDetails,
       protocolVersion: number,
-    ): Effect.Effect<void, TransactionHistoryError> => {
-      const input = convertUpdateToFinalizedInput(changes, metadata, protocolVersion);
-      return gotFinalizedShielded(txHistoryStorage, { ...input, timestamp: input.finalizedBlock.timestamp });
-    },
+    ): Effect.Effect<void, TransactionHistoryError> => write(toHistoryChange(protocolVersion)(changes), metadata),
 
     getTransactionDetails: (
       hash: TransactionHistoryStorage.TransactionHash,

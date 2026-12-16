@@ -10,7 +10,15 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import { DustLocalState, DustSecretKey, LedgerParameters, dustNullifier, maxField } from '@midnightntwrk/ledger-v8';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
+import {
+  DustLocalState,
+  DustSecretKey,
+  LedgerParameters,
+  type QualifiedDustOutput,
+  dustNullifier,
+  maxField,
+} from '@midnightntwrk/ledger-v8';
 import { NetworkId, ProtocolVersion, SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstractions';
 import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Either, Schema, pipe } from 'effect';
@@ -20,6 +28,7 @@ import { CoreWallet, PublicKey } from '../CoreWallet.js';
 import { makeDefaultKeysCapability } from '../Keys.js';
 import { makeDefaultV1SerializationCapability } from '../Serialization.js';
 import { type Dust, type PendingDust } from '../types/Dust.js';
+import { historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 const dustParameters = LedgerParameters.initialParameters().dust;
@@ -354,5 +363,124 @@ describe('V1 dust snapshot field bounds', () => {
     const restored = pipe(capability.deserialize(null, JSON.stringify(onCustomNetwork)), EitherOps.getOrThrowLeft);
 
     expect(restored.networkId).toBe('my-custom-network');
+  });
+});
+
+describe('V1 dust snapshot carrying what the wallet owes its transaction history', () => {
+  const capability = makeDefaultV1SerializationCapability();
+  const secretKey = DustSecretKey.fromSeed(Buffer.from(seedHex, 'hex'));
+  const emptyWallet = () => CoreWallet.initEmpty(dustParameters, secretKey, networkId);
+  const owedUtxo = (nonce: bigint, initialValue: bigint, mtIndex: bigint): QualifiedDustOutput => ({
+    initialValue,
+    owner: secretKey.publicKey,
+    nonce,
+    seq: 3,
+    ctime: new Date('2026-03-01T12:00:00.123Z'),
+    backingNight: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    mtIndex,
+  });
+  /** Two transactions the wallet has applied and not yet written to its history. */
+  const owedHistory = [
+    {
+      hash: 'c0a46613b653a5c6f14a369f3799cdb122a57c3ec83a9f1358717fa8a2221204',
+      protocolVersion: 8,
+      dust: { receivedUtxos: [owedUtxo(11n, 100n, 3n)], spentUtxos: [] },
+    },
+    {
+      hash: '9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7',
+      protocolVersion: 8,
+      dust: { receivedUtxos: [], spentUtxos: [owedUtxo(12n, 2n ** 70n, 0n)] },
+    },
+  ];
+  const serializedOwing = () =>
+    JSON.parse(
+      capability.serialize({
+        ...emptyWallet(),
+        historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owedHistory),
+      }),
+    ) as Record<string, unknown>;
+
+  it('should restore everything the wallet owes, each UTxO whole with its owner and creation time, so a restart writes what the wallet had not written', () => {
+    const restored = pipe(
+      capability.deserialize(
+        null,
+        capability.serialize({
+          ...emptyWallet(),
+          historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owedHistory),
+        }),
+      ),
+      EitherOps.getOrThrowLeft,
+    );
+
+    expect(historyOwedBy(restored)).toEqual(owedHistory);
+  });
+
+  it('should write no field for a wallet that owes nothing, so its snapshot keeps the bytes it had', () => {
+    const rewritten = JSON.parse(
+      capability.serialize({ ...emptyWallet(), historyBacklog: HistoryBacklog.empty() }),
+    ) as Record<string, unknown>;
+
+    expect('historyBacklog' in rewritten).toBe(false);
+    expect(capability.serialize({ ...emptyWallet(), historyBacklog: HistoryBacklog.empty() })).toEqual(
+      capability.serialize(emptyWallet()),
+    );
+  });
+
+  it('should read a snapshot without the field as a wallet that owes nothing', () => {
+    const restored = pipe(capability.deserialize(null, capability.serialize(emptyWallet())), EitherOps.getOrThrowLeft);
+
+    expect(historyOwedBy(restored)).toEqual([]);
+  });
+
+  it('should owe a transaction once when its snapshot records it twice, merging the later record into the place of the first, so it is written once', () => {
+    const first = owedHistory[0];
+    const spentLater = owedUtxo(13n, 7n, 5n);
+    const laterPartOfFirst = { ...first, dust: { receivedUtxos: [], spentUtxos: [spentLater] } };
+    // A wallet owes each transaction once, so a snapshot recording one twice was edited or damaged after it was
+    // written: this one is a wallet's own snapshot with the later record appended to what it owes.
+    const owingAsJson = (owed: readonly (typeof first)[]) =>
+      JSON.parse(
+        capability.serialize({
+          ...emptyWallet(),
+          historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owed),
+        }),
+      ) as Record<string, unknown> & { historyBacklog: readonly unknown[] };
+    const owingBoth = owingAsJson([first, owedHistory[1]]);
+    const snapshot = JSON.stringify({
+      ...owingBoth,
+      historyBacklog: [...owingBoth.historyBacklog, ...owingAsJson([laterPartOfFirst]).historyBacklog],
+    });
+    // The premise: the snapshot itself holds both records, so only restoring it can merge them.
+    expect((JSON.parse(snapshot) as { historyBacklog: readonly unknown[] }).historyBacklog).toHaveLength(3);
+
+    const restored = pipe(capability.deserialize(null, snapshot), EitherOps.getOrThrowLeft);
+
+    expect(historyOwedBy(restored)).toEqual([
+      { ...first, dust: { receivedUtxos: first.dust.receivedUtxos, spentUtxos: [spentLater] } },
+      owedHistory[1],
+    ]);
+  });
+
+  it('should carry a field from a later release beside what the wallet owes, and keep it once the wallet owes nothing', () => {
+    const fromALaterRelease = { fieldFromALaterRelease: { kept: ['exactly', 'as', 'written'] } };
+    const restored = pipe(
+      capability.deserialize(null, JSON.stringify({ ...serializedOwing(), ...fromALaterRelease })),
+      EitherOps.getOrThrowLeft,
+    );
+    const rewritten = JSON.parse(capability.serialize(restored)) as Record<string, unknown>;
+    const owingNothing = JSON.parse(
+      capability.serialize({ ...restored, historyBacklog: HistoryBacklog.empty() }),
+    ) as Record<string, unknown>;
+
+    expect(historyOwedBy(restored)).toEqual(owedHistory);
+    expect(rewritten).toMatchObject(fromALaterRelease);
+    expect(owingNothing).toMatchObject(fromALaterRelease);
+    expect('historyBacklog' in owingNothing).toBe(false);
+  });
+
+  it('should refuse a snapshot whose owed history is malformed, rather than drop what it owes', () => {
+    const malformed = JSON.stringify({ ...serializedOwing(), historyBacklog: [{ hash: 42 }] });
+
+    expect(Either.isLeft(capability.deserialize(null, malformed))).toBe(true);
   });
 });

@@ -154,6 +154,22 @@ export const mergeShieldedSections = (existing: ShieldedSection, incoming: Shiel
 });
 
 /**
+ * One transaction's shielded section, as the wallet owes it to its transaction history until it is written.
+ *
+ * @remarks
+ *   Plain data, with no ledger types in it, so that the wallet can keep it in its snapshot and carry it across the v9
+ *   hand-over. `shielded` is the section the wallet writes under `hash`, as `gotFinalized` records it.
+ */
+export const HistoryChangeSchema = Schema.Struct({
+  hash: Schema.String,
+  protocolVersion: Schema.Number,
+  shielded: ShieldedSectionSchema,
+});
+
+/** One transaction's shielded section the wallet owes its transaction history. See {@link HistoryChangeSchema}. */
+export type HistoryChange = Schema.Schema.Type<typeof HistoryChangeSchema>;
+
+/**
  * Shielded entry schema. Extends the common entry shape with an optional `shielded` section. Tightening — required
  * `shielded` plus required `protocolVersion`/`status` — happens at the writer-input type, not on the stored shape.
  */

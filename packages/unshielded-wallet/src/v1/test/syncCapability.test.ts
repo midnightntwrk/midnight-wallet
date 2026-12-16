@@ -14,8 +14,9 @@
 // The per-message boundary rule. Unshielded sync is message-at-a-time, not batched: there is no prefix to apply and no
 // suffix to defer, only the question "does this one transaction belong to this variant?". A transaction reported at or
 // beyond the end of the variant's activation range is not applied AT ALL — no UTXO change, no `appliedId` bump, no
-// transaction-history write — and only its version is recorded, which is what triggers the hand-over. Because the
+// transaction owed to the history — and only its version is recorded, which is what triggers the hand-over. Because the
 // cursor did not move, the next variant re-fetches that same transaction and applies it exactly once.
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { IndexerLiveness, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { Either, HashMap } from 'effect';
@@ -27,6 +28,7 @@ import { VersionSignalSyncUpdate } from '../SyncSchema.js';
 import { UnshieldedState } from '../UnshieldedState.js';
 import { fixtureOwner, fixtureProgress, fixtureTransaction, fixtureUtxo, recordingHistory } from './syncFixtures.js';
 import { LATER_FIELD, laterFieldIn, storedByLaterRelease } from '../../test/laterReleaseField.js';
+import { historyOwedBy, historyUpdateTrait } from '../HistoryDrain.js';
 
 /** The running variant owns versions 0..6; 7 and above belong to whatever replaces it. */
 const activeRange = ProtocolVersion.makeRange(ProtocolVersion.MinSupportedVersion, ProtocolVersion.ProtocolVersion(7n));
@@ -44,6 +46,9 @@ const setup = () => {
   return { capability, history };
 };
 
+/** What a wallet owes its transaction history. */
+const owedOf = (wallet: CoreWallet) => historyOwedBy(wallet);
+
 const emptyWallet = (protocolVersion: bigint = 0n, appliedId: bigint = 0n): CoreWallet =>
   CoreWallet.restore(
     UnshieldedState.empty(),
@@ -55,25 +60,20 @@ const emptyWallet = (protocolVersion: bigint = 0n, appliedId: bigint = 0n): Core
 
 describe('unshielded sync capability at a variant boundary', () => {
   it('applies a transaction reported below the boundary and records its version', () => {
-    const { capability, history } = setup();
+    const { capability } = setup();
     const created = fixtureUtxo(owner, 100n, 0);
+    const update = fixtureTransaction({ id: 1, protocolVersion: 3, createdUtxos: [created] });
 
-    const result = capability
-      .applyUpdate(
-        emptyWallet(),
-        fixtureTransaction({ id: 1, protocolVersion: 3, createdUtxos: [created] }),
-        activeRange,
-      )
-      .pipe(EitherOps.getOrThrowLeft);
+    const result = capability.applyUpdate(emptyWallet(), update, activeRange).pipe(EitherOps.getOrThrowLeft);
 
     expect(HashMap.size(result.state.availableUtxos)).toBe(1);
     expect(result.progress.appliedId).toBe(1n);
     expect(result.protocolVersion).toBe(3n);
-    expect(history.puts()).toHaveLength(1);
+    expect(owedOf(result)).toEqual([update]);
   });
 
   it('re-annotates on a version bump that stays inside the range', () => {
-    const { capability, history } = setup();
+    const { capability } = setup();
     const created = fixtureUtxo(owner, 50n, 1);
 
     const result = capability
@@ -87,17 +87,21 @@ describe('unshielded sync capability at a variant boundary', () => {
     expect(HashMap.size(result.state.availableUtxos)).toBe(1);
     expect(result.progress.appliedId).toBe(2n);
     expect(result.protocolVersion).toBe(5n);
-    expect(history.puts()).toHaveLength(1);
+    expect(owedOf(result).map((owed) => owed.transaction.hash)).toEqual(['hash-2']);
   });
 
   it('does not apply a transaction reported AT the boundary — only its version is recorded', () => {
     const { capability, history } = setup();
     const alreadyHeld = fixtureUtxo(owner, 100n, 0);
-    const before = CoreWallet.applyUpdate(emptyWallet(3n, 1n), {
-      createdUtxos: [alreadyHeld],
-      spentUtxos: [],
-      status: 'SUCCESS',
-    }).pipe(EitherOps.getOrThrowLeft);
+    const alreadyOwed = fixtureTransaction({ id: 1, protocolVersion: 3, createdUtxos: [alreadyHeld] });
+    const before = {
+      ...CoreWallet.applyUpdate(emptyWallet(3n, 1n), {
+        createdUtxos: [alreadyHeld],
+        spentUtxos: [],
+        status: 'SUCCESS',
+      }).pipe(EitherOps.getOrThrowLeft),
+      historyBacklog: HistoryBacklog.fromEntries(historyUpdateTrait, [alreadyOwed]),
+    };
 
     const boundaryTx = fixtureTransaction({
       id: 2,
@@ -112,8 +116,10 @@ describe('unshielded sync capability at a variant boundary', () => {
     expect([...HashMap.values(result.state.availableUtxos)].map((u) => u.utxo.value)).toEqual([100n]);
     // No cursor movement: this is what makes the next variant re-fetch the same transaction.
     expect(result.progress.appliedId).toBe(1n);
-    // No transaction-history write.
-    expect(history.puts()).toHaveLength(0);
+    // Nothing more owed to the transaction history, and nothing written: the next variant owes it once it applies it.
+    // What the wallet already owed stays owed, for the next variant to write.
+    expect(owedOf(result)).toEqual([alreadyOwed]);
+    expect(history.puts()).toEqual([]);
     // The version IS recorded — it is the migration signal.
     expect(result.protocolVersion).toBe(7n);
   });
@@ -131,12 +137,13 @@ describe('unshielded sync capability at a variant boundary', () => {
 
     expect(HashMap.size(result.state.availableUtxos)).toBe(0);
     expect(result.progress.appliedId).toBe(1n);
-    expect(history.puts()).toHaveLength(0);
+    expect(owedOf(result)).toEqual([]);
+    expect(history.puts()).toEqual([]);
     expect(result.protocolVersion).toBe(9n);
   });
 
   it('does not apply a SPEND reported at the boundary — the spent UTXO stays available', () => {
-    const { capability, history } = setup();
+    const { capability } = setup();
     const held = fixtureUtxo(owner, 100n, 0);
     const before = CoreWallet.applyUpdate(emptyWallet(3n, 1n), {
       createdUtxos: [held],
@@ -150,11 +157,11 @@ describe('unshielded sync capability at a variant boundary', () => {
 
     expect(HashMap.size(result.state.availableUtxos)).toBe(1);
     expect(result.progress.appliedId).toBe(1n);
-    expect(history.puts()).toHaveLength(0);
+    expect(owedOf(result)).toEqual([]);
   });
 
   it('does not apply a FAILED transaction reported at the boundary either', () => {
-    const { capability, history } = setup();
+    const { capability } = setup();
 
     const result = capability
       .applyUpdate(
@@ -170,7 +177,7 @@ describe('unshielded sync capability at a variant boundary', () => {
       .pipe(EitherOps.getOrThrowLeft);
 
     expect(result.progress.appliedId).toBe(1n);
-    expect(history.puts()).toHaveLength(0);
+    expect(owedOf(result)).toEqual([]);
     expect(result.protocolVersion).toBe(7n);
   });
 
@@ -237,6 +244,34 @@ describe('unshielded sync capability at a variant boundary', () => {
   });
 });
 
+describe('unshielded sync capability owing the history of what it applies', () => {
+  it('should owe each transaction it applies exactly as delivered, failed ones included, oldest first, in the state it folds it into, and write none itself, so no state holds a transaction it neither wrote nor owes', () => {
+    const { capability, history } = setup();
+    const paid = fixtureTransaction({ id: 1, protocolVersion: 3, createdUtxos: [fixtureUtxo(owner, 100n, 0)] });
+    const failed = fixtureTransaction({
+      id: 2,
+      protocolVersion: 3,
+      createdUtxos: [fixtureUtxo(owner, 5n, 1)],
+      status: 'FAILURE',
+    });
+
+    const afterPaid = capability.applyUpdate(emptyWallet(), paid, activeRange).pipe(EitherOps.getOrThrowLeft);
+    const afterProgress = capability
+      .applyUpdate(afterPaid, fixtureProgress(5, 3), activeRange)
+      .pipe(EitherOps.getOrThrowLeft);
+    const afterFailed = capability.applyUpdate(afterProgress, failed, activeRange).pipe(EitherOps.getOrThrowLeft);
+
+    expect(
+      [afterPaid, afterProgress, afterFailed].map((wallet) => [wallet.progress.appliedId, owedOf(wallet)]),
+    ).toEqual([
+      [1n, [paid]],
+      [1n, [paid]],
+      [2n, [paid, failed]],
+    ]);
+    expect(history.puts()).toEqual([]);
+  });
+});
+
 // The per-message ORDERING rule, and what it is worth. A wallet is served a strictly increasing but SPARSE subsequence
 // of the indexer's global transaction id — the ids that touch its own address — so the only question it can ask of a
 // delivery is "is this past my cursor?"; contiguity is unknowable and must never be demanded. Below the cursor is a
@@ -270,17 +305,12 @@ describe('unshielded sync capability ordering', () => {
   it('treats a transaction whose id equals the applied cursor as a re-delivery', () => {
     const { capability, history } = setup();
     const created = fixtureUtxo(owner, 100n, 0);
+    const update = fixtureTransaction({ id: 1, protocolVersion: 3, createdUtxos: [created] });
 
-    const applied = capability
-      .applyUpdate(
-        emptyWallet(),
-        fixtureTransaction({ id: 1, protocolVersion: 3, createdUtxos: [created] }),
-        activeRange,
-      )
-      .pipe(EitherOps.getOrThrowLeft);
+    const applied = capability.applyUpdate(emptyWallet(), update, activeRange).pipe(EitherOps.getOrThrowLeft);
 
     expect(applied.progress.appliedId).toBe(1n);
-    expect(history.puts()).toHaveLength(1);
+    expect(owedOf(applied)).toEqual([update]);
 
     const redelivered = capability
       .applyUpdate(applied, fixtureTransaction({ id: 1, protocolVersion: 3, createdUtxos: [created] }), activeRange)
@@ -290,8 +320,9 @@ describe('unshielded sync capability ordering', () => {
     expect(redelivered).toBe(applied);
     expect(redelivered.progress.appliedId).toBe(1n);
     expect(HashMap.size(redelivered.state.availableUtxos)).toBe(1);
-    // And the transaction history is not written a second time.
-    expect(history.puts()).toHaveLength(1);
+    // And the transaction is neither owed a second time nor written.
+    expect(owedOf(redelivered)).toEqual([update]);
+    expect(history.puts()).toEqual([]);
   });
 
   it('does not let a spend delivered ahead of its create leave the UTXO available', () => {

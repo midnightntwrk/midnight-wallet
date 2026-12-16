@@ -14,8 +14,11 @@ import { type DustParameters, DustSecretKey } from '@midnightntwrk/ledger-v9';
 import { SnapshotFormat, type SyncProgress, WalletSeed } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Effect } from 'effect';
 import { CoreWallet } from './CoreWallet.js';
+import { withHistoryBacklog } from './HistoryDrain.js';
 import { type NetworkId } from './types/ledger.js';
 import { type WalletError } from './WalletError.js';
+import { type OwedHistoryChange } from '../SnapshotFormat.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 
 /**
  * How this variant produces its first state from whatever came before it.
@@ -99,6 +102,8 @@ export type PreviousLedgerWallet = Readonly<{
   networkId: string;
   protocolVersion: bigint;
   progress: SyncProgress.SyncProgressData;
+  /** The dust the previous wallet owed its transaction history, when it owed any. */
+  historyBacklog?: HistoryBacklog.HistoryBacklog<OwedHistoryChange>;
   /** The snapshot fields the previous wallet was restored with and did not declare, when it carried any. */
   unknownFields?: SnapshotFormat.UnknownFields;
 }>;
@@ -133,6 +138,10 @@ export type CrossLedgerMigrationConfiguration = {
  *
  *   If the ledger team ships a byte-level translation for wallet local state, it replaces this instance without touching
  *   anything around it — that is the point of the {@link StateMigration} seam.
+ *
+ *   What the previous wallet still owes its transaction history crosses too. The replay applies those transactions again
+ *   and owes them anew, and writing a section twice records each UTxO once, so carrying it only spares the wallet
+ *   waiting on the replay to write them.
  * @param configuration Supplies this ledger version's dust parameters for the fresh state.
  * @returns A migration from a previous-ledger-version wallet.
  */
@@ -143,13 +152,17 @@ export const makeCrossLedgerMigration = (
     Effect.succeed(
       // Snapshot fields neither variant declares cross with the wallet, so its first save on this side writes them.
       SnapshotFormat.withUnknownFields(
-        CoreWallet.fromPreviousVersion({
-          publicKey: { publicKey: previousState.publicKey.publicKey },
-          networkId: previousState.networkId,
-          protocolVersion: previousState.protocolVersion,
-          progress: previousState.progress,
-          dustParameters: configuration.dustParameters,
-        }),
+        withHistoryBacklog(
+          CoreWallet.fromPreviousVersion({
+            publicKey: { publicKey: previousState.publicKey.publicKey },
+            networkId: previousState.networkId,
+            protocolVersion: previousState.protocolVersion,
+            progress: previousState.progress,
+            dustParameters: configuration.dustParameters,
+          }),
+          // Owed by the previous variant and not yet written: this variant's drainer writes it.
+          previousState.historyBacklog ?? HistoryBacklog.empty<OwedHistoryChange>(),
+        ),
         previousState.unknownFields ?? {},
       ),
     ),

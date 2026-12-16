@@ -38,12 +38,13 @@ import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId, type ProtocolState, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { ForkSimulator, V8, V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
-import { Deferred, Effect, Option, Schedule, Stream, pipe } from 'effect';
+import { Deferred, Duration, Effect, Option, Ref, Schedule, Stream, pipe } from 'effect';
 import * as rx from 'rxjs';
 import { describe, expect, it } from 'vitest';
 import { peekProtocolVersion } from '../Restore.js';
 import { type CoreWallet as V1CoreWallet, V1Tag } from '../v1/index.js';
-import { type CoreWallet, V2Tag } from '../v2/index.js';
+import { type CoreWallet, TransactionHistory, V2Tag } from '../v2/index.js';
+import { receivedPerTransaction, type ShieldedStorage, shieldedStorage } from './historyStorage.js';
 import { type ForkWallet, makeForkWallet } from './forkHarness.js';
 import {
   type MintedCoin,
@@ -400,5 +401,188 @@ describe('a shielded wallet restoring a snapshot through the class it was starte
       expect(coinValues(crossed.state)).toEqual([...walletValues]);
       expect(totalValue(crossed.state)).toBe(walletTotal);
       expect(crossed.state.publicKeys).toStrictEqual(synced.state.publicKeys);
+    }).pipe(Effect.scoped, Effect.runPromise));
+});
+
+/** The hashes of what a snapshot owes its transaction history. */
+const owedIn = (snapshot: string): readonly string[] =>
+  ((JSON.parse(snapshot) as { historyBacklog?: readonly { hash: string }[] }).historyBacklog ?? []).map(
+    (owed) => owed.hash,
+  );
+
+/** Retries `check` every 10 ms for up to two seconds, then returns what it last saw. */
+const eventually = <A>(check: Effect.Effect<A>, until: (value: A) => boolean): Effect.Effect<A> =>
+  check.pipe(
+    Effect.filterOrFail(until),
+    Effect.retry(Schedule.spaced(Duration.millis(10)).pipe(Schedule.upTo(Duration.seconds(2)))),
+    Effect.orElse(() => check),
+  );
+
+/** What a {@link historyInto} service has seen, and the gate its lookups wait on. */
+type HistoryProbe = Readonly<{
+  /** The storage writes go into; a test swaps it to restore one from what an earlier one serialized. */
+  storage: Ref.Ref<ShieldedStorage>;
+  /** Completed by the test once the indexer is to answer; every lookup waits on it until then. */
+  answers: Deferred.Deferred<void>;
+  lookUps: Ref.Ref<number>;
+  /** Lookups cut off before the indexer answered. */
+  cut: Ref.Ref<number>;
+  writes: Ref.Ref<number>;
+}>;
+
+const historyProbe: Effect.Effect<HistoryProbe> = Effect.gen(function* () {
+  return {
+    storage: yield* Ref.make(shieldedStorage()),
+    answers: yield* Deferred.make<void>(),
+    lookUps: yield* Ref.make(0),
+    cut: yield* Ref.make(0),
+    writes: yield* Ref.make(0),
+  };
+});
+
+/**
+ * History whose lookups wait until `probe.answers` is completed, and which writes through the built-in service into
+ * whichever storage `probe.storage` holds; `probe` counts the lookups started, those cut off, and the writes.
+ */
+const historyInto = (probe: HistoryProbe): TransactionHistory.TransactionHistoryService => {
+  const builtInFor = (txHistoryStorage: ShieldedStorage) =>
+    TransactionHistory.makeDefaultTransactionHistoryService(
+      { txHistoryStorage, indexerClientConnection: { indexerHttpUrl: 'http://unused:0' } },
+      () => undefined,
+    );
+  const counted = <E>(write: (builtIn: ReturnType<typeof builtInFor>) => Effect.Effect<void, E>) =>
+    Ref.get(probe.storage).pipe(
+      Effect.flatMap((current) => write(builtInFor(current))),
+      Effect.zipRight(Ref.update(probe.writes, (n) => n + 1)),
+    );
+  return {
+    getTransactionDetails: (hash) =>
+      Ref.update(probe.lookUps, (n) => n + 1).pipe(
+        Effect.zipRight(
+          Deferred.await(probe.answers).pipe(Effect.onInterrupt(() => Ref.update(probe.cut, (n) => n + 1))),
+        ),
+        Effect.as({
+          hash,
+          block: { hash: 'block-hash', height: 1, timestamp: 1_700_000_000 },
+          status: 'SUCCESS' as const,
+          identifiers: [],
+        }),
+      ),
+    write: (change, metadata) => counted((builtIn) => builtIn.write?.(change, metadata) ?? Effect.void),
+    put: (changes, metadata, protocolVersion) => counted((builtIn) => builtIn.put(changes, metadata, protocolVersion)),
+  };
+};
+
+describe('a shielded wallet that owes its transaction history when it is saved', () => {
+  /** A wallet on the V2 variant from the start, paid {@link walletValues}, whose history goes through `history`. */
+  const paidWallet = (history: TransactionHistory.TransactionHistoryService) =>
+    Effect.gen(function* () {
+      const coins = chainCoins();
+      const chain = yield* chainAt(v9Version, coins);
+      const v9 = yield* payingChainFor(coins, chain);
+      const wallet = yield* makeForkWallet({
+        v8: chain,
+        v9: Effect.succeed(v9),
+        networkId,
+        forkVersion,
+        seed,
+        chainVersionProbe: chainReporting(v9Version),
+        v2History: history,
+      });
+      yield* Effect.addFinalizer(() => wallet.stop);
+      yield* wallet.start;
+      yield* wallet.awaitState((state) => totalValue(state.state) === walletTotal);
+      expect(yield* wallet.activeTag).toBe(V2Tag);
+      return wallet;
+    });
+
+  /** The number of lookups `probe` has seen, once there are at least {@link walletValues}' many or two seconds passed. */
+  const lookingUpEveryPayment = (probe: HistoryProbe) =>
+    eventually(Ref.get(probe.lookUps), (started) => started >= walletValues.length);
+
+  it('should cut its lookups on stop and keep what it owes, then write each owed transaction once restored, however often it is started', async () =>
+    Effect.gen(function* () {
+      const probe = yield* historyProbe;
+      const wallet = yield* paidWallet(historyInto(probe));
+      // The premise: the wallet is looking each payment up when it is stopped.
+      expect(yield* lookingUpEveryPayment(probe)).toBe(walletValues.length);
+
+      yield* wallet.stop;
+      const snapshot = yield* Effect.promise(() => wallet.shielded.serializeState());
+
+      expect(yield* Ref.get(probe.cut)).toBe(walletValues.length);
+      expect(yield* Ref.get(probe.writes)).toBe(0);
+      expect(owedIn(snapshot)).toHaveLength(walletValues.length);
+
+      yield* Deferred.succeed(probe.answers, undefined);
+      const restored = wallet.walletClass.restore(snapshot);
+      yield* Effect.addFinalizer(() => Effect.promise(() => restored.stop()));
+      const secretKeys = wallet.keys;
+      yield* Effect.promise(() => restored.start(secretKeys));
+      yield* Effect.promise(() => restored.start(secretKeys));
+
+      const recorded = yield* eventually(
+        Ref.get(probe.storage).pipe(Effect.flatMap(receivedPerTransaction)),
+        (perTransaction) => perTransaction.length === walletValues.length,
+      );
+      // Time for a second drainer, were there one, to write again.
+      yield* Effect.sleep(Duration.millis(200));
+      expect(recorded).toEqual(walletValues.map((value) => [value]));
+      expect(yield* Ref.get(probe.writes)).toBe(walletValues.length);
+      expect(owedIn(yield* Effect.promise(() => restored.serializeState()))).toEqual([]);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('should lose no transaction when the app stops between storing the history and storing the snapshot, restoring only what it had stored', async () =>
+    Effect.gen(function* () {
+      const probe = yield* historyProbe;
+      const wallet = yield* paidWallet(historyInto(probe));
+      // The premise: the wallet is looking each payment up.
+      expect(yield* lookingUpEveryPayment(probe)).toBe(walletValues.length);
+
+      // An earlier save, stored whole: the snapshot S0 owes every payment, and the history H0 holds none.
+      const s0 = yield* Effect.promise(() => wallet.shielded.serializeState());
+      expect(owedIn(s0)).toHaveLength(walletValues.length);
+
+      // The indexer answers, and the drainer writes them.
+      yield* Deferred.succeed(probe.answers, undefined);
+      expect(
+        yield* eventually(
+          Ref.get(probe.storage).pipe(Effect.flatMap(receivedPerTransaction)),
+          (perTransaction) => perTransaction.length === walletValues.length,
+        ),
+      ).toEqual(walletValues.map((value) => [value]));
+
+      // A new save: the snapshot S1 first, then the history H1. H1 is stored, and the app stops before storing S1.
+      const s1 = yield* eventually(
+        Effect.promise(() => wallet.shielded.serializeState()),
+        (s) => owedIn(s).length === 0,
+      );
+      expect(owedIn(s1)).toEqual([]);
+      const h1 = yield* Ref.get(probe.storage).pipe(
+        Effect.flatMap((current) => Effect.promise(() => current.serialize())),
+      );
+      yield* wallet.stop;
+
+      // Restored from what was stored: S0, and a storage restored from H1.
+      const writtenBeforeTheRestore = yield* Ref.get(probe.writes);
+      const fromH1 = shieldedStorage(h1);
+      yield* Ref.set(probe.storage, fromH1);
+      const restored = wallet.walletClass.restore(s0);
+      yield* Effect.addFinalizer(() => Effect.promise(() => restored.stop()));
+
+      const rewritten = yield* eventually(
+        Ref.get(probe.writes).pipe(Effect.map((n) => n - writtenBeforeTheRestore)),
+        (n) => n === walletValues.length,
+      );
+      expect(rewritten).toBe(walletValues.length);
+      expect(
+        owedIn(
+          yield* eventually(
+            Effect.promise(() => restored.serializeState()),
+            (s) => owedIn(s).length === 0,
+          ),
+        ),
+      ).toEqual([]);
+      expect(yield* receivedPerTransaction(fromH1)).toEqual(walletValues.map((value) => [value]));
     }).pipe(Effect.scoped, Effect.runPromise));
 });

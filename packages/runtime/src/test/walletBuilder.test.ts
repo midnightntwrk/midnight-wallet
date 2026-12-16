@@ -12,7 +12,7 @@
 // limitations under the License.
 import { ProtocolState, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type Equal, type Expect } from '@midnightntwrk/wallet-sdk-utilities/types';
-import { Effect, Option, PubSub, Scope, Stream } from 'effect';
+import { Deferred, Effect, Option, PubSub, Scope, Stream } from 'effect';
 import * as rx from 'rxjs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -639,6 +639,36 @@ describe('Wallet Builder', () => {
 
     expect(isRange(values)).toBe(true);
     expect(isShutDown).toBe(true);
+  });
+
+  it('should resolve a stop() called while the wallet is closing only once closing has finished, so every caller can rely on the wallet being stopped', async () => {
+    const Wallet = WalletBuilder.init()
+      .withVariant(ProtocolVersion.MinSupportedVersion, new NumericRangeBuilder())
+      .build({ min: 0, max: 1 });
+    const wallet = Wallet.startEmpty(Wallet);
+    // Stands in for cleanup that takes time, such as a storage write the wallet waits for before it counts as stopped.
+    const cleanupStarted = Effect.runSync(Deferred.make<void>());
+    const cleanupMayFinish = Effect.runSync(Deferred.make<void>());
+    const cleanupFinished = Effect.runSync(Deferred.make<void>());
+    Effect.runSync(
+      Scope.addFinalizer(
+        wallet.runtimeScope,
+        Deferred.succeed(cleanupStarted, undefined).pipe(
+          Effect.zipRight(Deferred.await(cleanupMayFinish)),
+          Effect.zipRight(Deferred.succeed(cleanupFinished, undefined)),
+        ),
+      ),
+    );
+    const cleanupFinishedWhenResolved = (stopping: Promise<void>): Promise<boolean> =>
+      stopping.then(() => Deferred.isDone(cleanupFinished).pipe(Effect.runSync));
+
+    const firstStop = cleanupFinishedWhenResolved(wallet.stop());
+    await Deferred.await(cleanupStarted).pipe(Effect.runPromise);
+    const secondStop = cleanupFinishedWhenResolved(wallet.stop());
+    // Released on a timer rather than after a check, so the cleanup ends even if a stop() fails.
+    Effect.runFork(Deferred.succeed(cleanupMayFinish, undefined).pipe(Effect.delay('100 millis')));
+
+    expect(await Promise.all([firstStop, secondStop])).toEqual([true, true]);
   });
 
   const staticConfigCases = [

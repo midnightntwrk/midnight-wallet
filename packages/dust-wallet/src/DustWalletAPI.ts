@@ -356,6 +356,21 @@ export type DustWalletAPI<TKeys = never, TSerialized = string> = {
     currentTime?: Date,
   ): Promise<{ transaction: UnprovenTx; blockData: PricedBlockData<unknown> }>;
 
+  /**
+   * Serializes the wallet's most recent state, to restore it from later.
+   *
+   * @remarks
+   *   The snapshot holds every transaction the wallet has applied but not yet written to its transaction history. A
+   *   wallet restored from it writes them as soon as it is restored, before `start`, looking each one up at the
+   *   indexer. A snapshot taken after `stop()` may still hold transactions written during the stop; writing them again
+   *   records nothing twice. Serialize every wallet's snapshot before the transaction history, and store the history
+   *   before the snapshots, or all at once: then the stored history holds everything the stored snapshots no longer
+   *   owe.
+   * @example
+   *   const snapshot = await wallet.serializeState();
+   *
+   * @returns The snapshot.
+   */
   serializeState(): Promise<TSerialized>;
 
   waitForSyncedState(allowedGap?: bigint): Promise<DustWalletState<TSerialized>>;
@@ -423,6 +438,18 @@ export type DustWalletAPI<TKeys = never, TSerialized = string> = {
 
   getAddress(): Promise<DustAddress>;
 
+  /**
+   * Stops the wallet. It waits for a transaction history write already handed to the storage, however long that takes;
+   * what it has not written stays owed in its state.
+   *
+   * @remarks
+   *   A `stop()` called while the wallet hands over to the V2 variant may return before a write the V1 variant handed to
+   *   the storage has landed.
+   * @example
+   *   await wallet.stop();
+   *
+   * @returns A promise that resolves once the wallet has stopped.
+   */
   stop(): Promise<void>;
 };
 
@@ -462,6 +489,12 @@ export type DefaultDustConfiguration = {
   dustParameters?: DustGenerationRates;
   txHistoryStorage: DustHistoryStorage;
   indexerClientConnection: { indexerHttpUrl: string };
+  /**
+   * How long after a transaction's details first fail to arrive the wallet keeps asking the indexer for them often,
+   * before asking about once a minute; it never gives up. A lookup the indexer refuses, with a 4xx response other than
+   * 429 or a GraphQL error, is not asked again until more of the transaction arrives, the wallet starts again, or it
+   * hands over to the V2 variant. Default: 10 minutes.
+   */
   transactionDetailsRetryWindow?: Duration.DurationInput;
   /**
    * Where each ledger version begins on this chain: under `v9`, the protocol version at which it hands over from

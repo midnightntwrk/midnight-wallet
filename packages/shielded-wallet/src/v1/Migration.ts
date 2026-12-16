@@ -117,6 +117,9 @@ export type PreviousLedgerWallet = Readonly<{
  *   Sync progress is **parked at the fork** rather than rewound, on the rule that outlives the design change: event ids
  *   continue across a fork rather than restarting from zero, so the inherited cursor is exactly where reading resumes.
  *   A wallet that rewound to zero would wait on a stretch of the timeline this ledger version's events do not occupy.
+ *
+ *   No transaction history the previous wallet owes crosses, unlike on the twin: no wallet below this one keeps such a
+ *   backlog, so there is none to carry.
  * @returns A migration from a previous-ledger-version wallet.
  */
 export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet> => ({

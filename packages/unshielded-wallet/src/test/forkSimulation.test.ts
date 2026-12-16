@@ -27,16 +27,38 @@
 // data and the wire format is JSON, so there is no ledger encoding for a translation to be faithful to. The two
 // variants are nonetheless the genuine ledger-v8 and ledger-v9 trees, each with its own ledger module, and the
 // identities are derived through each version's real keystore.
-import { NetworkId, ProtocolVersion, type UnprovenTx } from '@midnightntwrk/wallet-sdk-abstractions';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
+import {
+  InMemoryTransactionHistoryStorage,
+  NetworkId,
+  ProtocolVersion,
+  type UnprovenTx,
+} from '@midnightntwrk/wallet-sdk-abstractions';
 import { UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { ArrayOps } from '@midnightntwrk/wallet-sdk-utilities';
-import { Effect, identity, Option, pipe, type Scope, Stream } from 'effect';
+import {
+  Array as Arr,
+  Deferred,
+  Duration,
+  Effect,
+  identity,
+  Option,
+  pipe,
+  Ref,
+  Schedule,
+  type Scope,
+  Stream,
+} from 'effect';
 import * as rx from 'rxjs';
 import { describe, expect, it } from 'vitest';
 import { type UnshieldedWalletState } from '../UnshieldedWalletAPI.js';
 import { V1Tag } from '../v1/index.js';
 import { V2Tag } from '../v2/index.js';
+import * as V1TransactionHistory from '../v1/TransactionHistory.js';
+import { TransactionHistoryError as V1TransactionHistoryError } from '../v1/WalletError.js';
+import { type UnshieldedUpdate as V2Update } from '../v2/SyncSchema.js';
+import * as V2TransactionHistory from '../v2/TransactionHistory.js';
 import {
   forkSeed,
   v2Identity,
@@ -482,5 +504,223 @@ describe('an unshielded wallet saved by a V1 build that predates the writer fiel
       expect(valuesOf(bookedUtxosOf(eitherCoreStateOf(state)))).toEqual([]);
       expect(valuesOf(utxosOf(eitherCoreStateOf(state)))).toEqual([100n, 200n, 300n, 444n, 500n, 600n]);
       expect(state.balances[timelineTokenType]).toBe(totalOf(state.totalCoins));
+    }).pipe(Effect.scoped, Effect.runPromise));
+});
+
+/** An unshielded history storage, as an application holds one: both variants' built-in services write into it. */
+const unshieldedStorage = () =>
+  new InMemoryTransactionHistoryStorage(V2TransactionHistory.UnshieldedTransactionHistoryEntrySchema);
+
+/** The built-in history services of both variants, writing into `storage`. */
+const builtInHistories = (storage: ReturnType<typeof unshieldedStorage>) => ({
+  v1: V1TransactionHistory.makeDefaultTransactionHistoryService({ txHistoryStorage: storage }, () => undefined),
+  v2: V2TransactionHistory.makeDefaultTransactionHistoryService({ txHistoryStorage: storage }, () => undefined),
+});
+
+/** The hash of every transaction `storage` records, in order. */
+const recordedIn = (storage: ReturnType<typeof unshieldedStorage>) =>
+  Effect.promise(() => storage.getAll()).pipe(Effect.map((entries) => entries.map((entry) => entry.hash).toSorted()));
+
+/** What `check` gives once `until` holds of it, or after two seconds, whichever comes first. */
+const eventually = <A>(check: Effect.Effect<A>, until: (value: A) => boolean): Effect.Effect<A> =>
+  check.pipe(
+    Effect.filterOrFail(until),
+    Effect.retry(Schedule.spaced(Duration.millis(10)).pipe(Schedule.upTo(Duration.seconds(2)))),
+    Effect.orElse(() => check),
+  );
+
+/** The hashes of what a snapshot owes its transaction history, in order. */
+const owedIn = (snapshot: string): readonly string[] =>
+  (
+    (JSON.parse(snapshot) as { historyBacklog?: readonly { transaction: { hash: string } }[] }).historyBacklog ?? []
+  ).map((owed) => owed.transaction.hash);
+
+/** The hashes of the noted events that begin with `prefix`, in order. */
+const hashesNoted = (events: readonly string[], prefix: string): readonly string[] =>
+  events.filter((event) => event.startsWith(prefix)).map((event) => event.slice(prefix.length));
+
+/** The ledger-v8 transactions the V1 variant applies. */
+const v8Hashes = ['hash-1', 'hash-2', 'hash-3'];
+/** Every transaction on the timeline. */
+const everyHash = timeline.map((item) => `hash-${item.id}`);
+
+/** A V2 state that has applied the whole timeline and written everything it owes. */
+const v2SettledAndOwingNothing = (state: ForkedState): boolean =>
+  state.version >= forkVersion &&
+  state.state.progress.appliedId === 6n &&
+  HistoryBacklog.size(state.state.historyBacklog ?? HistoryBacklog.empty()) === 0;
+
+describe('an unshielded wallet’s transaction history across a hard fork', () => {
+  it('should carry what the V1 variant owes across the fork and put it through the V2 variant, each transaction exactly as the V1 variant’s sync delivered it, at ledger-v8, and each once', async () =>
+    Effect.gen(function* () {
+      // The storage refuses every V1 put: whatever the V1 variant owes when it closes, it has not written.
+      const storage = unshieldedStorage();
+      const builtIn = builtInHistories(storage);
+      const v1Attempts = yield* Ref.make<readonly string[]>([]);
+      const putByV2 = yield* Ref.make<readonly V2Update[]>([]);
+      const boundaryArrives = yield* Deferred.make<void>();
+      const wallet = yield* makeForkWallet({
+        timeline,
+        forkVersion,
+        publicKey: v2Owner,
+        openEnded: true,
+        holdFrom: { id: 4, until: Deferred.await(boundaryArrives) },
+        v1History: {
+          put: (update) =>
+            Ref.update(v1Attempts, Arr.append(update.transaction.hash)).pipe(
+              Effect.zipRight(new V1TransactionHistoryError({ message: 'The storage is unavailable' })),
+            ),
+        },
+        v2History: {
+          put: (update) => Ref.update(putByV2, Arr.append(update)).pipe(Effect.zipRight(builtIn.v2.put(update))),
+        },
+      });
+      yield* Effect.addFinalizer(() => wallet.stop);
+      yield* wallet.start;
+
+      // The premise: the V1 variant has applied the ledger-v8 transactions, and the storage has refused a put of each.
+      expect(new Set(yield* eventually(Ref.get(v1Attempts), (hashes) => new Set(hashes).size >= 3))).toEqual(
+        new Set(v8Hashes),
+      );
+      yield* Deferred.succeed(boundaryArrives, undefined);
+      const migration = yield* wallet.awaitMigration;
+      yield* wallet.awaitState(v2SettledAndOwingNothing);
+      const put = yield* Ref.get(putByV2);
+
+      expect(migration.from.owedHashes).toEqual(v8Hashes);
+      expect(migration.to.owedHashes).toEqual(v8Hashes);
+      // The V2 variant never fetches what the V1 variant applied, so these puts come from what it carried: each exactly
+      // as the V1 variant's sync delivered it, at ledger-v8.
+      expect(put.filter((update) => v8Hashes.includes(update.transaction.hash))).toEqual(
+        timeline.slice(0, 3).map((item) => item.update),
+      );
+      expect(put.map((update) => update.transaction.hash).toSorted()).toEqual(everyHash);
+      expect(yield* recordedIn(storage)).toEqual(everyHash);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('should hand over only once each V1 put already in storage has landed, and let the V2 variant put none of those transactions before, because a put cut off may land after a later one', async () =>
+    Effect.gen(function* () {
+      // Both variants put through the built-in services into one storage, as an application's would. The V1 puts are
+      // held in storage until the test lets them land, once the v9 fork has arrived.
+      const storage = unshieldedStorage();
+      const builtIn = builtInHistories(storage);
+      const storageAnswers = yield* Deferred.make<void>();
+      const boundaryArrives = yield* Deferred.make<void>();
+      const v1SyncEnded = yield* Deferred.make<void>();
+      const events = yield* Ref.make<readonly string[]>([]);
+      const note = (event: string) => Ref.update(events, Arr.append(event));
+      const wallet = yield* makeForkWallet({
+        timeline,
+        forkVersion,
+        publicKey: v2Owner,
+        openEnded: true,
+        holdFrom: { id: 4, until: Deferred.await(boundaryArrives) },
+        onV1SyncEnd: Effect.asVoid(Deferred.succeed(v1SyncEnded, undefined)),
+        v1History: {
+          put: (update) =>
+            note(`v1 put started ${update.transaction.hash}`).pipe(
+              Effect.zipRight(Deferred.await(storageAnswers)),
+              Effect.zipRight(builtIn.v1.put(update)),
+              Effect.zipRight(note(`v1 put landed ${update.transaction.hash}`)),
+            ),
+        },
+        v2History: {
+          put: (update) =>
+            note(`v2 put started ${update.transaction.hash}`).pipe(Effect.zipRight(builtIn.v2.put(update))),
+        },
+      });
+      yield* Effect.addFinalizer(() => wallet.stop);
+      // Registered after the wallet's own stop, so it runs first: a stop waiting on these puts cannot hold the test.
+      yield* Effect.addFinalizer(() => Deferred.succeed(storageAnswers, undefined));
+      yield* wallet.start;
+
+      // The premise: a put per ledger-v8 transaction is in storage, and none has landed.
+      const inStorage = hashesNoted(
+        yield* eventually(Ref.get(events), (seen) => hashesNoted(seen, 'v1 put started ').length >= 3),
+        'v1 put started ',
+      );
+      expect(inStorage.toSorted()).toEqual(v8Hashes);
+
+      yield* Deferred.succeed(boundaryArrives, undefined);
+      // The hand-over has begun: the runtime is closing the V1 variant. Time to finish it is given, bounded, before the
+      // storage answers.
+      const handOverBegun = yield* Deferred.await(v1SyncEnded).pipe(Effect.timeoutOption(Duration.seconds(5)));
+      yield* Effect.sleep(Duration.millis(300));
+      const tagWhileInStorage = yield* wallet.activeTag;
+      const migratedWhileInStorage = Option.isSome(yield* wallet.migration);
+      yield* Deferred.succeed(storageAnswers, undefined);
+      yield* wallet.awaitMigration;
+      yield* wallet.awaitState(v2SettledAndOwingNothing);
+
+      expect(Option.isSome(handOverBegun)).toBe(true);
+      expect(tagWhileInStorage).toBe(V1Tag);
+      expect(migratedWhileInStorage).toBe(false);
+      expect(yield* wallet.activeTag).toBe(V2Tag);
+      const seen = yield* Ref.get(events);
+      expect(hashesNoted(seen, 'v1 put landed ').toSorted()).toEqual(v8Hashes);
+      expect(
+        hashesNoted(seen, 'v2 put started ').filter(
+          (hash) => seen.indexOf(`v1 put landed ${hash}`) > seen.indexOf(`v2 put started ${hash}`),
+        ),
+      ).toEqual([]);
+      expect(yield* recordedIn(storage)).toEqual(everyHash);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('should wait for each V1 put already in storage when stop() is called, however long it takes, and leave nothing a restored wallet would record twice, because a put cut off may land after a later one', async () =>
+    Effect.gen(function* () {
+      const storage = unshieldedStorage();
+      const builtIn = builtInHistories(storage);
+      const release = yield* Deferred.make<void>();
+      const started = yield* Ref.make<readonly string[]>([]);
+      const landed = yield* Ref.make<readonly string[]>([]);
+      const wallet = yield* makeForkWallet({
+        timeline,
+        forkVersion,
+        publicKey: v2Owner,
+        openEnded: true,
+        // The fork never arrives: the wallet stays on the V1 variant.
+        holdFrom: { id: 4, until: Effect.never },
+        v1History: {
+          put: (update) =>
+            Ref.update(started, Arr.append(update.transaction.hash)).pipe(
+              Effect.zipRight(Deferred.await(release)),
+              Effect.zipRight(builtIn.v1.put(update)),
+              Effect.zipRight(Ref.update(landed, Arr.append(update.transaction.hash))),
+            ),
+        },
+      });
+      yield* Effect.addFinalizer(() => wallet.stop);
+      // Registered after the wallet's own stop, so it runs first: a stop waiting on these puts cannot hold the test.
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+      yield* wallet.start;
+
+      // The premise: the V1 variant runs, a put per transaction is in storage, and none has landed.
+      const inStorage = yield* eventually(Ref.get(started), (hashes) => hashes.length >= 3);
+      expect(yield* wallet.activeTag).toBe(V1Tag);
+      expect(inStorage.toSorted()).toEqual(v8Hashes);
+      expect(yield* Ref.get(landed)).toEqual([]);
+
+      // The storage answers a second and a half after the wallet is asked to stop.
+      yield* Deferred.succeed(release, undefined).pipe(Effect.delay(Duration.millis(1500)), Effect.forkDaemon);
+      yield* wallet.stop;
+
+      expect((yield* Ref.get(landed)).toSorted()).toEqual(v8Hashes);
+      expect(yield* recordedIn(storage)).toEqual(v8Hashes);
+
+      // The snapshot taken after stop() may still owe what landed during it: the wallet stops publishing its state
+      // before it waits on those puts. A wallet restored from it puts them again, which records nothing twice.
+      const stoppedSnapshot = yield* Effect.promise(() => wallet.unshielded.serializeState());
+      const restored = wallet.walletClass.restore(stoppedSnapshot);
+      yield* Effect.addFinalizer(() => Effect.promise(() => restored.stop()));
+      yield* Effect.promise(() => restored.start());
+      const restoredSnapshot = yield* eventually(
+        Effect.promise(() => restored.serializeState()),
+        (snapshot) => owedIn(snapshot).length === 0,
+      );
+
+      expect(owedIn(restoredSnapshot)).toEqual([]);
+      // What the snapshot still owed is put again, and nothing else.
+      expect((yield* Ref.get(landed)).slice(3).toSorted()).toEqual(owedIn(stoppedSnapshot).toSorted());
+      expect(yield* recordedIn(storage)).toEqual(v8Hashes);
     }).pipe(Effect.scoped, Effect.runPromise));
 });

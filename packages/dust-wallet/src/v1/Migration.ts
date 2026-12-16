@@ -133,6 +133,9 @@ export type CrossLedgerMigrationConfiguration = {
  *
  *   If the ledger team ships a byte-level translation for wallet local state, it replaces this instance without touching
  *   anything around it — that is the point of the {@link StateMigration} seam.
+ *
+ *   No transaction history the previous wallet owes crosses, unlike on the twin: no wallet below this one keeps such a
+ *   backlog, so there is none to carry.
  * @param configuration Supplies this ledger version's dust parameters for the fresh state.
  * @returns A migration from a previous-ledger-version wallet.
  */

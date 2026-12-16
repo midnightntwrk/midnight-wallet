@@ -15,7 +15,14 @@ import { type SignatureKind } from '@midnightntwrk/ledger-v9';
 import { type WalletError } from './WalletError.js';
 import { assertKeyAddressConsistency } from './SchemeConsistency.js';
 import { CoreWallet } from './CoreWallet.js';
-import { SNAPSHOT_FORMAT_VERSION, V1_SNAPSHOT_FORMAT_VERSION, upgradeSnapshotV1ToV2 } from '../SnapshotFormat.js';
+import {
+  OwedHistoryUpdateSchema,
+  SNAPSHOT_FORMAT_VERSION,
+  V1_SNAPSHOT_FORMAT_VERSION,
+  upgradeSnapshotV1ToV2,
+} from '../SnapshotFormat.js';
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
+import { historyUpdateTrait, withHistoryBacklog } from './HistoryDrain.js';
 // Re-exported because the version this variant writes is part of its serialization surface, as on the V1 twin.
 export { SNAPSHOT_FORMAT_VERSION } from '../SnapshotFormat.js';
 import { type NetworkId, ProtocolVersion, SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -106,6 +113,10 @@ export const makeDefaultV2SerializationCapability = ({
     protocolVersion: Schema.BigInt,
     appliedId: Schema.optional(Schema.BigInt),
     networkId: Schema.String,
+    // The transactions the wallet has applied and not yet written to its history (see `CoreWallet.historyBacklog`), so
+    // a wallet restored from this snapshot writes them. Optional: absent when the wallet owes nothing, and absent from
+    // every snapshot written before it existed.
+    historyBacklog: Schema.optional(Schema.Array(OwedHistoryUpdateSchema)),
   });
 
   type Snapshot = Schema.Schema.Type<typeof SnapshotSchema>;
@@ -126,6 +137,9 @@ export const makeDefaultV2SerializationCapability = ({
           protocolVersion: w.protocolVersion,
           networkId: w.networkId,
           appliedId: w.progress?.appliedId,
+          ...(w.historyBacklog !== undefined && HistoryBacklog.size(w.historyBacklog) > 0
+            ? { historyBacklog: HistoryBacklog.entries(w.historyBacklog) }
+            : {}),
         };
       };
 
@@ -170,7 +184,10 @@ export const makeDefaultV2SerializationCapability = ({
             ProtocolVersion.ProtocolVersion(snapshot.protocolVersion),
             snapshot.networkId,
           );
-          return SnapshotFormat.withUnknownFields(restored, unknownFields);
+          return SnapshotFormat.withUnknownFields(
+            withHistoryBacklog(restored, HistoryBacklog.fromEntries(historyUpdateTrait, snapshot.historyBacklog ?? [])),
+            unknownFields,
+          );
         }),
       ),
   };

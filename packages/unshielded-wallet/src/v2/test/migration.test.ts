@@ -17,6 +17,7 @@
 // them crosses as AVAILABLE — a booking made for a transaction of the previous ledger version outlives its own reason
 // at the boundary. The other transformation is the key, which goes from ledger-v8's bare hex string to ledger-v9's
 // `{tag, value}` record.
+import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { IndexerLiveness, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Effect, HashMap, Option } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -29,7 +30,8 @@ import {
 } from '../Migration.js';
 import { makeDefaultV2SerializationCapability } from '../Serialization.js';
 import { UnshieldedState } from '../UnshieldedState.js';
-import { fixtureOwner, fixtureUtxo } from './syncFixtures.js';
+import { fixtureOwner, fixtureTransaction, fixtureUtxo } from './syncFixtures.js';
+import { historyOwedBy, historyUpdateTrait } from '../HistoryDrain.js';
 
 const owner = fixtureOwner();
 
@@ -98,6 +100,25 @@ describe('unshielded state migration', () => {
   });
 
   describe('cross-ledger migration', () => {
+    it('should carry what the previous wallet owed its history, exactly as its sync delivered it, so the variant it hands over to writes it', async () => {
+      // The cursor crosses with the wallet, so this variant never re-fetches a transaction the previous one applied:
+      // what that one still owed reaches the history through this carry or not at all.
+      const owed = [
+        fixtureTransaction({ id: 3, protocolVersion: 5, createdUtxos: [fixtureUtxo(owner, 100n, 0)] }),
+        fixtureTransaction({ id: 4, protocolVersion: 6, spentUtxos: [fixtureUtxo(owner, 9n, 1)], status: 'FAILURE' }),
+      ];
+      const previous = previousWallet({ available: [], appliedId: 4n, protocolVersion: 6n });
+
+      const wallet = await Effect.runPromise(
+        makeCrossLedgerMigration().migrate({
+          ...previous,
+          historyBacklog: HistoryBacklog.fromEntries(historyUpdateTrait, owed),
+        }),
+      );
+
+      expect(historyOwedBy(wallet)).toEqual(owed);
+    });
+
     it('carries every UTXO across, value for value', async () => {
       const utxos = [fixtureUtxo(owner, 100n, 0), fixtureUtxo(owner, 250n, 1), fixtureUtxo(owner, 7n, 2)];
       const previous = previousWallet({ available: utxos, appliedId: 4n, protocolVersion: 7n });

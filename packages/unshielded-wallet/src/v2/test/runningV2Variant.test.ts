@@ -16,24 +16,36 @@
 // the connection flag follows the subscription, and the liveness feed lives at wallet scope. And that balancing keeps
 // the coins it books, so calls queued on the same wallet never select the same coin.
 import * as ledger from '@midnightntwrk/ledger-v9';
-import { IndexerLiveness, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { chooseCoin } from '@midnightntwrk/wallet-sdk-capabilities';
+import {
+  IndexerLiveness,
+  InMemoryTransactionHistoryStorage,
+  NetworkId,
+  ProtocolVersion,
+} from '@midnightntwrk/wallet-sdk-abstractions';
+import { chooseCoin, HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { StateChange, type Variant, VersionChangeType } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { DateOps } from '@midnightntwrk/wallet-sdk-utilities';
+import { ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
 import {
   Array as Arr,
   Cause,
+  Clock,
   Deferred,
   Duration,
   Effect,
   Either,
   Exit,
+  Fiber,
   HashMap,
   Option,
+  Random,
+  Ref,
   Schedule,
   Scope,
   Stream,
   SubscriptionRef,
+  TestClock,
+  TestContext,
 } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { makeDefaultCoinsAndBalancesCapability } from '../CoinsAndBalances.js';
@@ -41,12 +53,14 @@ import { CoreWallet } from '../CoreWallet.js';
 import { makeDefaultKeysCapability } from '../Keys.js';
 import { RunningV2Variant } from '../RunningV2Variant.js';
 import { makeDefaultSyncCapability, type SyncService } from '../Sync.js';
-import { type SyncUpdate } from '../SyncSchema.js';
+import { type SyncUpdate, type UnshieldedUpdate } from '../SyncSchema.js';
 import { makeDefaultTransactingCapability } from '../Transacting.js';
-import { type TransactionHistoryService } from '../TransactionHistory.js';
+import { type TransactionHistoryService, UnshieldedTransactionHistoryEntrySchema } from '../TransactionHistory.js';
 import { UnshieldedState } from '../UnshieldedState.js';
-import { InsufficientFundsError, SyncWalletError, type WalletError } from '../WalletError.js';
-import { fixtureOwner, fixtureUtxo } from './syncFixtures.js';
+import { type DefaultV2Configuration, V2Builder } from '../V2Builder.js';
+import { InsufficientFundsError, SyncWalletError, TransactionHistoryError, type WalletError } from '../WalletError.js';
+import { fixtureOwner, fixtureTransaction, fixtureUtxo } from './syncFixtures.js';
+import { historyOwedBy, historyUpdateTrait } from '../HistoryDrain.js';
 
 const owner = fixtureOwner();
 
@@ -167,6 +181,244 @@ const dyingSyncService: SyncService<CoreWallet, SyncUpdate> = {
       Stream.fail(new SyncWalletError({ message: 'websocket closed' })),
     ),
 };
+
+/** One put a history service received, and when on the clock. */
+type PutCall = Readonly<{ update: UnshieldedUpdate; at: number }>;
+
+/** A history service recording each put as it starts, with when on the clock; `land` can hold or fail a put. */
+const recordingPuts = (
+  land: (update: UnshieldedUpdate) => Effect.Effect<void, TransactionHistoryError> = () => Effect.void,
+) =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<readonly PutCall[]>([]);
+    const service: TransactionHistoryService = {
+      put: (update) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((at) => Ref.update(calls, Arr.append({ update, at }))),
+          Effect.zipRight(land(update)),
+        ),
+    };
+    return { service, puts: Ref.get(calls) };
+  });
+
+/** A gate a test opens; it opens by itself when the test's scope closes, so a failed assertion cannot hang the test. */
+const gate = () => Effect.acquireRelease(Deferred.make<void>(), (opened) => Deferred.succeed(opened, undefined));
+
+const temporarily = (update: UnshieldedUpdate) =>
+  new TransactionHistoryError({
+    message: `Failed to record ${update.transaction.hash}`,
+    cause: new ServerError({ message: 'HTTP 503: Service Unavailable' }),
+  });
+
+const refusing = (update: UnshieldedUpdate) =>
+  new TransactionHistoryError({
+    message: `Failed to record ${update.transaction.hash}`,
+    cause: new ClientError({ message: 'HTTP 400: Bad Request' }),
+  });
+
+const everyVersion = ProtocolVersion.makeRange(
+  ProtocolVersion.MinSupportedVersion,
+  ProtocolVersion.MaxSupportedVersion,
+);
+
+const paid = (id: number): UnshieldedUpdate =>
+  fixtureTransaction({ id, protocolVersion: 9, createdUtxos: [fixtureUtxo(owner, BigInt(id) * 100n, id)] });
+
+const failed = (id: number): UnshieldedUpdate =>
+  fixtureTransaction({ id, protocolVersion: 9, createdUtxos: [fixtureUtxo(owner, 5n, id)], status: 'FAILURE' });
+
+const owing = (...owed: readonly UnshieldedUpdate[]): CoreWallet => ({
+  ...walletAt(0n),
+  historyBacklog: HistoryBacklog.fromEntries(historyUpdateTrait, owed),
+});
+
+const owedHashes = (wallet: CoreWallet): readonly string[] =>
+  historyOwedBy(wallet).map((owed) => owed.transaction.hash);
+
+/** Seconds between consecutive puts. */
+const gapsBetween = (calls: readonly PutCall[]): readonly number[] =>
+  Arr.zipWith(Arr.drop(calls, 1), calls, (later, earlier) => (later.at - earlier.at) / 1000);
+
+const letItRun = TestClock.adjust(Duration.zero);
+
+const runTest = <A, E>(program: Effect.Effect<A, E, Scope.Scope>): Promise<A> =>
+  Effect.runPromise(program.pipe(Effect.scoped, Effect.provide(TestContext.TestContext)));
+
+/** A sync service that delivers nothing, for a variant whose sync a test does not start. */
+const silentSync: SyncService<CoreWallet, SyncUpdate> = {
+  updates: () => Stream.never,
+  livenessUpdates: () => Stream.never,
+};
+
+const builtConfiguration: DefaultV2Configuration = {
+  networkId: NetworkId.NetworkId.Undeployed,
+  indexerClientConnection: { indexerHttpUrl: 'http://unused:0' },
+  txHistoryStorage: new InMemoryTransactionHistoryStorage(UnshieldedTransactionHistoryEntrySchema),
+};
+
+/**
+ * Starts a variant its builder built with `transactionHistoryService` and `sync` on `initial`, in a scope of its own,
+ * without starting its sync. The drainer draws no jitter, so a retry falls exactly on its backoff. A test may close the
+ * scope itself; otherwise it closes when the test ends.
+ */
+const startBuilt = (
+  transactionHistoryService: TransactionHistoryService,
+  initial: CoreWallet,
+  sync: SyncService<CoreWallet, SyncUpdate> = silentSync,
+) =>
+  Effect.gen(function* () {
+    const stateRef = yield* SubscriptionRef.make(initial);
+    const scope = yield* Scope.make();
+    // Closed without waiting: a put the test still holds in storage is released by the test's gates, which open after
+    // this runs.
+    yield* Effect.addFinalizer(() => Effect.forkDaemon(Scope.close(scope, Exit.void)));
+    const variant = new V2Builder()
+      .withDefaults()
+      .withSync(() => sync, makeDefaultSyncCapability)
+      .withTransactionHistory(() => transactionHistoryService)
+      .build(builtConfiguration);
+    const running = yield* variant
+      .start({ stateRef, activationRange: everyVersion })
+      .pipe(Effect.withRandom(Random.fixed([0])), Effect.provideService(Scope.Scope, scope));
+    return { stateRef, scope, running };
+  });
+
+describe('the V2 variant writing the history its state owes', () => {
+  it('should put every transaction a restored state owes as soon as the variant starts, oldest first, exactly as owed, before its sync is started, then owe nothing', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingPuts();
+        const owed = [paid(1), failed(2)];
+        const { stateRef } = yield* startBuilt(history.service, owing(...owed));
+
+        yield* letItRun;
+
+        expect((yield* history.puts).map(({ update }) => update)).toEqual(owed);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should owe each transaction until its own put lands, so a snapshot taken meanwhile still holds it', () =>
+    runTest(
+      Effect.gen(function* () {
+        const firstLands = yield* gate();
+        const secondLands = yield* gate();
+        const history = yield* recordingPuts((update) =>
+          Deferred.await(update.transaction.hash === 'hash-1' ? firstLands : secondLands),
+        );
+        const owed = [paid(1), paid(2)];
+        const { stateRef } = yield* startBuilt(history.service, owing(...owed));
+
+        yield* letItRun;
+        // The premise: both puts are in storage.
+        expect((yield* history.puts).map(({ update }) => update.transaction.hash)).toEqual(['hash-1', 'hash-2']);
+        expect(historyOwedBy(yield* SubscriptionRef.get(stateRef))).toEqual(owed);
+        yield* Deferred.succeed(secondLands, undefined);
+        yield* letItRun;
+        const owedOnceTheSecondLanded = owedHashes(yield* SubscriptionRef.get(stateRef));
+        yield* Deferred.succeed(firstLands, undefined);
+        yield* letItRun;
+
+        expect(owedOnceTheSecondLanded).toEqual(['hash-1']);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should put a transaction again a second after its put fails, even when the failure says a request was refused, because the storage may take it later, and owe nothing once a put lands', () =>
+    runTest(
+      Effect.gen(function* () {
+        const failedOnce = yield* Ref.make(false);
+        const history = yield* recordingPuts((update) =>
+          Ref.getAndSet(failedOnce, true).pipe(
+            Effect.flatMap((already) => (already ? Effect.void : Effect.fail(refusing(update)))),
+          ),
+        );
+        const { stateRef } = yield* startBuilt(history.service, owing(paid(1)));
+
+        yield* letItRun;
+        yield* TestClock.adjust(Duration.seconds(1));
+
+        expect((yield* history.puts).map(({ at }) => at)).toEqual([0, 1000]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should keep putting a transaction whose puts fail, at most 30 s apart for ten minutes after the first failure, then once a minute, and keep owing it', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingPuts((update) => Effect.fail(temporarily(update)));
+        const { stateRef } = yield* startBuilt(history.service, owing(paid(1)));
+
+        yield* TestClock.adjust(Duration.seconds(721));
+
+        expect(gapsBetween(yield* history.puts)).toEqual([1, 2, 4, 8, 16, ...Arr.replicate(30, 19), 60, 60]);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual(['hash-1']);
+      }),
+    ));
+
+  it('should wait for a put already in storage when the variant closes, and owe nothing for that transaction once closed', () =>
+    runTest(
+      Effect.gen(function* () {
+        const storageAnswers = yield* gate();
+        const history = yield* recordingPuts(() => Deferred.await(storageAnswers));
+        const { stateRef, scope } = yield* startBuilt(history.service, owing(paid(1)));
+
+        yield* letItRun;
+        const closing = yield* Effect.fork(Scope.close(scope, Exit.void));
+        yield* letItRun;
+        const closedBeforeThePutEnded = Option.isSome(yield* Fiber.poll(closing));
+        yield* Deferred.succeed(storageAnswers, undefined);
+        yield* Fiber.join(closing);
+
+        expect((yield* history.puts).map(({ update }) => update.transaction.hash)).toEqual(['hash-1']);
+        expect(closedBeforeThePutEnded).toBe(false);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+
+  it('should stop waiting to put a transaction again when the variant closes, and leave it owed in its state', () =>
+    runTest(
+      Effect.gen(function* () {
+        const history = yield* recordingPuts((update) => Effect.fail(temporarily(update)));
+        const { stateRef, scope } = yield* startBuilt(history.service, owing(paid(1)));
+
+        yield* letItRun;
+        yield* Scope.close(scope, Exit.void);
+        yield* TestClock.adjust(Duration.minutes(5));
+
+        expect(yield* history.puts).toHaveLength(1);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual(['hash-1']);
+      }),
+    ));
+
+  it('should owe each transaction its sync applies in the state that applies it, then put it exactly as delivered, so the history gets every one', () =>
+    runTest(
+      Effect.gen(function* () {
+        const delivered = [paid(1), failed(2), paid(3)];
+        const putsLand = yield* gate();
+        const history = yield* recordingPuts(() => Deferred.await(putsLand));
+        const sync: SyncService<CoreWallet, SyncUpdate> = {
+          updates: (state) =>
+            Stream.fromIterable(
+              delivered.filter((update) => BigInt(update.transaction.id) > state.progress.appliedId),
+            ).pipe(Stream.concat(Stream.never)),
+          livenessUpdates: () => Stream.never,
+        };
+        const { stateRef, running } = yield* startBuilt(history.service, walletAt(0n), sync);
+
+        yield* running.startSyncInBackground();
+        yield* letItRun;
+        const applied = yield* SubscriptionRef.get(stateRef);
+        yield* Deferred.succeed(putsLand, undefined);
+        yield* letItRun;
+
+        expect(applied.progress.appliedId).toBe(3n);
+        expect(historyOwedBy(applied)).toEqual(delivered);
+        expect((yield* history.puts).map(({ update }) => update)).toEqual(delivered);
+        expect(owedHashes(yield* SubscriptionRef.get(stateRef))).toEqual([]);
+      }),
+    ));
+});
 
 describe('RunningV2Variant.startSync', () => {
   it('should clear isConnected when the sync stream fails, so a dead subscription cannot keep reporting synced', async () => {

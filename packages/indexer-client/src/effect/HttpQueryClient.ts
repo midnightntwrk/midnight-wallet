@@ -22,6 +22,12 @@ import {
   HttpURL,
 } from '@midnightntwrk/wallet-sdk-utilities/networking';
 
+/**
+ * Whether an HTTP status says the request itself is refused, so sending it again cannot succeed. A 429 is the exception
+ * among the 4xx codes: it says the indexer is busy, which passes like a server error does.
+ */
+const isRefusal = (statusCode: number): boolean => statusCode >= 400 && statusCode < 500 && statusCode !== 429;
+
 export const layer: (
   config: QueryClient.ServerConfig,
 ) => Layer.Layer<QueryClient, InvalidProtocolSchemeError, Scope.Scope> = (config) =>
@@ -70,9 +76,7 @@ class HttpQueryClientImpl implements Context.Tag.Service<QueryClient> {
 
             resume(
               Effect.fail(
-                statusCode >= 400 && statusCode < 500
-                  ? new ClientError({ message, cause: error })
-                  : new ServerError({ message }),
+                isRefusal(statusCode) ? new ClientError({ message, cause: error }) : new ServerError({ message }),
               ),
             );
           },

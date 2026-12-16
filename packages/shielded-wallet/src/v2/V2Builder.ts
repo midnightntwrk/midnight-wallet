@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import * as ledger from '@midnightntwrk/ledger-v9';
-import { Effect, type Either, Scope, type Types } from 'effect';
+import { Duration, Effect, type Either, Option, Predicate, Scope, type Types } from 'effect';
 import { type NetworkId } from '@midnightntwrk/wallet-sdk-abstractions';
 import {
   type Variant,
@@ -43,6 +43,7 @@ import { type CoinsAndBalancesCapability, makeDefaultCoinsAndBalancesCapability 
 import { type KeysCapability, makeDefaultKeysCapability } from './Keys.js';
 import { type CoinSelection, chooseCoin } from '@midnightntwrk/wallet-sdk-capabilities';
 import { type CoreWallet } from './CoreWallet.js';
+import { drainHistory } from './HistoryDrain.js';
 import {
   type DefaultTransactionHistoryConfiguration,
   makeDefaultTransactionHistoryService,
@@ -58,6 +59,18 @@ export type DefaultV2Configuration = BaseV2Configuration &
   DefaultSyncConfiguration &
   DefaultTransactingConfiguration &
   DefaultTransactionHistoryConfiguration;
+
+/**
+ * The retry window a configuration sets for owed history sections, when it sets one that reads as a duration.
+ *
+ * @remarks
+ *   Read off the configuration rather than typed into the builder's, because the builder accepts any configuration that
+ *   names a network: only the transaction-history configuration declares the window.
+ */
+const retryWindowOf = (configuration: object): Option.Option<Duration.Duration> =>
+  Predicate.hasProperty(configuration, 'transactionDetailsRetryWindow')
+    ? Duration.decodeUnknown(configuration.transactionDetailsRetryWindow)
+    : Option.none();
 
 const V2BuilderSymbol: {
   readonly typeId: unique symbol;
@@ -614,6 +627,17 @@ export class V2Builder<
       > {
         return Effect.gen(function* () {
           const scope = yield* Scope.Scope;
+          // One drainer for as long as this variant runs, from its start, so it writes what a restored or migrated
+          // state owes as well as what sync adds. Closing the variant interrupts it once a write already in storage
+          // has landed; whatever is still owed stays in the state.
+          yield* Effect.forkIn(
+            drainHistory({
+              stateRef: context.stateRef,
+              transactionHistoryService: v2Context.transactionHistoryService,
+              retryWindow: v2Context.transactionDetailsRetryWindow,
+            }),
+            scope,
+          );
           return new RunningV2Variant(scope, context, v2Context);
         });
       },
@@ -712,6 +736,10 @@ export class V2Builder<
       keysCapability: keysCapability(configuration, getContext),
       coinSelection: coinSelection(configuration, getContext),
       transactionHistoryService: transactionHistoryService(configuration, getContext),
+      ...Option.match(retryWindowOf(configuration), {
+        onNone: () => ({}),
+        onSome: (window) => ({ transactionDetailsRetryWindow: window }),
+      }),
     };
 
     return context;
