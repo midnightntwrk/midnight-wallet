@@ -69,6 +69,18 @@ export type FetchTermsAndConditionsQuery = {
   } | null;
 };
 
+export type TransactionBlockHeightQueryVariables = Exact<{
+  transactionHash: string;
+}>;
+
+export type TransactionBlockHeightQuery = {
+  readonly transactions: ReadonlyArray<
+    | { readonly block: { readonly height: number } }
+    | { readonly block: { readonly height: number } }
+    | { readonly block: { readonly height: number } }
+  >;
+};
+
 export type TransactionHistoryDetailQueryVariables = Exact<{
   transactionHash: string;
 }>;
@@ -583,6 +595,61 @@ export const FetchTermsAndConditionsDocument = {
     },
   ],
 } as unknown as DocumentNode<FetchTermsAndConditionsQuery, FetchTermsAndConditionsQueryVariables>;
+export const TransactionBlockHeightDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'TransactionBlockHeight' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'transactionHash' } },
+          type: { kind: 'NonNullType', type: { kind: 'NamedType', name: { kind: 'Name', value: 'HexEncoded' } } },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'transactions' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'offset' },
+                value: {
+                  kind: 'ObjectValue',
+                  fields: [
+                    {
+                      kind: 'ObjectField',
+                      name: { kind: 'Name', value: 'hash' },
+                      value: { kind: 'Variable', name: { kind: 'Name', value: 'transactionHash' } },
+                    },
+                  ],
+                },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'block' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [{ kind: 'Field', name: { kind: 'Name', value: 'height' } }],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<TransactionBlockHeightQuery, TransactionBlockHeightQueryVariables>;
 export const TransactionHistoryDetailDocument = {
   kind: 'Document',
   definitions: [

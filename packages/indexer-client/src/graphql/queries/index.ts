@@ -16,4 +16,5 @@ export * from './BlockHash.js';
 export * from './DustCommitmentMerkleTreeUpdate.js';
 export * from './FetchTermsAndConditions.js';
 export * from './TransactionStatus.js';
+export * from './TransactionBlockHeight.js';
 export * from './TransactionHistoryDetail.js';
