@@ -16,7 +16,7 @@ import { NetworkId, SnapshotFormat } from '@midnightntwrk/wallet-sdk-abstraction
 import { Array as Arr, pipe } from 'effect';
 import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
-import { makeDefaultV2SerializationCapability } from '../Serialization.js';
+import { makeDefaultV3SerializationCapability } from '../Serialization.js';
 import { Either } from 'effect';
 import { CoreWallet } from '../CoreWallet.js';
 import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
@@ -135,7 +135,7 @@ describe('V3 Wallet serialization', () => {
     { seed: '0000000000000000000000000000000000000000000000000000000000000004' },
   ])('maintains serialize ◦ deserialize == id property, including transaction history', ({ seed }) => {
     const networkId = NetworkId.NetworkId.Undeployed;
-    const capability = makeDefaultV2SerializationCapability();
+    const capability = makeDefaultV3SerializationCapability();
     const keys = ledger.ZswapSecretKeys.fromSeed(Buffer.from(seed, 'hex'));
     const wallet = CoreWallet.initEmpty(keys, networkId);
 
@@ -147,7 +147,7 @@ describe('V3 Wallet serialization', () => {
     expect(firstIteration).toEqual(secondIteration);
   });
   it('maintains serialize ◦ deserialize == id property', () => {
-    const capability = makeDefaultV2SerializationCapability();
+    const capability = makeDefaultV3SerializationCapability();
     fc.assert(
       fc.property(walletArbitrary(10), ({ wallet }) => {
         const firstIteration = capability.serialize(wallet);
@@ -196,7 +196,7 @@ describe('V3 Wallet serialization', () => {
       });
 
     it('should keep what the wallet owes its history on a snapshot taken mid-crossing', () => {
-      const capability = makeDefaultV2SerializationCapability();
+      const capability = makeDefaultV3SerializationCapability();
       const owingMidCrossing: CoreWallet = {
         ...midCrossing(),
         historyBacklog: HistoryBacklog.fromEntries(historyChangeTrait, owedHistory),
@@ -212,7 +212,7 @@ describe('V3 Wallet serialization', () => {
     });
 
     it('restores a full state with no hashes over it, still marked pending', () => {
-      const capability = makeDefaultV2SerializationCapability();
+      const capability = makeDefaultV3SerializationCapability();
       const wallet = midCrossing();
       expect(wallet.coinHashes).toEqual({});
 
@@ -233,7 +233,7 @@ describe('V3 Wallet serialization', () => {
     it('writes nothing new into the snapshot of a wallet that is not crossing', () => {
       // A settled wallet's snapshot is byte-for-byte what this schema produced before the field existed, which is
       // exactly what makes the next test a test of old snapshots.
-      const capability = makeDefaultV2SerializationCapability();
+      const capability = makeDefaultV3SerializationCapability();
       const settled = CoreWallet.initEmpty(crossingKeys(), NetworkId.NetworkId.Undeployed);
 
       const parsed: unknown = JSON.parse(capability.serialize(settled));
@@ -242,7 +242,7 @@ describe('V3 Wallet serialization', () => {
     });
 
     it('reads a snapshot without the field as a wallet with nothing pending', () => {
-      const capability = makeDefaultV2SerializationCapability();
+      const capability = makeDefaultV3SerializationCapability();
       const settled = CoreWallet.initEmpty(crossingKeys(), NetworkId.NetworkId.Undeployed);
 
       const restored = pipe(capability.deserialize(null, capability.serialize(settled)), EitherOps.getOrThrowLeft);
@@ -253,7 +253,7 @@ describe('V3 Wallet serialization', () => {
     it('goes on refusing a snapshot whose hashes do not cover its coins and does not declare itself', () => {
       // The check the marker buys an exemption from, still doing its job for everybody else: without the declaration,
       // a state holding a coin with no hash for it is a corrupt snapshot and not a crossing.
-      const capability = makeDefaultV2SerializationCapability();
+      const capability = makeDefaultV3SerializationCapability();
       const undeclared: string = JSON.stringify(
         Object.fromEntries(
           Object.entries(JSON.parse(capability.serialize(midCrossing())) as Record<string, unknown>).filter(
@@ -267,7 +267,7 @@ describe('V3 Wallet serialization', () => {
   });
 
   it('handles invalid JSON strings gracefully', () => {
-    const capability = makeDefaultV2SerializationCapability();
+    const capability = makeDefaultV3SerializationCapability();
 
     fc.assert(
       fc.property(fc.string(), (invalidJson) => {
@@ -282,7 +282,7 @@ describe('V3 Wallet serialization', () => {
   });
 
   it('handles random valid JSON strings gracefully', () => {
-    const capability = makeDefaultV2SerializationCapability();
+    const capability = makeDefaultV3SerializationCapability();
 
     fc.assert(
       fc.property(fc.json(), (randomJsonValue) => {
@@ -298,7 +298,7 @@ describe('V3 Wallet serialization', () => {
 });
 
 describe('V3 shielded snapshot format version', () => {
-  const capability = makeDefaultV2SerializationCapability();
+  const capability = makeDefaultV3SerializationCapability();
   const keys = ledger.ZswapSecretKeys.fromSeed(
     Buffer.from('0000000000000000000000000000000000000000000000000000000000000001', 'hex'),
   );
@@ -314,6 +314,12 @@ describe('V3 shielded snapshot format version', () => {
     const written: unknown = JSON.parse(capability.serialize(emptyWallet()));
 
     expect(written).toMatchObject({ version: 'v1' });
+  });
+
+  it('should name the V3 variant as the writer of every snapshot it writes, so a restore routes the snapshot home', () => {
+    const written: unknown = JSON.parse(capability.serialize(emptyWallet()));
+
+    expect(written).toMatchObject({ writtenBy: 'v3' });
   });
 
   it('should read a snapshot that carries no version as the first format', () => {
@@ -349,7 +355,7 @@ describe('V3 shielded snapshot format version', () => {
 });
 
 describe('V3 shielded snapshot carrying an embedded transaction history', () => {
-  const capability = makeDefaultV2SerializationCapability();
+  const capability = makeDefaultV3SerializationCapability();
   const keys = ledger.ZswapSecretKeys.fromSeed(
     Buffer.from('0000000000000000000000000000000000000000000000000000000000000001', 'hex'),
   );
@@ -415,7 +421,7 @@ describe('V3 shielded snapshot carrying an embedded transaction history', () => 
 });
 
 describe('V3 shielded snapshot carrying what the wallet recorded about each booking', () => {
-  const capability = makeDefaultV2SerializationCapability();
+  const capability = makeDefaultV3SerializationCapability();
   const keys = ledger.ZswapSecretKeys.fromSeed(
     Buffer.from('0000000000000000000000000000000000000000000000000000000000000002', 'hex'),
   );
@@ -444,7 +450,7 @@ describe('V3 shielded snapshot carrying what the wallet recorded about each book
 });
 
 describe('V3 shielded snapshot carrying what the wallet owes its transaction history', () => {
-  const capability = makeDefaultV2SerializationCapability();
+  const capability = makeDefaultV3SerializationCapability();
   const keys = ledger.ZswapSecretKeys.fromSeed(
     Buffer.from('0000000000000000000000000000000000000000000000000000000000000002', 'hex'),
   );
