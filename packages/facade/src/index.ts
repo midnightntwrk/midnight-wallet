@@ -1338,7 +1338,7 @@ export class WalletFacade {
    *   ```typescript
    *   const configuration = WalletFacade.resolveConfiguration({ networkId: 'undeployed', ... });
    *   const facade = await WalletFacade.init({ configuration, shielded: (config) => ShieldedWallet(config), ... });
-   *   const authoredForV9 = protocolVersion >= configuration.forks.v9;
+   *   const authoredForV9 = protocolVersion >= configuration.forks.v9 && protocolVersion < configuration.forks.v10;
    *   ```;
    *
    * @param configuration The configuration as given, with or without `forks`.
@@ -1394,8 +1394,8 @@ export class WalletFacade {
    *   implementing {@link ShieldedWalletAPI} for {@link ShieldedKeysByEpoch}: the facade starts it with every ledger
    *   version's keys, of which a wallet composed for ledger-v9 alone takes the `v9` ones. Such a single-variant wallet
    *   (`CustomShieldedWallet`, `CustomDustWallet`) stamps what it builds at the minimum supported version, so it
-   *   belongs only in a facade whose `forks.v9` is at that minimum — a chain on ledger-v9 from its genesis, such as the
-   *   in-memory simulator — where that stamp reads as ledger-v9
+   *   belongs only in a facade whose `forks.v9` is at that minimum and whose `forks.v10` is above it — a chain on
+   *   ledger-v9 from its genesis, such as the in-memory simulator — where that stamp reads as ledger-v9
    * - `unshielded` - a function taking the configuration and returning unshielded wallet (or a promise with such)
    *   implementing {@link UnshieldedWalletAPI}
    * - `dust` - a function taking the configuration and returning Dust wallet (or a promise with such) implementing
