@@ -14,11 +14,11 @@
 /*
  * The wallet across a hard fork.
  *
- * The SDK runs one ledger version below the chain's `forks.v9` and another from it, and each of the three wallets
- * registers a variant either side. Nothing here is a migration an application performs: a wallet started from a seed
- * follows the chain across the boundary on its own. What an application does have to do is read which side of the
- * boundary the wallets are on and — if it authors its own transactions — author for the right side. Where the boundary
- * is, the facade presets; only a chain that hands over elsewhere has to say so.
+ * The SDK runs ledger-v8 below the chain's `forks.v9`, ledger-v9 from it and ledger-v10 from `forks.v10`, and each of
+ * the three wallets registers a variant for each. Nothing here is a migration an application performs: a wallet started
+ * from a seed follows the chain across every boundary on its own. What an application does have to do is read which
+ * epoch the wallets are in and — if it authors its own transactions — author for that epoch's ledger. Where the
+ * boundaries are, the facade presets; only a chain that hands over elsewhere has to say so.
  *
  * This file is the copy-paste shape, in the order the code runs:
  *
@@ -28,9 +28,9 @@
  * 4. finding transactions the fork orphaned (`LifecycleStatus.Orphaned`)
  * 5. persisting and restoring (`serializeState` / `tryRestore`)
  *
- * The same configuration does the right thing on any chain: on one still below the boundary it runs on ledger-v8, on one
- * already past it (like the chain this runs against) it starts directly on ledger-v9, and
- * across a fork it hands over by itself. The crossing involves no application code and so cannot appear here — the
+ * The same configuration does the right thing on any chain: on one still below `forks.v9` it runs on ledger-v8, on one
+ * already past it (like the chain this runs against) it starts directly on ledger-v9, on one past `forks.v10` directly
+ * on ledger-v10, and across a fork it hands over by itself. The crossing involves no application code and so cannot appear here — the
  * executable proof of it lives in each wallet package's `src/test/forkSimulation.test.ts` and
  * `src/test/forkStart.test.ts`.
  */
@@ -47,6 +47,7 @@ import {
   WalletFacade,
   WalletSeeds,
 } from '@midnightntwrk/wallet-sdk';
+import * as ledgerV10 from '@midnightntwrk/wallet-sdk/ledger/v10';
 import * as ledgerV8 from '@midnightntwrk/wallet-sdk/ledger/v8';
 import * as ledgerV9 from '@midnightntwrk/wallet-sdk/ledger/v9';
 import { Buffer } from 'buffer';
@@ -69,7 +70,7 @@ const INDEXER_WS_URL = `ws://localhost:${INDEXER_PORT}/api/v4/graphql/ws`;
 // ---------------------------------------------------------------------------------------------------------------------
 
 // Resolved up front, which fills in what the facade presets: `forks`, as `DefaultForkSchedule` — ledger-v9 from the
-// version a 2.x node reports. `WalletFacade.init` does the same for the factories it calls; it is done here as well
+// version a 2.x node reports, ledger-v10 from the version a 3.x node reports. `WalletFacade.init` does the same for the factories it calls; it is done here as well
 // because step 5 uses a wallet package on its own, which has no preset and requires `forks`. A chain that hands over
 // elsewhere states its own `forks: { v9: ..., v10: ... }` in this object, which wins.
 const configuration = WalletFacade.resolveConfiguration({
@@ -79,8 +80,8 @@ const configuration = WalletFacade.resolveConfiguration({
   },
   relayURL: new URL(`ws://localhost:${NODE_PORT}`),
   // Proving backends keyed by ledger version, the way `forks` is: `v8` proves below `forks.v9`, `v9` from it up to
-  // `forks.v10`, `v10` from `forks.v10`, and the boundaries are read off `forks` rather than restated here. A transaction is proved by the backend for the ledger
-  // version that authored its bytes, so a fork landing between building a transaction and proving it cannot send it to
+  // `forks.v10`, `v10` from `forks.v10`, and the boundaries are read off `forks` rather than restated here. A
+  // transaction is proved by the backend for the ledger version that authored its bytes, so a fork landing between building a transaction and proving it cannot send it to
   // the wrong prover — and, just as importantly, the ledger version that built those bytes is the one that frames the
   // proving request.
   //
@@ -186,19 +187,21 @@ const restored = ShieldedWallet(configuration).tryRestore(snapshot);
 console.log('Restored the snapshot this wallet just wrote?', Either.isRight(restored));
 if (Either.isRight(restored)) {
   // A restored wallet holds no key material — a snapshot deliberately carries none — so it synchronizes nothing until
-  // it is started again, with one ledger version's keys per side of the boundary: the variant the snapshot restored
-  // onto takes its own side, whichever that is, and the other is kept for the hand-over. A wallet is started with keys,
-  // never a seed, so a caller holding a seed derives them first, each with its own ledger version.
+  // it is started again, with every ledger version's keys: the variant the snapshot restored onto takes its own, and
+  // the others are kept for the hand-overs. A wallet is started with keys, never a seed, so a caller holding a seed
+  // derives them first, each with its own ledger version.
   await restored.right.start({
     v8: ledgerV8.ZswapSecretKeys.fromSeed(seeds.shielded),
     v9: ledgerV9.ZswapSecretKeys.fromSeed(seeds.shielded),
+    v10: ledgerV10.ZswapSecretKeys.fromSeed(seeds.shielded),
   });
   await restored.right.stop();
 }
 
 // An application that authors its own transactions is the one thing that has to choose a ledger version, because
-// authoring is choosing which rules the bytes follow: `wallet-sdk/ledger/v8` below the boundary, `/v9` from it — read
-// `state.activeProtocolVersion` and author accordingly. Every transaction travels as a handle stamped with the version
-// it was authored for, and every entry point refuses a handle from the other side (`ProtocolVersionMismatchError`).
+// authoring is choosing which rules the bytes follow: `wallet-sdk/ledger/v8` below `forks.v9`, `/v9` from it and `/v10`
+// from `forks.v10` — read `state.activeProtocolVersion` and author accordingly. Every transaction travels as a handle
+// stamped with the version it was authored for, and every entry point refuses a handle from another epoch
+// (`ProtocolVersionMismatchError`).
 
 await wallet.stop();

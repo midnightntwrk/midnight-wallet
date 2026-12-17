@@ -27,7 +27,8 @@ import {
 } from '@midnightntwrk/wallet-sdk';
 import { makeIndexerChainVersionProbe } from '@midnightntwrk/wallet-sdk/capabilities';
 import { V1Builder } from '@midnightntwrk/wallet-sdk/dust/v1';
-import { SyncService, V2Builder } from '@midnightntwrk/wallet-sdk/dust/v2';
+import { SyncService as V2SyncService, V2Builder } from '@midnightntwrk/wallet-sdk/dust/v2';
+import { Migration as V3Migration, SyncService as V3SyncService, V3Builder } from '@midnightntwrk/wallet-sdk/dust/v3';
 import { Buffer } from 'buffer';
 import { pick } from 'lodash-es';
 
@@ -73,37 +74,45 @@ const configuration: DefaultConfiguration = {
 // so the wallet hides among roughly 2^anonymityLevel candidate nullifiers (default 7). Raising
 // it improves privacy but downloads more non-matching candidates to filter out locally.
 //
-// Note the composition. `DustWallet(config)` registers the event-replay variant either side of `forks.v9`, and
-// only the ledger-v9 side has a projections path — it rests on `DustLocalState` APIs no ledger-v8 has, permanently. So
-// the fast-syncing wallet is put together from its two halves by hand, the way the shipped one is: the ledger-v8
-// replay variant below the boundary, exactly as shipped, and from the boundary a ledger-v9 variant whose sync is the
-// projections one. On a chain still below the fork it replays events; at the fork it hands its state over
-// (`makeCrossLedgerMigration`) and every pass after that reads projections; on a chain past the fork since genesis —
-// like the one this runs against — the probe starts it on the projections side from the first block.
+// Note the composition. `DustWallet(config)` registers the event-replay variant in every epoch, and only ledger-v9 and
+// ledger-v10 have a projections path — it rests on `DustLocalState` APIs no ledger-v8 has, permanently. So the
+// fast-syncing wallet is put together from its three variants by hand, the way the shipped one is: the ledger-v8
+// replay variant below `forks.v9`, exactly as shipped, and from it a ledger-v9 variant, then from `forks.v10` a
+// ledger-v10 one, each syncing from projections. On a chain still below `forks.v9` it replays events; at each fork it
+// hands its state over (`makeCrossLedgerMigration`) and every pass after that reads projections; on a chain past
+// `forks.v9` since genesis — like the one this runs against — the probe starts it on the projections side from the
+// first block.
 const fastSyncDustWallet = (config: DefaultDustConfiguration) => {
   // The configured `dustParameters` are plain rates, and each variant is handed its own ledger version's parameters
   // made from them, since a ledger object belongs to the WASM module that made it; the migration is valued against
   // the same rates.
-  const { v1, v2, migration } = dustVariantConfigurations(config);
+  const { v1, v2, v3, migration } = dustVariantConfigurations(config);
   const withProbe: DefaultDustConfiguration = {
     ...config,
     chainVersionProbe: config.chainVersionProbe ?? makeIndexerChainVersionProbe(config),
   };
-  return CustomForkingDustWallet(
-    withProbe,
-    { builder: new V1Builder().withDefaults(), configuration: v1 },
-    {
+  return CustomForkingDustWallet(withProbe, {
+    v1: { builder: new V1Builder().withDefaults(), configuration: v1 },
+    v2: {
       builder: new V2Builder()
         .withDefaults()
-        .withSync(SyncService.makeEventLessSyncService, SyncService.makeEventLessSyncCapability)
+        .withSync(V2SyncService.makeEventLessSyncService, V2SyncService.makeEventLessSyncCapability)
         // Restated because `withSync` drops it: a sync service names the key material it is started with, so choosing
         // one un-chooses the derivation from a seed the defaults had set. This service is started with the same
-        // `DustSecretKey` the default one is, and a start from a seed needs the derivation by name on both sides.
+        // `DustSecretKey` the default one is, and a start from a seed needs the derivation by name on every side.
         .withStartAuxDefaults()
         .withMigration(migration),
       configuration: { ...v2, anonymityLevel: 7 },
     },
-  );
+    v3: {
+      builder: new V3Builder()
+        .withDefaults()
+        .withSync(V3SyncService.makeEventLessSyncService, V3SyncService.makeEventLessSyncCapability)
+        .withStartAuxDefaults()
+        .withMigration(() => V3Migration.makeCrossLedgerMigration()),
+      configuration: { ...v3, anonymityLevel: 7 },
+    },
+  });
 };
 
 const initWalletWithSeed = async (seed: Buffer) => {
