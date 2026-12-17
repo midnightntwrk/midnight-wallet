@@ -118,7 +118,7 @@ const v9Chain = pipe(
     const [nextState, indices] = acc.state.tryApply(offer);
     return { state: nextState, coins: [...acc.coins, { owner, coin, offer, mtIndex: [...indices.values()][0] }] };
   }),
-  (built) => ({ ...built, state: built.state.postBlockUpdate(new Date(1_000)) }),
+  (built) => ({ ...built, state: built.state.postBlockUpdate(new Date(1_000), 3_600n) }),
 );
 
 /** A coin this wallet is told to expect but has not seen on chain: content for `pendingOutputs`. */
@@ -386,7 +386,7 @@ const worldFor = (
       const [next, indices] = acc.state.tryApply(offer);
       return { state: next, coins: [...acc.coins, { owner, coin, offer, mtIndex: [...indices.values()][0] }] };
     }),
-    (built) => ({ ...built, state: built.state.postBlockUpdate(new Date(1_000)) }),
+    (built) => ({ ...built, state: built.state.postBlockUpdate(new Date(1_000), 3_600n) }),
   );
 
   const v9 = pipe(
