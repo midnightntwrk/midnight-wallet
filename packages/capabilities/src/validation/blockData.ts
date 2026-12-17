@@ -19,7 +19,7 @@ import { HttpQueryClient } from '@midnightntwrk/wallet-sdk-indexer-client/effect
 import { Effect, Either, Option, pipe } from 'effect';
 import { LedgerParametersCodec } from '../codecs/index.js';
 import { ledgerEpochsOf } from '../ledgerEpochs.js';
-import { V9 } from '../simulation/index.js';
+import { V10, V9 } from '../simulation/index.js';
 import type { AnyLedgerParameters, BlockData } from './validationService.js';
 
 export type BlockDataFetcher = () => Promise<BlockData<AnyLedgerParameters>>;
@@ -162,24 +162,53 @@ export const makeDefaultBlockDataFetcher = (config: DefaultBlockDataFetcherConfi
     );
 };
 
+/** The block data a simulator's latest state holds, whichever ledger version the simulator runs. */
+const latestSimulatorBlockData = (
+  lastBlock: Readonly<{ hash: string; number: bigint; protocolVersion: bigint }> | undefined,
+  ledgerParameters: AnyLedgerParameters,
+  currentTime: Date,
+): BlockData<AnyLedgerParameters> => {
+  if (!lastBlock) throw new Error('Simulator has not produced any block yet.');
+  return {
+    hash: lastBlock.hash,
+    height: Number(lastBlock.number),
+    protocolVersion: Number(lastBlock.protocolVersion),
+    ledgerParameters,
+    timestamp: currentTime,
+  };
+};
+
 /**
  * Builds a `BlockDataFetcher` backed by a {@link V9.Simulator}. Returns the simulator's latest block, using its
  * `currentTime` for the timestamp (so fast-forwarded simulator clocks are respected).
  */
-export const makeV9SimulatorBlockDataFetcher = (simulator: V9.Simulator): BlockDataFetcher => {
-  return () =>
+export const makeV9SimulatorBlockDataFetcher =
+  (simulator: V9.Simulator): BlockDataFetcher =>
+  () =>
     Effect.runPromise(
-      Effect.gen(function* () {
-        const state = yield* simulator.getLatestState();
-        const lastBlock = V9.getLastBlock(state);
-        if (!lastBlock) throw new Error('Simulator has not produced any block yet.');
-        return {
-          hash: lastBlock.hash,
-          height: Number(lastBlock.number),
-          protocolVersion: Number(lastBlock.protocolVersion),
-          ledgerParameters: state.ledger.parameters,
-          timestamp: state.currentTime,
-        };
-      }),
+      Effect.map(simulator.getLatestState(), (state) =>
+        latestSimulatorBlockData(V9.getLastBlock(state), state.ledger.parameters, state.currentTime),
+      ),
     );
-};
+
+/**
+ * Builds a `BlockDataFetcher` backed by a {@link V10.Simulator}: the ledger-v10 twin of
+ * {@link makeV9SimulatorBlockDataFetcher}, handing validation ledger-v10's parameters.
+ *
+ * @example
+ *   ```typescript
+ *   const fetchBlockData = makeV10SimulatorBlockDataFetcher(simulator);
+ *   const { ledgerParameters, protocolVersion } = await fetchBlockData();
+ *   ```;
+ *
+ * @param simulator The ledger-v10 simulator whose latest block is read.
+ * @returns A fetcher of the simulator's latest block, timestamped with its `currentTime`.
+ */
+export const makeV10SimulatorBlockDataFetcher =
+  (simulator: V10.Simulator): BlockDataFetcher =>
+  () =>
+    Effect.runPromise(
+      Effect.map(simulator.getLatestState(), (state) =>
+        latestSimulatorBlockData(V10.getLastBlock(state), state.ledger.parameters, state.currentTime),
+      ),
+    );

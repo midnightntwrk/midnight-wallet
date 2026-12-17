@@ -95,7 +95,7 @@ try {
 }
 ```
 
-### Proving, either side of a protocol boundary
+### Proving in every epoch of the fork schedule
 
 A proving backend is written against one ledger version — it drives that version's `Transaction.prove` with that
 version's cost model, and frames its proof-server requests with that version's payload helpers. Backends are therefore
@@ -198,6 +198,8 @@ record shows.
 
 - `classifySubmissionFailure` - Reads whether a rejected submission proves no block holds the transaction
 - `SubmissionFailure` - Tagged enum `NotIncluded` | `Undetermined` returned by `classifySubmissionFailure`
+- `makeV10SimulatorSubmissionService`, `makeV9SimulatorSubmissionService` - Submit to the in-memory simulator of that
+  ledger version, answering as a node would
 
 ## License
 

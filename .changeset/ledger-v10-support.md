@@ -21,7 +21,9 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
   services register a backend for each epoch of the fork schedule, and `provingServerUrl` serves all three. Adds the
   ledger-v10 backends (`makeV10ServerProvingServiceEffect`, `makeV10WasmProvingServiceEffect` and their kin).
   Validation checks ledger-v10 transactions from `forks.v10` (`makeV10ValidationServiceEffect`), block data reads
-  ledger-v10 parameters there, and `AnyLedgerParameters` includes them.
+  ledger-v10 parameters there, and `AnyLedgerParameters` includes them. Adds the ledger-v10 simulator (`V10.Simulator`),
+  `makeV10SimulatorSubmissionService` and `makeV10SimulatorBlockDataFetcher`; `AnyVersionFinalizedTransaction` includes
+  ledger-v10's.
 - `@midnightntwrk/wallet-sdk-prover-client`: `asV10ProvingProvider()` frames proof server requests with ledger-v10, whose
   preimages ledger-v9 refuses. `WasmProver.makeV10KeyMaterialProvider()` reads ledger-v10's key material (circuit
   generation 11), and `WasmProver` proves its ZKIR v4 circuits in process.
