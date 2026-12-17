@@ -20,6 +20,8 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
 - `@midnightntwrk/wallet-sdk-capabilities`: `provers` takes a `v10` backend, proving from `forks.v10`; the proving
   services register a backend for each epoch of the fork schedule, and `provingServerUrl` serves all three. Adds the
   ledger-v10 backends (`makeV10ServerProvingServiceEffect`, `makeV10WasmProvingServiceEffect` and their kin).
+  Validation checks ledger-v10 transactions from `forks.v10` (`makeV10ValidationServiceEffect`), block data reads
+  ledger-v10 parameters there, and `AnyLedgerParameters` includes them.
 - `@midnightntwrk/wallet-sdk-prover-client`: `asV10ProvingProvider()` frames proof server requests with ledger-v10, whose
   preimages ledger-v9 refuses. `WasmProver.makeV10KeyMaterialProvider()` reads ledger-v10's key material (circuit
   generation 11), and `WasmProver` proves its ZKIR v4 circuits in process.
@@ -27,4 +29,6 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
 BREAKING CHANGE: `ProtocolVersion.ForkSchedule` requires `v10`, so every `forks` given to a wallet, the facade or the
 proving services needs it. Add `v10: ProtocolVersion.V10NativeForkVersion`, or pass `ProtocolVersion.NativeForkSchedule`.
 `provers` requires `v10`, and `v9` becomes optional like `v8`: add a ledger-v10 backend, such as `v10: { kind: 'wasm' }`.
-`ProverClient.Service` adds `asV10ProvingProvider()`, which implementers must provide.
+`ProverClient.Service` adds `asV10ProvingProvider()`, which implementers must provide. `makeDefaultValidationServices`,
+`makeDefaultVersionedValidationService(Effect)` and `defaultLedgerParametersCodecs` take `forks` instead of one fork
+version: pass `configuration.forks` where you passed `configuration.forks.v9`.

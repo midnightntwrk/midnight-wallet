@@ -1407,7 +1407,7 @@ export class WalletFacade {
               networkId: configuration.networkId,
               clock,
             },
-            configuration.forks.v9,
+            configuration.forks,
           ),
     );
     return new WalletFacade(

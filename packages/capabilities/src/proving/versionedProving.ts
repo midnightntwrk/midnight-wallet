@@ -26,6 +26,7 @@ import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Effect, Either, Option } from 'effect';
+import { ledgerEpochsOf } from '../ledgerEpochs.js';
 import {
   makeV10ServerProvingServiceEffect,
   makeV10WasmProvingServiceEffect,
@@ -194,23 +195,6 @@ export const makeV9WasmProvingServices = (
   };
 };
 
-/**
- * The range of protocol versions each ledger version reads on a chain, from where the chain says each hand-over is.
- *
- * @remarks
- *   An epoch that begins where the next one does is empty: ledger-v8 reads nothing of a chain whose `forks.v9` is at or
- *   below the minimum supported version, and ledger-v9 nothing of one whose `forks.v10` is at `forks.v9`, so their
- *   backends have nothing to serve there.
- */
-const epochsOf = (forks: ProtocolVersion.ForkSchedule) => ({
-  v8:
-    forks.v9 > ProtocolVersion.MinSupportedVersion
-      ? Option.some(ProtocolVersion.epochIn(ProtocolVersion.MinSupportedVersion, forks))
-      : Option.none(),
-  v9: forks.v10 > forks.v9 ? Option.some(ProtocolVersion.epochIn(forks.v9, forks)) : Option.none(),
-  v10: ProtocolVersion.epochIn(forks.v10, forks),
-});
-
 /** The entry registering a backend for its epoch, when the configuration names one and the chain has that epoch. */
 const entryOf = (
   backend: ProvingBackend | undefined,
@@ -241,7 +225,7 @@ export const makeDefaultProvingServices = (
 > =>
   resolveProvingBackends(configuration).pipe(
     Either.map((backends) => {
-      const epochs = epochsOf(forks);
+      const epochs = ledgerEpochsOf(forks);
       return {
         entries: [
           ...Option.toArray(entryOf(backends.v8, epochs.v8, makeV8Backend)),

@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -17,57 +18,56 @@ import { BlockHash } from '@midnightntwrk/wallet-sdk-indexer-client';
 import { HttpQueryClient } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
 import { Effect, Either, Option, pipe } from 'effect';
 import { LedgerParametersCodec } from '../codecs/index.js';
+import { ledgerEpochsOf } from '../ledgerEpochs.js';
 import { V9 } from '../simulation/index.js';
 import type { AnyLedgerParameters, BlockData } from './validationService.js';
 
 export type BlockDataFetcher = () => Promise<BlockData<AnyLedgerParameters>>;
 
 /**
- * The ledger parameters codecs validation reads blocks with, split at the version the chain forks at.
+ * The ledger parameters codecs validation reads blocks with, split where the chain hands over between ledger versions.
  *
  * @remarks
  *   A block's parameters are bytes of whichever ledger version produced the block, and the version the indexer reports
- *   the block under is what says which. Below the fork version they are read with ledger-v8's deserializer and from it
- *   with the current one, so that the object handed to a validator is always one its own `LedgerState` accepts.
+ *   the block under is what says which. Each epoch of the fork schedule reads them with its own ledger version's
+ *   deserializer, so that the object handed to a validator is always one its own `LedgerState` accepts; an epoch the
+ *   schedule leaves empty gets no codec.
  *
- *   Nothing in the resulting type distinguishes the two: the ledger versions' `LedgerParameters` are structurally
- *   identical, so {@link AnyLedgerParameters} is a statement of intent rather than something the compiler enforces. The
- *   distinction is nominal at run time — the classes differ, and each ledger's WASM boundary rejects the other's —
- *   which is why the routing has to be right rather than merely well-typed.
- * @param forkVersion The protocol version at which the chain hands over to the ledger-v9.
+ *   Nothing in the resulting type distinguishes them: the ledger versions' `LedgerParameters` are structurally identical,
+ *   and ledger-v9 and ledger-v10 even encode them identically, so {@link AnyLedgerParameters} is a statement of intent
+ *   rather than something the compiler enforces. The distinction is nominal at run time — the classes differ, and each
+ *   ledger's WASM boundary rejects the others' — which is why the routing has to be right rather than merely
+ *   well-typed.
+ * @example
+ *   ```typescript
+ *   const codecs = defaultLedgerParametersCodecs(configuration.forks);
+ *   const blockData = blockDataFrom(codecs, block); // parameters of the ledger version the block was reported under
+ *   ```;
+ *
+ * @param forks Where each ledger version begins on the chain.
  * @returns The registry blocks are read with.
  */
 export const defaultLedgerParametersCodecs = (
-  forkVersion: ProtocolVersion.ProtocolVersion,
-): LedgerParametersCodec.LedgerParametersCodecs<AnyLedgerParameters> =>
-  Either.getOrThrow(
-    LedgerParametersCodec.makeCodecs<AnyLedgerParameters>(
-      forkVersion > ProtocolVersion.MinSupportedVersion
-        ? [
-            {
-              sinceVersion: ProtocolVersion.MinSupportedVersion,
-              codec: LedgerParametersCodec.fromDeserializer((bytes: Uint8Array) =>
-                ledgerV8.LedgerParameters.deserialize(bytes),
-              ),
-            },
-            {
-              sinceVersion: forkVersion,
-              codec: LedgerParametersCodec.fromDeserializer((bytes: Uint8Array) =>
-                ledgerV9.LedgerParameters.deserialize(bytes),
-              ),
-            },
-          ]
-        : // A chain whose boundary is at or below the minimum supported version has no ledger-v8 epoch to register for.
-          [
-            {
-              sinceVersion: ProtocolVersion.MinSupportedVersion,
-              codec: LedgerParametersCodec.fromDeserializer((bytes: Uint8Array) =>
-                ledgerV9.LedgerParameters.deserialize(bytes),
-              ),
-            },
-          ],
-    ),
+  forks: ProtocolVersion.ForkSchedule,
+): LedgerParametersCodec.LedgerParametersCodecs<AnyLedgerParameters> => {
+  const epochs = ledgerEpochsOf(forks);
+  const v8Codec = LedgerParametersCodec.fromDeserializer<AnyLedgerParameters>((bytes: Uint8Array) =>
+    ledgerV8.LedgerParameters.deserialize(bytes),
   );
+  const v9Codec = LedgerParametersCodec.fromDeserializer<AnyLedgerParameters>((bytes: Uint8Array) =>
+    ledgerV9.LedgerParameters.deserialize(bytes),
+  );
+  const v10Codec = LedgerParametersCodec.fromDeserializer<AnyLedgerParameters>((bytes: Uint8Array) =>
+    ledgerV10.LedgerParameters.deserialize(bytes),
+  );
+  return Either.getOrThrow(
+    ProtocolVersion.makeRegistry([
+      ...Option.toArray(Option.map(epochs.v8, (range) => ({ range, value: v8Codec }))),
+      ...Option.toArray(Option.map(epochs.v9, (range) => ({ range, value: v9Codec }))),
+      { range: epochs.v10, value: v10Codec },
+    ]),
+  );
+};
 
 export type DefaultBlockDataFetcherConfiguration = {
   indexerClientConnection: {
@@ -121,21 +121,23 @@ export const blockDataFrom = (
  * @remarks
  *   A wallet that priced a fee hands back the block it priced against with its parameters as `unknown`, because they are
  *   the pricing variant's own object and its API names no ledger version. Validation needs them typed, so this asks the
- *   object itself which ledger version made it; parameters of neither are refused rather than passed on, and the caller
- *   validates against a block it fetches.
+ *   object itself which ledger version made it; parameters of none of them are refused rather than passed on, and the
+ *   caller validates against a block it fetches.
  * @example
  *   ```typescript
  *   const { blockData } = await dustWallet.balanceTransactions([transaction], ttl);
- *   // Some with the parameters typed as either ledger version's; none when they are neither.
+ *   // Some with the parameters typed as one ledger version's; none when they are no ledger version's.
  *   const priced = withLedgerParameters(blockData);
  *   ```;
  *
  * @param blockData The block data, with parameters of unknown type.
- * @returns The same block data with its parameters typed, or nothing when they are neither ledger version's.
+ * @returns The same block data with its parameters typed, or nothing when they are no ledger version's.
  */
 export const withLedgerParameters = (blockData: BlockData<unknown>): Option.Option<BlockData<AnyLedgerParameters>> => {
   const { ledgerParameters } = blockData;
-  return ledgerParameters instanceof ledgerV9.LedgerParameters || ledgerParameters instanceof ledgerV8.LedgerParameters
+  return ledgerParameters instanceof ledgerV10.LedgerParameters ||
+    ledgerParameters instanceof ledgerV9.LedgerParameters ||
+    ledgerParameters instanceof ledgerV8.LedgerParameters
     ? Option.some({ ...blockData, ledgerParameters })
     : Option.none();
 };
@@ -147,7 +149,7 @@ export const withLedgerParameters = (blockData: BlockData<unknown>): Option.Opti
  */
 export const makeDefaultBlockDataFetcher = (config: DefaultBlockDataFetcherConfiguration): BlockDataFetcher => {
   const url = config.indexerClientConnection.indexerHttpUrl;
-  const codecs = config.ledgerParametersCodecs ?? defaultLedgerParametersCodecs(config.forks.v9);
+  const codecs = config.ledgerParametersCodecs ?? defaultLedgerParametersCodecs(config.forks);
   return () =>
     Effect.runPromise(
       Effect.gen(function* () {
