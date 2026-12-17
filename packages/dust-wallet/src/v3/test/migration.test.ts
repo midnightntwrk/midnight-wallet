@@ -159,43 +159,34 @@ describe('the cross-ledger migration', () => {
     expect(wallet.state.params.dustGracePeriodSeconds).toBe(13n);
   });
 
-  it('should carry the coins pending transactions spent, which the carried state holds as spent until their TTL passes', async () => {
-    const pending = {
-      coin: {
-        initialValue: 100n,
-        owner: PublicKey.fromSecretKey(secretKey()).publicKey,
-        nonce: 11n,
-        seq: 0,
-        ctime: new Date('2026-03-01T12:00:00.000Z'),
-        backingNight: 'bb'.repeat(32),
-        mtIndex: 3n,
-      },
-      nullifier: 17n,
-      declaredTime: new Date('2026-03-01T12:05:00.000Z'),
-    };
-
-    const wallet = await Effect.runPromise(migration().migrate({ ...previousWallet(), pendingDust: [pending] }));
-
-    expect(wallet.pendingDust).toEqual([pending]);
-  });
-
-  it('should release a coin a ledger-v9 transaction still in flight had spent once its grace period ends, since that transaction can no longer land', async () => {
+  it('should release every coin a transaction still in flight had booked, holding none pending, because a ledger-v9 transaction can never land from forks.v10', async () => {
     const { wallet: holding, syncTime } = await v9WalletHoldingDust();
     const [coin] = holding.state.utxos;
-    const [, spent] = V2CoreWallet.spendCoins(holding, v9SecretKey(), [{ token: coin, value: 1n }], syncTime);
-    expect(spent.pendingDust).toHaveLength(1);
+    const [, booked] = V2CoreWallet.spendCoins(holding, v9SecretKey(), [{ token: coin, value: 1n }], syncTime);
+    expect(booked.pendingDust).toHaveLength(1);
+    expect(booked.state.utxos.map(({ nonce }) => nonce)).not.toContain(coin.nonce);
 
-    const migrated = await Effect.runPromise(migration().migrate(spent));
+    const migrated = await Effect.runPromise(migration().migrate(booked));
 
-    // Still booked across the fork: the carried state remembers the spend, and the coin is reported pending.
-    expect(migrated.pendingDust.map(({ coin: pending }) => pending.nonce)).toEqual([coin.nonce]);
-    expect(migrated.state.utxos.map(({ nonce }) => nonce)).not.toContain(coin.nonce);
+    expect(migrated.pendingDust).toEqual([]);
+    expect(migrated.state.utxos.map(({ nonce }) => nonce)).toEqual(holding.state.utxos.map(({ nonce }) => nonce));
+    expect(migrated.state.walletBalance(syncTime)).toBe(holding.state.walletBalance(syncTime));
+  });
+
+  it('should let the V3 variant spend a released coin at once, and not give it back a second time when its grace period ends', async () => {
+    const { wallet: holding, syncTime } = await v9WalletHoldingDust();
+    const [coin] = holding.state.utxos;
+    const [, booked] = V2CoreWallet.spendCoins(holding, v9SecretKey(), [{ token: coin, value: 1n }], syncTime);
+    const migrated = await Effect.runPromise(migration().migrate(booked));
+    expect(migrated.state.utxos.map(({ nonce }) => nonce)).toContain(coin.nonce);
+    const released = migrated.state.utxos.find(({ nonce }) => nonce === coin.nonce)!;
+
+    const [, rebooked] = CoreWallet.spendCoins(migrated, v10SecretKey(), [{ token: released, value: 1n }], syncTime);
+    expect(rebooked.pendingDust.map(({ coin: pending }) => pending.nonce)).toEqual([coin.nonce]);
 
     const lockEnd = new Date(syncTime.getTime() + Number(migrated.state.params.dustGracePeriodSeconds) * 1000);
-    const [released] = CoreWallet.applyEventsWithChanges(migrated, v10SecretKey(), [], lockEnd);
-
-    expect(released.pendingDust).toEqual([]);
-    expect(released.state.utxos.map(({ nonce }) => nonce)).toContain(coin.nonce);
+    const [settled] = CoreWallet.applyEventsWithChanges(migrated, v10SecretKey(), [], lockEnd);
+    expect(settled.state.utxos.map(({ nonce }) => nonce)).toEqual(holding.state.utxos.map(({ nonce }) => nonce));
   });
 
   it.each(['events', 'projections'] as const)(
