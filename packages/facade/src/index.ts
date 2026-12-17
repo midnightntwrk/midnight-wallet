@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
   type DefaultSubmissionConfiguration,
@@ -637,22 +638,24 @@ export const lowestProtocolVersion = (versions: WalletProtocolVersions): Protoco
   );
 
 /**
- * One ledger version's key objects per side of a protocol boundary.
+ * Every ledger version's key objects, one set per epoch of the chain.
  *
  * @remarks
- *   The escape hatch for a caller that holds key objects rather than a seed. Both sides are required: key objects belong
- *   to one ledger version's runtime and neither can be derived from the other, so a facade given one side alone would
- *   hold wallets that cannot read half the chain. That is the shape seeds exist to avoid, and a product with one side
- *   optional would reintroduce it.
+ *   The escape hatch for a caller that holds key objects rather than a seed. Every ledger version's are required: key
+ *   objects belong to one ledger version's runtime and none can be derived from another, so a facade missing one
+ *   version's would hold wallets that cannot read that version's part of the chain. That is the shape seeds exist to
+ *   avoid, and a product with a version optional would reintroduce it.
  */
 export type FacadeKeysByEpoch = Readonly<{
-  /** The ledger-v8's key objects. */
+  /** Ledger-v8's key objects. */
   v8: Readonly<{ shielded: ledgerV8.ZswapSecretKeys; dust: ledgerV8.DustSecretKey }>;
-  /** The ledger-v9's key objects. */
+  /** Ledger-v9's key objects. */
   v9: Readonly<{ shielded: ledgerV9.ZswapSecretKeys; dust: ledgerV9.DustSecretKey }>;
+  /** Ledger-v10's key objects. */
+  v10: Readonly<{ shielded: ledgerV10.ZswapSecretKeys; dust: ledgerV10.DustSecretKey }>;
 }>;
 
-/** What the facade will start its wallets from: seeds, or both ledger versions' key objects. */
+/** What the facade will start its wallets from: seeds, or every ledger version's key objects. */
 export type FacadeStartMaterial = WalletSeeds | FacadeKeysByEpoch;
 
 /** How the wallets are started. */
@@ -669,23 +672,24 @@ export type FacadeStartOptions = Readonly<{
 }>;
 
 /**
- * One ledger version's shielded keys per side of the boundary, from whichever material the caller supplied.
+ * Every ledger version's shielded keys, from whichever material the caller supplied.
  *
  * @remarks
- *   What the shielded wallet is started with, whatever its composition: one spanning the boundary takes both sides, one
- *   composed for ledger-v9 alone takes the `v9` side. A seed is turned into keys here, with each ledger version's own
- *   derivation, because a wallet takes keys and never a seed.
+ *   What the shielded wallet is started with, whatever its composition: one spanning the boundaries takes them all, one
+ *   composed for a single ledger version takes that version's. A seed is turned into keys here, with each ledger
+ *   version's own derivation, because a wallet takes keys and never a seed.
  */
 const shieldedKeysOf = (material: FacadeStartMaterial): ShieldedKeysByEpoch =>
   'v9' in material
-    ? { v8: material.v8.shielded, v9: material.v9.shielded }
+    ? { v8: material.v8.shielded, v9: material.v9.shielded, v10: material.v10.shielded }
     : {
         v8: ledgerV8.ZswapSecretKeys.fromSeed(material.shielded),
         v9: ledgerV9.ZswapSecretKeys.fromSeed(material.shielded),
+        v10: ledgerV10.ZswapSecretKeys.fromSeed(material.shielded),
       };
 
 /**
- * One ledger version's dust key per side of the boundary, from whichever material the caller supplied.
+ * Every ledger version's dust key, from whichever material the caller supplied.
  *
  * @remarks
  *   What the dust wallet is started and stepped with, whatever its composition, for the same reasons as
@@ -693,8 +697,12 @@ const shieldedKeysOf = (material: FacadeStartMaterial): ShieldedKeysByEpoch =>
  */
 const dustKeysOf = (material: FacadeStartMaterial): DustKeysByEpoch =>
   'v9' in material
-    ? { v8: material.v8.dust, v9: material.v9.dust }
-    : { v8: ledgerV8.DustSecretKey.fromSeed(material.dust), v9: ledgerV9.DustSecretKey.fromSeed(material.dust) };
+    ? { v8: material.v8.dust, v9: material.v9.dust, v10: material.v10.dust }
+    : {
+        v8: ledgerV8.DustSecretKey.fromSeed(material.dust),
+        v9: ledgerV9.DustSecretKey.fromSeed(material.dust),
+        v10: ledgerV10.DustSecretKey.fromSeed(material.dust),
+      };
 
 /** Which of the three wallets a reading is about. */
 export type WalletKind = keyof WalletProtocolVersions;
@@ -1347,11 +1355,11 @@ export class WalletFacade {
    *   factory below is handed a {@link ResolvedConfiguration}, which always has it — what
    *   {@link WalletFacade.resolveConfiguration} returns
    * - `shielded` - a function taking the configuration and returning shielded wallet (or a promise with such)
-   *   implementing {@link ShieldedWalletAPI} for {@link ShieldedKeysByEpoch}: the facade starts it with one ledger
-   *   version's keys per side of the boundary, of which a wallet composed for ledger-v9 alone takes the `v9` side. Such
-   *   a single-variant wallet (`CustomShieldedWallet`, `CustomDustWallet`) stamps what it builds at the minimum
-   *   supported version, so it belongs only in a facade whose `forks.v9` is at that minimum — a chain on ledger-v9 from
-   *   its genesis, such as the in-memory simulator — where that stamp reads as ledger-v9
+   *   implementing {@link ShieldedWalletAPI} for {@link ShieldedKeysByEpoch}: the facade starts it with every ledger
+   *   version's keys, of which a wallet composed for ledger-v9 alone takes the `v9` ones. Such a single-variant wallet
+   *   (`CustomShieldedWallet`, `CustomDustWallet`) stamps what it builds at the minimum supported version, so it
+   *   belongs only in a facade whose `forks.v9` is at that minimum — a chain on ledger-v9 from its genesis, such as the
+   *   in-memory simulator — where that stamp reads as ledger-v9
    * - `unshielded` - a function taking the configuration and returning unshielded wallet (or a promise with such)
    *   implementing {@link UnshieldedWalletAPI}
    * - `dust` - a function taking the configuration and returning Dust wallet (or a promise with such) implementing
@@ -1359,7 +1367,7 @@ export class WalletFacade {
    *   optional services/abstractions to provide, too. If not provided - default implementations will be used, each of
    *   them is initialized by a function taking the configuration and returning proper implementation (wrapped in a
    *   {@link Promise} or not).
-   * - `submissionService` - needs to implement {@link SubmissionService} for a {@link FinalizedTx} handle, of either ledger
+   * - `submissionService` - needs to implement {@link SubmissionService} for a {@link FinalizedTx} handle, of any ledger
    *   version, to submit transactions to the network; the default uses a Node RPC connection
    * - `transactionLifecycleService` - needs to implement {@link TransactionLifecycleService} for a {@link LifecycleTx} to
    *   keep one lifecycle record per transaction, default polls `configuration.indexerClientConnection`
@@ -3092,16 +3100,16 @@ export class WalletFacade {
    *   follow the chain across a fork, and one started from key objects of a single ledger version cannot. Derive them
    *   once with `WalletSeeds.fromMasterSeed` and hand them over.
    *
-   *   {@link FacadeKeysByEpoch} is the escape hatch for a caller that will not part with a seed. It requires **both**
-   *   ledger versions' key objects, because a wallet holding one side could not read the other side of the chain, and
-   *   it costs the caller an import of both ledger packages and the same derivation performed twice. A seed costs
-   *   neither.
+   *   {@link FacadeKeysByEpoch} is the escape hatch for a caller that will not part with a seed. It requires **every**
+   *   ledger version's key objects, because a wallet missing one version's could not read that version's part of the
+   *   chain, and it costs the caller an import of every ledger package and the same derivation performed once per
+   *   version. A seed costs neither.
    * @example
    *   ```typescript
    *   await facade.start(WalletSeeds.fromMasterSeed(masterSeed));
    *   ```;
    *
-   * @param material The three wallets' seeds, or both ledger versions' key objects.
+   * @param material The three wallets' seeds, or every ledger version's key objects.
    * @param options `manualSync` leaves the dust wallet unstarted in the background; drive it explicitly with
    *   {@link doSync} instead (requires a dust wallet built with the projections sync service, see
    *   `makeEventLessSyncService`).

@@ -56,4 +56,5 @@ sync updates, `{ v1, v2, v3 }`, rather than one type parameter per variant. `Shi
 `ForkingUnshieldedWalletClass` and `ForkingUnshieldedVariants` take one record of sync updates.
 `CustomForkingDustWallet` takes its variants as the same record, and `ForkingDustWallet`, `ForkingDustWalletClass` and
 `ForkingDustVariants` take one record of sync updates. `DustKeysByEpoch` requires `v10`: add
-`v10: ledgerV10.DustSecretKey.fromSeed(dustSeed)` to the keys a dust wallet is started with.
+`v10: ledgerV10.DustSecretKey.fromSeed(dustSeed)` to the keys a dust wallet is started with. `FacadeKeysByEpoch` requires
+`v10`, ledger-v10's shielded and dust key objects, and a facade started from seeds derives them too.
