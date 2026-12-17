@@ -97,7 +97,7 @@ describe('V2 unshielded snapshot format version', () => {
   it('should read a snapshot naming a writer this build does not know, since the format is still one it reads', () => {
     const fromALaterVariant = JSON.stringify({
       ...(JSON.parse(capability.serialize(emptyWallet())) as Record<string, unknown>),
-      writtenBy: 'v3',
+      writtenBy: 'v4',
     });
 
     // The relabelled snapshot restores to the very wallet the untouched one does: same key, state, cursor and version,
