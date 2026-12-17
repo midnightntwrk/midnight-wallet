@@ -74,6 +74,16 @@ const v9Version = {
   dust: forkVersion,
 } as const;
 
+/** Where ledger-v10 begins on this chain. */
+const v10ForkVersion = ProtocolVersion.V10NativeForkVersion;
+
+/** Two versions at or past `forks.v10`, different again, and one still short of it. */
+const v10Version = {
+  shielded: ProtocolVersion.ProtocolVersion(v10ForkVersion + 3n),
+  dust: v10ForkVersion,
+} as const;
+const lastV9Version = ProtocolVersion.ProtocolVersion(v10ForkVersion - 1n);
+
 describe('three wallets that disagree about which side of the boundary the chain is on', () => {
   let facade: WalletFacade;
   let shieldedStates: rx.BehaviorSubject<ShieldedWalletState>;
@@ -83,7 +93,7 @@ describe('three wallets that disagree about which side of the boundary the chain
   beforeEach(async () => {
     const configuration: ResolvedConfiguration = {
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
+      forks: { v9: forkVersion, v10: v10ForkVersion },
       relayURL: new URL('http://localhost:9944'),
       indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
       provingServerUrl: new URL('http://localhost:6300'),
@@ -189,5 +199,31 @@ describe('three wallets that disagree about which side of the boundary the chain
     expect(observed.protocol._tag === 'Crossing' ? Option.some(observed.protocol.from) : Option.none()).toStrictEqual(
       Option.some(observed.activeProtocolVersion),
     );
+  });
+
+  it('calls the chain crossing forks.v10 while one wallet is still in the ledger-v9 epoch, and names it', async () => {
+    unshieldedStates.next(unshieldedAt(unshieldedStates.value, lastV9Version));
+    shieldedStates.next(shieldedAt(shieldedStates.value, v10Version.shielded));
+    dustStates.next(dustAt(dustStates.value, v10Version.dust));
+
+    const observed = await rx.firstValueFrom(facade.state());
+
+    expect(observed.protocol).toStrictEqual({
+      _tag: 'Crossing',
+      from: lastV9Version,
+      to: v10Version.shielded,
+      behind: ['unshielded'],
+    });
+    expect(observed.activeProtocolVersion).toBe(lastV9Version);
+  });
+
+  it('settles at forks.v10 once the last wallet has crossed it', async () => {
+    shieldedStates.next(shieldedAt(shieldedStates.value, v10Version.shielded));
+    dustStates.next(dustAt(dustStates.value, v10Version.dust));
+    unshieldedStates.next(unshieldedAt(unshieldedStates.value, v10ForkVersion));
+
+    const observed = await rx.firstValueFrom(facade.state());
+
+    expect(observed.protocol).toStrictEqual({ _tag: 'Settled', version: v10ForkVersion });
   });
 });

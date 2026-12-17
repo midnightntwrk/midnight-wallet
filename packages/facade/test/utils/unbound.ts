@@ -20,6 +20,7 @@
  *   such.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 
@@ -42,3 +43,9 @@ export const v9UnboundOf = (
   transaction: ledgerV9.UnprovenTransaction,
 ): Promise<ledgerV9.Transaction<ledgerV9.SignatureEnabled, ledgerV9.Proof, ledgerV9.PreBinding>> =>
   transaction.prove(noProofs, ledgerV9.LedgerParameters.initialParameters().transactionCostModel.runtimeCostModel);
+
+/** A ledger-v10 transaction with nothing to prove, at the unbound stage. */
+export const v10UnboundOf = (
+  transaction: ledgerV10.UnprovenTransaction,
+): Promise<ledgerV10.Transaction<ledgerV10.SignatureEnabled, ledgerV10.Proof, ledgerV10.PreBinding>> =>
+  transaction.prove(noProofs, ledgerV10.LedgerParameters.initialParameters().transactionCostModel.runtimeCostModel);

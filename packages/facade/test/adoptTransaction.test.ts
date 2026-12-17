@@ -25,12 +25,14 @@
  *   on is precisely what decides the answer here, so both sides have to be reachable within one suite.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
   InMemoryTransactionHistoryStorage,
   NetworkId,
   ProtocolVersion,
+  ProtocolVersionMismatchError,
   WireFormatError,
 } from '@midnightntwrk/wallet-sdk-abstractions';
 import { DustWallet, type DustWalletState } from '@midnightntwrk/wallet-sdk-dust-wallet';
@@ -58,8 +60,9 @@ import {
 
 const NETWORK_ID = NetworkId.NetworkId.Undeployed;
 
-/** The boundary the facade picks its ledger version against. */
+/** The boundaries the facade picks its ledger version against. */
 const forkVersion = ProtocolVersion.V9NativeForkVersion;
+const v10ForkVersion = ProtocolVersion.V10NativeForkVersion;
 
 /**
  * Three versions below the boundary and three at or past it, all distinct and none of them a round number: what the
@@ -78,18 +81,28 @@ const fromFork = {
   dust: ProtocolVersion.ProtocolVersion(forkVersion + 8n),
 } as const;
 
-/** What the facade acts at on either side: the lowest the three wallets have reached. */
+const fromV10Fork = {
+  shielded: ProtocolVersion.ProtocolVersion(v10ForkVersion + 6n),
+  unshielded: ProtocolVersion.ProtocolVersion(v10ForkVersion + 4n),
+  dust: ProtocolVersion.ProtocolVersion(v10ForkVersion + 5n),
+} as const;
+
+/** What the facade acts at in each epoch: the lowest the three wallets have reached. */
 const activeBelowFork = belowFork.unshielded;
 const activeFromFork = fromFork.unshielded;
+const activeFromV10Fork = fromV10Fork.unshielded;
 
 const ttl = (): Date => new Date(Date.now() + 60 * 60 * 1000);
 
-/** An ordinary transaction of either ledger version, as bytes — which is all a connector ever hands over. */
+/** An ordinary transaction of each ledger version, as bytes — which is all a connector ever hands over. */
 const v8Bytes = (): Uint8Array =>
   ledgerV8.Transaction.fromParts(NETWORK_ID, undefined, undefined, ledgerV8.Intent.new(ttl())).serialize();
 
 const v9Bytes = (): Uint8Array =>
   ledgerV9.Transaction.fromParts(NETWORK_ID, undefined, undefined, ledgerV9.Intent.new(ttl())).serialize();
+
+const v10Bytes = (): Uint8Array =>
+  ledgerV10.Transaction.fromParts(NETWORK_ID, undefined, undefined, ledgerV10.Intent.new(ttl())).serialize();
 
 describe('WalletFacade.adoptTransaction', () => {
   let facade: WalletFacade;
@@ -105,10 +118,18 @@ describe('WalletFacade.adoptTransaction', () => {
     expect((await rx.firstValueFrom(facade.state())).activeProtocolVersion).toBe(activeFromFork);
   };
 
+  /** Moves all three wallets past `forks.v10`, where the facade reads with ledger-v10. */
+  const crossTheV10Fork = async (): Promise<void> => {
+    shieldedStates.next(shieldedAt(shieldedStates.value, fromV10Fork.shielded));
+    unshieldedStates.next(unshieldedAt(unshieldedStates.value, fromV10Fork.unshielded));
+    dustStates.next(dustAt(dustStates.value, fromV10Fork.dust));
+    expect((await rx.firstValueFrom(facade.state())).activeProtocolVersion).toBe(activeFromV10Fork);
+  };
+
   beforeEach(async () => {
     const configuration: ResolvedConfiguration = {
       networkId: NETWORK_ID,
-      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
+      forks: { v9: forkVersion, v10: v10ForkVersion },
       relayURL: new URL('http://localhost:9944'),
       indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
       provingServerUrl: new URL('http://localhost:6300'),
@@ -183,6 +204,45 @@ describe('WalletFacade.adoptTransaction', () => {
 
     expect(() => facade.adoptTransaction(v8Bytes(), 'Unproven')).toThrow(WireFormatError);
     expect(() => facade.adoptTransaction(v8Bytes(), 'Unproven')).toThrow(String(activeFromFork));
+  });
+
+  it('follows the wallets across forks.v10, reading with ledger-v10 there', async () => {
+    await crossTheV10Fork();
+    const bytes = v10Bytes();
+
+    const handle = facade.adoptTransaction(bytes, 'Unproven');
+
+    expect(handle.protocolVersion).toBe(activeFromV10Fork);
+    expect(Uint8Array.from(handle.serialize())).toStrictEqual(bytes);
+  });
+
+  it('refuses ledger-v9 bytes once the wallets have crossed forks.v10, naming the version it is acting at', async () => {
+    await crossTheV10Fork();
+
+    expect(() => facade.adoptTransaction(v9Bytes(), 'Unproven')).toThrow(WireFormatError);
+    expect(() => facade.adoptTransaction(v9Bytes(), 'Unproven')).toThrow(String(activeFromV10Fork));
+  });
+
+  it('refuses ledger-v10 bytes while the wallets are still in the ledger-v9 epoch', async () => {
+    await crossTheFork();
+
+    expect(() => facade.adoptTransaction(v10Bytes(), 'Unproven')).toThrow(WireFormatError);
+    expect(() => facade.adoptTransaction(v10Bytes(), 'Unproven')).toThrow(String(activeFromFork));
+  });
+
+  it('refuses to finalize a ledger-v9 transaction it adopted once the wallets have crossed forks.v10', async () => {
+    await crossTheFork();
+    const adopted = facade.adoptTransaction(v9Bytes(), 'Unproven');
+    await crossTheV10Fork();
+
+    const failure = await facade.finalizeTransaction(adopted).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // A ledger-v9 transaction can never be included from forks.v10, so it is refused by name, with its stamp.
+    expect(failure).toBeInstanceOf(ProtocolVersionMismatchError);
+    expect(failure).toMatchObject({ authoredFor: activeFromFork });
   });
 
   it('refuses bytes that are not at the stage it was asked for', () => {
