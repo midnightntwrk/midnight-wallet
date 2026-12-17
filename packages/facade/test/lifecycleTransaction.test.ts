@@ -309,3 +309,39 @@ describe('The transaction a recipe’s parts make once merged', () => {
     ).toThrow('The parts of one recipe were built for different ledgers.');
   });
 });
+
+describe('The lifecycle traits of a schedule whose forks.v9 and forks.v10 coincide', () => {
+  // Ledger-v9 reads nothing of such a chain: ledger-v8 runs up to the shared boundary and ledger-v10 from it, so a
+  // ledger-v9 transaction is refused there rather than held.
+  it.each([
+    ['above the minimum', ProtocolVersion.ProtocolVersion(5_000n)],
+    ['at the minimum', ProtocolVersion.MinSupportedVersion],
+  ] as const)(
+    'should hold a ledger-v10 transaction from the boundary, and refuse a ledger-v9 one, %s',
+    (_where, at) => {
+      const coinciding: ProtocolVersion.ForkSchedule = { v9: at, v10: at };
+      const [, v9, v10] = LEDGERS;
+      const heldAt = (ledger: (typeof LEDGERS)[number]) =>
+        erasedOf(WalletTransaction.adopt('Unproven', ledger.build(ledger.spentFrom), at), coinciding);
+      const trait = Option.getOrThrow(
+        TransactionTraits.traitForVersion(lifecycleTransactionTraits(coinciding), Option.some(at)),
+      );
+
+      expect(trait.isTx(heldAt(v10))).toBe(true);
+      expect(() => heldAt(v9)).toThrow(`A transaction stamped ${at} does not belong to that version's ledger.`);
+    },
+  );
+
+  it('should hold a ledger-v8 transaction just below a boundary above the minimum', () => {
+    const at = ProtocolVersion.ProtocolVersion(5_000n);
+    const below = ProtocolVersion.ProtocolVersion(at - 1n);
+    const coinciding: ProtocolVersion.ForkSchedule = { v9: at, v10: at };
+    const [v8] = LEDGERS;
+    const held = erasedOf(WalletTransaction.adopt('Unproven', v8.build(v8.spentFrom), below), coinciding);
+    const trait = Option.getOrThrow(
+      TransactionTraits.traitForVersion(lifecycleTransactionTraits(coinciding), Option.some(below)),
+    );
+
+    expect(trait.isTx(held)).toBe(true);
+  });
+});

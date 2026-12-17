@@ -419,4 +419,28 @@ describe('finalizedTransactionTraits, which handles each reads', () => {
     expect(traitAt(ProtocolVersion.MinSupportedVersion).isTx(v9FromGenesis)).toBe(true);
     expect(traitAt(FORKS.v10).isTx(handles[2])).toBe(true);
   });
+
+  // A ledger version whose epoch begins where the next one's does reads nothing of the chain, so it gets no entry, and
+  // a handle of its ledger is refused everywhere rather than read at the boundary.
+  it.each([
+    ['above the minimum', ProtocolVersion.ProtocolVersion(5_000n)],
+    ['at the minimum', ProtocolVersion.MinSupportedVersion],
+  ] as const)('should give ledger-v9 no epoch on a schedule whose forks.v9 and forks.v10 coincide %s', (_where, at) => {
+    const registry = finalizedTransactionTraits({ v9: at, v10: at });
+    const traitAt = (stamp: ProtocolVersion.ProtocolVersion) =>
+      Option.getOrThrow(ProtocolVersion.select(registry, stamp));
+    const stampedAt = (transaction: { serialize: () => Uint8Array }) =>
+      WalletTransaction.adopt('Finalized', transaction, at);
+
+    expect(registry.entries.map((entry) => entry.range)).toStrictEqual(
+      at > ProtocolVersion.MinSupportedVersion
+        ? [
+            [ProtocolVersion.MinSupportedVersion, at],
+            [at, ProtocolVersion.MaxSupportedVersion],
+          ]
+        : [[ProtocolVersion.MinSupportedVersion, ProtocolVersion.MaxSupportedVersion]],
+    );
+    expect(traitAt(at).isTx(stampedAt(ledgerV10.Transaction.fromParts(NETWORK_ID)))).toBe(true);
+    expect(traitAt(at).isTx(stampedAt(ledgerV9.Transaction.fromParts(NETWORK_ID)))).toBe(false);
+  });
 });
