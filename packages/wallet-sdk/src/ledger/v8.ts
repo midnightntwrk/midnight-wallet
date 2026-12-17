@@ -15,14 +15,14 @@
  * Ledger-v8, for an application that builds its own transactions.
  *
  * @remarks
- *   The version every chain is on until it crosses the protocol boundary — mainnet included, until the fork happens. An
- *   application authoring transactions for a chain that has not yet forked imports this one, and seals what it built
- *   with `WalletTransaction.adopt('Unproven', tx, version)` at a version below the fork.
+ *   The version a chain is on below `forks.v9` — mainnet included, until the v9 fork happens. An application authoring
+ *   transactions for a chain that has not yet crossed it imports this one, and seals what it built with
+ *   `WalletTransaction.adopt('Unproven', tx, version)` at a version below `forks.v9`.
  *
  *   Named for the ledger version rather than for a variant ordinal, so the import line says which rules the bytes follow.
- *   See {@link ../ledger/v9} for ledger-v9 and for what authoring costs an application in general; the choice between
- *   the two is a property of the chain, and an application that spans the boundary reads the protocol version from the
- *   wallet's state and authors accordingly.
+ *   See {@link ../ledger/v9} for ledger-v9 and for what authoring costs an application in general, and
+ *   {@link ../ledger/v10} for ledger-v10; the choice between them is a property of the chain, and an application that
+ *   spans a protocol boundary reads the protocol version from the wallet's state and authors accordingly.
  *
  *   Deliberately not part of the root barrel: this is WebAssembly, and an application that only carries transactions
  *   should not pay for a ledger it never names.
