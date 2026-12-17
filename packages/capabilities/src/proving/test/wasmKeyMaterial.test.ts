@@ -15,18 +15,21 @@
  *
  * @remarks
  *   The backends share one prover and differ only in the key material they hand it: ledger-v8's circuits are generation
- *   9, ledger-v9's generation 10. A backend handed the other version's key material produces Dust spend proofs its node
- *   rejects, and nothing short of a node notices — the published ledger WASM builds do not verify Dust spend proofs —
- *   so which generation a backend asks for is pinned here, by what it requests first.
+ *   9, ledger-v9's generation 10, ledger-v10's generation 11. A backend handed the other version's key material
+ *   produces Dust spend proofs its node rejects, and nothing short of a node notices — the published ledger WASM builds
+ *   do not verify Dust spend proofs — so which generation a backend asks for is pinned here, by what it requests
+ *   first.
  *
  *   No network: the host is faked, and answers with bytes no pin accepts, so each proving attempt stops at its first
  *   request.
  */
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Effect, Either } from 'effect';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { makeV10WasmProvingServiceEffect } from '../v10ProvingService.js';
 import { makeV9WasmProvingServiceEffect } from '../v9ProvingService.js';
 import { makeV8WasmProvingServiceEffect } from '../v8ProvingService.js';
 
@@ -51,6 +54,17 @@ const aV9Transaction = (): ledgerV9.UnprovenTransaction => {
   return ledgerV9.Transaction.fromParts(
     NetworkId.NetworkId.Undeployed,
     ledgerV9.ZswapOffer.fromOutput(output, tokenType, 42n),
+  );
+};
+
+const aV10Transaction = (): ledgerV10.UnprovenTransaction => {
+  const tokenType = ledgerV10.shieldedToken().raw;
+  const recipient = ledgerV10.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 0));
+  const coin = ledgerV10.createShieldedCoinInfo(tokenType, 42n);
+  const output = ledgerV10.ZswapOutput.new(coin, 0, recipient.coinPublicKey, recipient.encryptionPublicKey);
+  return ledgerV10.Transaction.fromParts(
+    NetworkId.NetworkId.Undeployed,
+    ledgerV10.ZswapOffer.fromOutput(output, tokenType, 42n),
   );
 };
 
@@ -86,5 +100,14 @@ describe("Each ledger version's in-process backend", () => {
 
     expect(Either.isLeft(result)).toBe(true);
     expect(requested[0]).toBe(`${SRS}/zswap/10/output.prover`);
+  });
+
+  it("proves ledger-v10 transactions with ledger-v10's key material, generation 11", async () => {
+    const result = await makeV10WasmProvingServiceEffect()
+      .prove(aV10Transaction())
+      .pipe(Effect.either, Effect.runPromise);
+
+    expect(Either.isLeft(result)).toBe(true);
+    expect(requested[0]).toBe(`${SRS}/zswap/11/output.prover`);
   });
 });
