@@ -1117,16 +1117,16 @@ export type FetchTermsAndConditionsConfiguration = {
 };
 
 /**
- * The fork schedule the facade presets when a configuration names none: {@link ProtocolVersion.V9NativeForkSchedule},
- * ledger-v9 from the version a 2.x node reports.
+ * The fork schedule the facade presets when a configuration names none: {@link ProtocolVersion.NativeForkSchedule},
+ * ledger-v9 from the version a 2.x node reports and ledger-v10 from the version a 3.x node reports.
  *
  * @remarks
  *   Where a chain forks is a fact about the chain, which is why each wallet package requires `forks` and presets nothing.
- *   The facade is the one place a preset decides nothing the SDK has not already decided: every chain the 2.x node line
- *   runs hands over at this version, so an application copying the constant into its configuration only restates it. A
+ *   The facade is the one place a preset decides nothing the SDK has not already decided: every chain the node lines
+ *   run hands over at these versions, so an application copying the constant into its configuration only restates it. A
  *   chain that hands over elsewhere states its own `forks`, which wins.
  */
-export const DefaultForkSchedule: ProtocolVersion.ForkSchedule = ProtocolVersion.V9NativeForkSchedule;
+export const DefaultForkSchedule: ProtocolVersion.ForkSchedule = ProtocolVersion.NativeForkSchedule;
 
 /** What the three wallets and the default services are built from, as the wallet packages take it. */
 type WalletsConfiguration = DefaultUnshieldedConfiguration &

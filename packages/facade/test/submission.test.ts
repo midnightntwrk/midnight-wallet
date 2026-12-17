@@ -152,7 +152,7 @@ const facadeSubmittingWith = async (
     options.txHistoryStorage ?? new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries);
   const config = {
     networkId: NetworkId.NetworkId.Undeployed,
-    forks: ProtocolVersion.V9NativeForkSchedule,
+    forks: ProtocolVersion.NativeForkSchedule,
     relayURL: new URL('http://localhost:9944'),
     indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
     provingServerUrl: new URL('http://localhost:6300'),
@@ -731,7 +731,7 @@ describe('Facade submission', () => {
     })();
     const configuration: DefaultConfiguration = {
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      forks: ProtocolVersion.NativeForkSchedule,
       relayURL: new URL('http://localhost:9944'),
       indexerClientConnection: {
         indexerHttpUrl: 'http://localhost:8080',
@@ -840,7 +840,7 @@ describe('Facade transaction history reads return entries regardless of lifecycl
     const txHistoryStorage = new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries);
     const config = {
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      forks: ProtocolVersion.NativeForkSchedule,
       relayURL: new URL('http://localhost:9944'),
       indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
       provingServerUrl: new URL('http://localhost:6300'),

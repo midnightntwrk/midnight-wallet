@@ -97,7 +97,7 @@ describe('a transaction submitted before every wallet has reported a version', (
   it('is still given up on at the fork, because it is booked with the version its own bytes were built for', async () => {
     const configuration: ResolvedConfiguration = {
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: { v9: forkVersion },
+      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
       relayURL: new URL('http://localhost:9944'),
       indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
       provingServerUrl: new URL('http://localhost:6300'),

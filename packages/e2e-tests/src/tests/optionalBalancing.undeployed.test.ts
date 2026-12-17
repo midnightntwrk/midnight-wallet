@@ -99,7 +99,7 @@ describe('Optional Balancing', () => {
         `ws://127.0.0.1:${startedEnvironment.getContainer(`node_${environmentId}`).getMappedPort(9944)}`,
       ),
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      forks: ProtocolVersion.NativeForkSchedule,
       provers: { v9: { kind: 'wasm' } },
       costParameters: {
         feeBlocksMargin: 5,

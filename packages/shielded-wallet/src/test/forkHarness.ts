@@ -28,7 +28,7 @@
 
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
-import { type NetworkId, type ProtocolState, type ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { type NetworkId, type ProtocolState, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { type LedgerTranslationError, type V8, type V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
@@ -325,7 +325,11 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     .withMigration(() => capturingCrossLedgerMigration(captured));
 
   const WalletClass = CustomForkingShieldedWallet(
-    { networkId, forks: { v9: forkVersion }, ...(chainVersionProbe !== undefined ? { chainVersionProbe } : {}) },
+    {
+      networkId,
+      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
+      ...(chainVersionProbe !== undefined ? { chainVersionProbe } : {}),
+    },
     { builder: v1Builder, configuration: { networkId, simulator: v8 } },
     { builder: v2Builder, configuration: { networkId, v9 } },
   );

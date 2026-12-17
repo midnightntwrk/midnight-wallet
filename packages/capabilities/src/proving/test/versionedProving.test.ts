@@ -37,7 +37,7 @@ import {
 
 const version = (value: bigint): ProtocolVersion.ProtocolVersion => ProtocolVersion.ProtocolVersion(value);
 const FORK = version(2_000_000n);
-const FORKS: ProtocolVersion.ForkSchedule = { v9: FORK };
+const FORKS: ProtocolVersion.ForkSchedule = { v9: FORK, v10: ProtocolVersion.V10NativeForkVersion };
 const V8_VERSION = version(5n);
 
 /**
@@ -125,7 +125,9 @@ describe('Composing proving backends either side of the protocol boundary', () =
       ProtocolVersion.makeRange(FORK, ProtocolVersion.MaxSupportedVersion),
     ]);
 
-    const atSeven = Either.getOrThrow(makeDefaultProvingServices(bothSides, { v9: version(7n) }));
+    const atSeven = Either.getOrThrow(
+      makeDefaultProvingServices(bothSides, { v9: version(7n), v10: ProtocolVersion.V10NativeForkVersion }),
+    );
     expect(atSeven.entries.map((entry) => entry.range)).toStrictEqual([
       ProtocolVersion.makeRange(ProtocolVersion.MinSupportedVersion, version(7n)),
       ProtocolVersion.makeRange(version(7n), ProtocolVersion.MaxSupportedVersion),
@@ -166,7 +168,10 @@ describe('Composing proving backends either side of the protocol boundary', () =
   it('registers a single ledger-v9 epoch for a chain whose boundary is at or below the minimum supported version', async () => {
     // Such a chain has no history ledger-v8 authored, so a ledger-v8 backend has no epoch to serve, whether it was named
     // outright or implied by the single-server shorthand.
-    const bornOnV9: ProtocolVersion.ForkSchedule = { v9: ProtocolVersion.MinSupportedVersion };
+    const bornOnV9: ProtocolVersion.ForkSchedule = {
+      v9: ProtocolVersion.MinSupportedVersion,
+      v10: ProtocolVersion.V10NativeForkVersion,
+    };
     const wholeTimeline = [
       ProtocolVersion.makeRange(ProtocolVersion.MinSupportedVersion, ProtocolVersion.MaxSupportedVersion),
     ];

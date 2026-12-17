@@ -1,0 +1,21 @@
+---
+'@midnightntwrk/wallet-sdk-abstractions': major
+'@midnightntwrk/wallet-sdk-facade': major
+'@midnightntwrk/wallet-sdk-shielded': major
+'@midnightntwrk/wallet-sdk-unshielded-wallet': major
+'@midnightntwrk/wallet-sdk-dust-wallet': major
+'@midnightntwrk/wallet-sdk-capabilities': major
+'@midnightntwrk/wallet-sdk-testkit': patch
+---
+
+feat!: add the ledger-v10 fork version and require `forks.v10`
+
+- `@midnightntwrk/wallet-sdk-abstractions`: adds `ProtocolVersion.V10NativeForkVersion` (3000000, the value a 3.x node
+  reports), `NativeForkSchedule` (`{ v9: V9NativeForkVersion, v10: V10NativeForkVersion }`) and `epochIn`, which gives
+  the epoch a version falls in under a three-epoch schedule. `V9NativeForkSchedule` is deprecated and is now the same
+  value as `NativeForkSchedule`.
+- `@midnightntwrk/wallet-sdk-facade`: `DefaultForkSchedule` is `NativeForkSchedule`.
+- `@midnightntwrk/wallet-sdk-testkit`: its environments pass `NativeForkSchedule`.
+
+BREAKING CHANGE: `ProtocolVersion.ForkSchedule` requires `v10`, so every `forks` given to a wallet, the facade or the
+proving services needs it. Add `v10: ProtocolVersion.V10NativeForkVersion`, or pass `ProtocolVersion.NativeForkSchedule`.

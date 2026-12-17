@@ -34,7 +34,7 @@ import { makeDefaultVersionedProvingServiceEffect, type AnyVersionUnprovenTransa
 
 const version = (value: bigint): ProtocolVersion.ProtocolVersion => ProtocolVersion.ProtocolVersion(value);
 const FORK = version(2_000_000n);
-const FORKS: ProtocolVersion.ForkSchedule = { v9: FORK };
+const FORKS: ProtocolVersion.ForkSchedule = { v9: FORK, v10: ProtocolVersion.V10NativeForkVersion };
 const V8_VERSION = version(5n);
 
 const PROOF_SERVER = new URL('http://prover.test:6300');

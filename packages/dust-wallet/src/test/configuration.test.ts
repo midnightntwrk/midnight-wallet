@@ -165,7 +165,7 @@ describe('a dust wallet configured with dust rates', () => {
       indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
       txHistoryStorage: new InMemoryTransactionHistoryStorage(V2TransactionHistory.DustTransactionHistoryEntrySchema),
       costParameters: { feeBlocksMargin: 0 },
-      forks: { v9 },
+      forks: { v9, v10: ProtocolVersion.V10NativeForkVersion },
       dustParameters: rates,
     });
     // The variant registered at forks.v9, which a wallet below the boundary hands over to.
@@ -196,7 +196,7 @@ describe('a dust wallet configured with dust rates', () => {
     indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
     txHistoryStorage: new InMemoryTransactionHistoryStorage(V2TransactionHistory.DustTransactionHistoryEntrySchema),
     costParameters: { feeBlocksMargin: 0 },
-    forks: { v9 },
+    forks: { v9, v10: ProtocolVersion.V10NativeForkVersion },
     dustParameters: rates,
     chainVersionProbe,
   });
@@ -260,7 +260,12 @@ describe('a dust wallet configured with dust rates', () => {
       // Composed as `DustWallet` composes itself, and as the testkit's and the e2e suites' compositions do: the wallet
       // layer is configured with the rates, and each variant with its own ledger version's parameters made from them.
       const Wallet = CustomForkingDustWallet(
-        { networkId, forks: { v9 }, chainVersionProbe: chainAt(v9), dustParameters: rates },
+        {
+          networkId,
+          forks: { v9, v10: ProtocolVersion.V10NativeForkVersion },
+          chainVersionProbe: chainAt(v9),
+          dustParameters: rates,
+        },
         {
           builder: new V1Builder().withDefaults(),
           configuration: { ...configuredWith(chainAt(v9)), dustParameters: asV8DustParameters(rates) },

@@ -34,7 +34,7 @@ const configuration: DefaultUnshieldedConfiguration = {
   networkId: NetworkId.NetworkId.Undeployed,
   indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
   txHistoryStorage: new InMemoryTransactionHistoryStorage(TransactionHistory.UnshieldedTransactionHistoryEntrySchema),
-  forks: { v9 },
+  forks: { v9, v10: ProtocolVersion.V10NativeForkVersion },
 };
 
 describe('UnshieldedWallet forks', () => {

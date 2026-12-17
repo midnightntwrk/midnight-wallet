@@ -365,7 +365,7 @@ export const makeSimulatorFacade = (
           ...config,
           // A simulator that runs only ledger-v9 has never had two epochs, whatever protocol version
           // its blocks report — so the boundary is at the bottom and everything it produces is on ledger-v9.
-          forks: { v9: ProtocolVersion.MinSupportedVersion },
+          forks: { v9: ProtocolVersion.MinSupportedVersion, v10: ProtocolVersion.V10NativeForkVersion },
           // Dummy values - not used in simulation mode
           indexerClientConnection: { indexerHttpUrl: 'http://unused' },
           relayURL: new URL('ws://unused'),

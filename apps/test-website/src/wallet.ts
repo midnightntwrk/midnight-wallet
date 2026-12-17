@@ -63,9 +63,8 @@ export type Configuration = DefaultConfiguration;
 
 export const configurationFor = (network: KnownNetwork): Configuration => ({
   networkId: network,
-  // The protocol version this chain hands over to ledger-v9 at. A 2.x node reports 2000000;
-  // the final mainnet fork constant is not yet fixed, so this is supplied per environment.
-  forks: { v9: ProtocolVersion.V9NativeForkVersion },
+  // Where this chain hands over to ledger-v9 and ledger-v10: the versions the 2.x and 3.x nodes report.
+  forks: ProtocolVersion.NativeForkSchedule,
   costParameters: {
     feeBlocksMargin: 5,
   },

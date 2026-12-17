@@ -76,7 +76,10 @@ const facadeOverRestoredWallets = (seeds: WalletSeeds, lifecycle: DrivenLifecycl
     });
     // The ledger-v9 variants are registered but never reached; their chain only has to exist.
     const v9Chain = yield* V9.Simulator.init({ networkId: NETWORK_ID });
-    const forkingConfiguration = { networkId: NETWORK_ID, forks: { v9: forkVersion } };
+    const forkingConfiguration = {
+      networkId: NETWORK_ID,
+      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
+    };
 
     const ShieldedWallet = CustomForkingShieldedWallet(
       forkingConfiguration,
@@ -229,7 +232,7 @@ const facadeOverRestoredWallets = (seeds: WalletSeeds, lifecycle: DrivenLifecycl
         WalletFacade.init({
           configuration: {
             networkId: NETWORK_ID,
-            forks: { v9: forkVersion },
+            forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
             // Unused: every wallet here syncs from a simulator, and nothing is proved or submitted.
             relayURL: new URL('http://unused:0'),
             indexerClientConnection: UNUSED_INDEXER,

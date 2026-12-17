@@ -56,7 +56,10 @@ import { getDustSeed, getShieldedSeed, getUnshieldedSeed, tokenValue } from './h
 const NETWORK_ID = NetworkId.NetworkId.Undeployed;
 
 /** The boundary every facade built here is configured with. */
-export const forkingFacadeSchedule: ProtocolVersion.ForkSchedule = { v9: ProtocolVersion.V9NativeForkVersion };
+export const forkingFacadeSchedule: ProtocolVersion.ForkSchedule = {
+  v9: ProtocolVersion.V9NativeForkVersion,
+  v10: ProtocolVersion.V10NativeForkVersion,
+};
 
 export type ForkingFacadeOptions = Readonly<{
   seed: string;

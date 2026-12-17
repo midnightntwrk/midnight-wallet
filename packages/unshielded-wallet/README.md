@@ -38,7 +38,7 @@ const configuration = {
   txHistoryStorage: new InMemoryTransactionHistoryStorage(),
   // Where this chain hands over to ledger-v9: the schedule of a chain born on ledger-v9, as a 2.x node runs. The
   // final mainnet fork constant is not yet fixed, so a chain that hands over elsewhere states `{ v9: ... }` here.
-  forks: ProtocolVersion.V9NativeForkSchedule,
+  forks: ProtocolVersion.NativeForkSchedule,
 };
 
 // Create a keystore from a random unshielded seed

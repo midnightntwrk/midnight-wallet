@@ -108,7 +108,7 @@ describe('WalletFacade.adoptTransaction', () => {
   beforeEach(async () => {
     const configuration: ResolvedConfiguration = {
       networkId: NETWORK_ID,
-      forks: { v9: forkVersion },
+      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
       relayURL: new URL('http://localhost:9944'),
       indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
       provingServerUrl: new URL('http://localhost:6300'),

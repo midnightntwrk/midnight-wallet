@@ -68,7 +68,7 @@ const INDEXER_WS_URL = `ws://localhost:${INDEXER_PORT}/api/v4/graphql/ws`;
 // Resolved up front, which fills in what the facade presets: `forks`, as `DefaultForkSchedule` — ledger-v9 from the
 // version a 2.x node reports. `WalletFacade.init` does the same for the factories it calls; it is done here as well
 // because step 5 uses a wallet package on its own, which has no preset and requires `forks`. A chain that hands over
-// elsewhere states its own `forks: { v9: ... }` in this object, which wins.
+// elsewhere states its own `forks: { v9: ..., v10: ... }` in this object, which wins.
 const configuration = WalletFacade.resolveConfiguration({
   networkId: 'undeployed',
   costParameters: {

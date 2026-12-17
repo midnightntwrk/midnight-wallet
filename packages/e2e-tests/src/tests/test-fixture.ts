@@ -188,7 +188,7 @@ export class TestContainersFixture {
       txHistoryStorage: new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries),
       // Every environment these suites run against is on the ledger-v9-native node line, so the wallet reaches its V2
       // variant; the final mainnet fork constant is still an open question.
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      forks: ProtocolVersion.NativeForkSchedule,
     };
   }
 

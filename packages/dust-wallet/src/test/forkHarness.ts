@@ -45,7 +45,7 @@ import {
   DustSecretKey as V9SecretKey,
   LedgerParameters as V9LedgerParameters,
 } from '@midnightntwrk/ledger-v9';
-import { type NetworkId, type ProtocolState, type ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { type NetworkId, type ProtocolState, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
@@ -457,7 +457,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
   const WalletClass = CustomForkingDustWallet(
     {
       networkId,
-      forks: { v9: forkVersion },
+      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
       ...(chainVersionProbe !== undefined ? { chainVersionProbe } : {}),
       ...(dustTimelineStartProbe !== undefined ? { dustTimelineStartProbe } : {}),
     },

@@ -119,7 +119,7 @@ export const makeEnvironment = (
       txHistoryStorage: new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries),
       // Every environment this testkit drives runs the ledger-v9-native node line, so the wallet reaches its V2
       // variant; the final mainnet fork constant is still an open question.
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      forks: ProtocolVersion.NativeForkSchedule,
     };
   },
   getDustWalletConfig(): DustWalletConfiguration {
@@ -134,7 +134,7 @@ export const makeEnvironment = (
       },
       // The same boundary the shielded configuration names, for the same reason: this testkit's environments all run
       // the ledger-v9-native node line, so the dust wallet reaches its V2 variant too.
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      forks: ProtocolVersion.NativeForkSchedule,
       // A fresh wallet on a remote network that crossed the v9 fork starts its Dust at the boundary, when the search
       // finds it, instead of replaying the ledger-v8 history. The local undeployed chain runs ledger-v9 from its first
       // block, so it has nothing to skip, and on a chain with no dust events yet the search would only wait out its

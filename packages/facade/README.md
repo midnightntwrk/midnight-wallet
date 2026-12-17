@@ -45,12 +45,12 @@ await facade.start(shieldedSecretKeys, dustSecretKey);
 Every configuration in the SDK carries `forks`, the protocol version from which each ledger version after the first
 reads the chain. The wallet packages require it, because where a chain forks is a fact about the chain. The facade
 presets it: left out of the configuration handed to `WalletFacade.init`, `forks` becomes `DefaultForkSchedule` —
-`ProtocolVersion.V9NativeForkSchedule`, ledger-v9 from the version a 2.x node reports — and every factory in
-`InitParams` is handed the configuration with it filled in, typed `ResolvedConfiguration`. That is why
-`shielded: (config) => ShieldedWallet(config)` compiles against a wallet package that requires the field. Code outside a
-factory that needs the same configuration — to build a wallet package directly, or to read `forks` back — gets it from
-`WalletFacade.resolveConfiguration(configuration)`, and may hand the result to `init` as it is. A chain that hands over
-elsewhere states its own `forks`, which wins.
+`ProtocolVersion.NativeForkSchedule`, ledger-v9 from the version a 2.x node reports and ledger-v10 from the version a
+3.x node reports — and every factory in `InitParams` is handed the configuration with it filled in, typed
+`ResolvedConfiguration`. That is why `shielded: (config) => ShieldedWallet(config)` compiles against a wallet package
+that requires the field. Code outside a factory that needs the same configuration — to build a wallet package directly,
+or to read `forks` back — gets it from `WalletFacade.resolveConfiguration(configuration)`, and may hand the result to
+`init` as it is. A chain that hands over elsewhere states its own `forks`, which wins.
 
 ### Configuring where proving happens
 

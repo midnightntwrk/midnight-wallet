@@ -32,7 +32,7 @@ import {
   IndexerLiveness,
   NetworkId,
   type ProtocolState,
-  type ProtocolVersion,
+  ProtocolVersion,
   type VariantState,
 } from '@midnightntwrk/wallet-sdk-abstractions';
 import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
@@ -430,7 +430,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
   const WalletClass = CustomForkingUnshieldedWallet(
     {
       networkId,
-      forks: { v9: config.forkVersion },
+      forks: { v9: config.forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
       ...(config.chainVersionProbe !== undefined ? { chainVersionProbe: config.chainVersionProbe } : {}),
     },
     { builder: v1Builder, configuration: variantConfiguration },
