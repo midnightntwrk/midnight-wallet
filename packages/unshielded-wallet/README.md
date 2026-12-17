@@ -121,8 +121,9 @@ const swapTx = await unshieldedWallet.initSwap(
 - `KeyStore` - Key storage utilities (ledger-v9)
 - Storage utilities for persistence
 
-Variant internals are published under two subpaths, one per ledger version:
+Variant internals are published under three subpaths, one per ledger version:
 
+- V3 (ledger-v10) variant internals via `@midnightntwrk/wallet-sdk-unshielded-wallet/v3`
 - V2 (ledger-v9) variant internals via `@midnightntwrk/wallet-sdk-unshielded-wallet/v2`
 - V1 (ledger-v8) variant internals via `@midnightntwrk/wallet-sdk-unshielded-wallet/v1`
 
