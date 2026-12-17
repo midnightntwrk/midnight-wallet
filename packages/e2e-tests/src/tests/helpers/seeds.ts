@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { HDWallet, Roles, type Role } from '@midnightntwrk/wallet-sdk-hd';
@@ -46,12 +47,13 @@ export const getUnshieldedSeed = (
 export const getDustSeed = (seed: string): Uint8Array<ArrayBufferLike> => deriveKey(seed, Roles.Dust);
 
 /**
- * One ledger version's shielded keys per side of the boundary, each derived from the seed by its own ledger version —
- * what a shielded wallet spanning the boundary is started with.
+ * One ledger version's shielded keys per epoch, each derived from the seed by its own ledger version — what a shielded
+ * wallet spanning the fork schedule is started with.
  */
 export const shieldedKeysFromSeed = (seed: Uint8Array): ShieldedKeysByEpoch => ({
   v8: ledgerV8.ZswapSecretKeys.fromSeed(seed),
   v9: ledgerV9.ZswapSecretKeys.fromSeed(seed),
+  v10: ledgerV10.ZswapSecretKeys.fromSeed(seed),
 });
 
 /**

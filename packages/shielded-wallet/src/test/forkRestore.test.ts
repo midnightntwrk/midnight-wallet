@@ -36,17 +36,17 @@
 import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
-import { NetworkId, type ProtocolState, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { ForkSimulator, V8, V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
 import { Deferred, Duration, Effect, Option, Ref, Schedule, Stream, pipe } from 'effect';
 import * as rx from 'rxjs';
 import { describe, expect, it } from 'vitest';
 import { peekProtocolVersion } from '../Restore.js';
-import { type CoreWallet as V1CoreWallet, V1Tag } from '../v1/index.js';
-import { type CoreWallet, TransactionHistory, V2Tag } from '../v2/index.js';
+import { V1Tag } from '../v1/index.js';
+import { TransactionHistory, V2Tag } from '../v2/index.js';
 import { receivedPerTransaction, type ShieldedStorage, shieldedStorage } from './historyStorage.js';
-import { type ForkWallet, makeForkWallet } from './forkHarness.js';
+import { type ForkWallet, type ForkedState, makeForkWallet } from './forkHarness.js';
 import {
   type MintedCoin,
   makePayingV9Chain,
@@ -168,10 +168,7 @@ const restoredState = (wallet: ForkWallet['shielded']) => Effect.promise(() => r
  *   a property of the variant's own state and not one the facade projects. Monotone predicates only: the stream keeps
  *   just the latest value.
  */
-const restoredStates = (
-  wallet: ForkWallet['shielded'],
-  predicate: (state: ProtocolState.ProtocolState<V1CoreWallet | CoreWallet>) => boolean,
-) =>
+const restoredStates = (wallet: ForkWallet['shielded'], predicate: (state: ForkedState) => boolean) =>
   pipe(
     wallet.runtime.stateChanges,
     Stream.filter(predicate),
@@ -387,6 +384,7 @@ describe('a shielded wallet restoring a snapshot through the class it was starte
         restored.start({
           v8: ledgerV8.ZswapSecretKeys.fromSeed(seed),
           v9: ledgerV9.ZswapSecretKeys.fromSeed(seed),
+          v10: ledgerV10.ZswapSecretKeys.fromSeed(seed),
         }),
       );
 

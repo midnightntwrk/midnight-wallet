@@ -19,7 +19,7 @@
  * missing `version` reads as this one and no upgrade runs. The field earns its keep on the day the shape does change:
  * that shape becomes `v2` and a single v1-to-v2 step is written, rather than every reader having to guess.
  *
- * Declared here, with no ledger import, so that both variants share one constant and neither pulls the other's ledger
- * into its module graph to read it.
+ * Declared here, with no ledger import, so that every variant shares one constant and none pulls another's ledger into
+ * its module graph to read it.
  */
 export const SNAPSHOT_FORMAT_VERSION = 'v1';
