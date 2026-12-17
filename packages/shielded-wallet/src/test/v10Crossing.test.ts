@@ -21,7 +21,13 @@
 
 import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
-import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import {
+  type AnyTx,
+  NetworkId,
+  ProtocolVersion,
+  ProtocolVersionMismatchError,
+  WalletTransaction,
+} from '@midnightntwrk/wallet-sdk-abstractions';
 import {
   ShieldedAddress,
   ShieldedCoinPublicKey,
@@ -29,13 +35,15 @@ import {
 } from '@midnightntwrk/wallet-sdk-address-format';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { V10, V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
-import { Effect, Option } from 'effect';
+import { Cause, Effect, Either, Option, Runtime } from 'effect';
 import * as rx from 'rxjs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { type ShieldedWalletState } from '../ShieldedWalletAPI.js';
 import { V2Tag } from '../v2/index.js';
 import { V3Tag } from '../v3/index.js';
 import { coinValues, totalValue } from './forkWalletAssertions.js';
 import { type MintedCoin, makePayingV9Chain, mintable } from './translationStub.js';
+import { type ForkWallet } from './forkHarness.js';
 import { makeV10ForkWallet } from './v10ForkHarness.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
@@ -54,6 +62,19 @@ const otherSeed = Buffer.alloc(32, 43);
 
 const walletValues = [100n, 200n] as const;
 const walletTotal = walletValues.reduce((sum, value) => sum + value, 0n);
+
+/**
+ * What each segment of a two-segment payment pays out, and the coin the fallible one is balanced with.
+ *
+ * @remarks
+ *   Coin selection takes the smallest coin that covers a shortfall, and balances the fallible segments before the
+ *   guaranteed one. So the fallible segment's 50 is covered by the 100 coin, and the guaranteed segment's 150 can then
+ *   only be covered by the 200 coin: each segment spends exactly one coin, and which one is fixed.
+ */
+const guaranteedAmount = 150n;
+const fallibleAmount = 50n;
+const fallibleSegment = 1;
+const fallibleCoinValue = 100n;
 
 const walletRecipient = () => {
   const keys = ledgerV10.ZswapSecretKeys.fromSeed(seed);
@@ -82,6 +103,54 @@ const v10Payment = (coin: MintedCoin): ledgerV10.ProofErasedTransaction => {
   const offer = ledgerV10.ZswapOffer.fromOutput<ledgerV10.PreProof>(output, coin.type, coin.value);
   return ledgerV10.Transaction.fromParts(networkId, offer).eraseProofs();
 };
+
+/** A ledger-v10 transaction paying a stranger out of nothing in its guaranteed segment and in fallible segment 1. */
+const v10TwoSegmentPayment = (): AnyTx => {
+  const stranger = ledgerV10.ZswapSecretKeys.fromSeed(otherSeed);
+  const offerOf = (value: bigint) => {
+    const coin = ledgerV10.createShieldedCoinInfo(ledgerV10.shieldedToken().raw, value);
+    const output = ledgerV10.ZswapOutput.new(coin, 0, stranger.coinPublicKey, stranger.encryptionPublicKey);
+    return ledgerV10.ZswapOffer.fromOutput(output, coin.type, coin.value);
+  };
+  const tx = ledgerV10.Transaction.fromParts(networkId, offerOf(guaranteedAmount)).addZswapOffer(
+    { tag: 'specific', value: fallibleSegment },
+    offerOf(fallibleAmount),
+  );
+  return WalletTransaction.adopt('Unproven', tx, forks.v10);
+};
+
+/** An empty ledger-v9 transaction, sealed at `forks.v9` as an application would seal one it built for itself. */
+const v9Transaction = (): AnyTx =>
+  WalletTransaction.adopt('Unproven', ledgerV9.Transaction.fromParts(networkId), forks.v9);
+
+/** An empty ledger-v10 transaction, sealed at `forks.v10`. */
+const v10Transaction = (): AnyTx =>
+  WalletTransaction.adopt('Unproven', ledgerV10.Transaction.fromParts(networkId), forks.v10);
+
+/** The failure a wallet call rejected with, or none when it resolved. */
+const failureOf = (call: Promise<unknown>): Effect.Effect<Option.Option<unknown>> =>
+  Effect.promise(() =>
+    call.then(
+      () => Option.none<unknown>(),
+      (rejection: unknown) =>
+        Runtime.isFiberFailure(rejection)
+          ? Cause.failureOption(rejection[Runtime.FiberFailureCauseId])
+          : Option.some(rejection),
+    ),
+  );
+
+/** The values of the coins the wallet's public state reports as spendable, ascending. */
+const availableValues = (state: ShieldedWalletState): readonly bigint[] =>
+  state.availableCoins
+    .map(({ coin }) => coin.value)
+    .toSorted((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+
+/** The latest state the wallet publishes. */
+const latestState = (wallet: ForkWallet): Promise<ShieldedWalletState> => rx.firstValueFrom(wallet.shielded.state);
+
+/** Waits until the wallet reports exactly `values` as spendable. */
+const spendableBecomes = (wallet: ForkWallet, values: readonly bigint[]) =>
+  Effect.promise(() => vi.waitFor(async () => expect(availableValues(await latestState(wallet))).toEqual(values)));
 
 /** A ledger-v10 chain stamped with `version` from its genesis block, paying `coins` one per block. */
 const v10ChainAt = (version: ProtocolVersion.ProtocolVersion, coins: readonly MintedCoin[]) =>
@@ -247,5 +316,100 @@ describe('a shielded wallet on the V3 variant', () => {
       );
 
       expect(built.protocolVersion).toBe(forks.v10);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it.each([
+    ['balanceTransaction', (wallet: ForkWallet) => wallet.shielded.balanceTransaction(v10TwoSegmentPayment())],
+    [
+      'initSwap',
+      (wallet: ForkWallet) =>
+        wallet.shielded.initSwap({ [ledgerV10.shieldedToken().raw]: 1n }, [
+          { amount: 1n, type: ledgerV10.shieldedToken().raw, receiverAddress: strangerAddress() },
+        ]),
+    ],
+  ] as const)(
+    'builds with %s a ledger-v10 transaction stamped with forks.v10, the floor of the ledger-v10 epoch',
+    async (_operation, build) =>
+      Effect.gen(function* () {
+        const { wallet } = yield* syncedOnV10;
+
+        const built = yield* Effect.promise(() => build(wallet)).pipe(Effect.flatMap(Effect.fromNullable));
+
+        expect(built.protocolVersion).toBe(forks.v10);
+        const unwrapped = WalletTransaction.unwrapWithin(built, ProtocolVersion.epochIn(forks.v10, forks));
+        expect(Either.getOrThrow(unwrapped)).toBeInstanceOf(ledgerV10.Transaction);
+      }).pipe(Effect.scoped, Effect.runPromise),
+  );
+
+  it('refuses a ledger-v9 transaction, naming the version it was authored for', async () =>
+    Effect.gen(function* () {
+      const { wallet } = yield* syncedOnV10;
+
+      const failure = Option.getOrThrow(yield* failureOf(wallet.shielded.balanceTransaction(v9Transaction())));
+
+      expect(failure).toBeInstanceOf(ProtocolVersionMismatchError);
+      expect(failure).toMatchObject({ authoredFor: forks.v9 });
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('reverts a ledger-v9 transaction by doing nothing to its state, since it booked nothing on ledger-v10', async () =>
+    Effect.gen(function* () {
+      const { wallet } = yield* syncedOnV10;
+
+      yield* Effect.promise(() => wallet.shielded.revertTransaction(v9Transaction()));
+      yield* Effect.promise(() => wallet.shielded.revertFailedSegments(v9Transaction(), [fallibleSegment]));
+
+      yield* spendableBecomes(wallet, [...walletValues]);
+      expect(yield* wallet.activeTag).toBe(V3Tag);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('should make every coin a balancing booked spendable again when it is reverted, because none was spent', async () =>
+    Effect.gen(function* () {
+      const { wallet } = yield* syncedOnV10;
+      const balancing = yield* Effect.promise(() => wallet.shielded.balanceTransaction(v10TwoSegmentPayment())).pipe(
+        Effect.flatMap(Effect.fromNullable),
+      );
+      yield* spendableBecomes(wallet, []);
+
+      yield* Effect.promise(() => wallet.shielded.revertTransaction(balancing));
+
+      yield* spendableBecomes(wallet, [...walletValues]);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('should make the failed fallible segment’s coin spendable again and keep the guaranteed segment’s coin booked, because only the failed segment was never spent', async () =>
+    Effect.gen(function* () {
+      const { wallet } = yield* syncedOnV10;
+      const balancing = yield* Effect.promise(() => wallet.shielded.balanceTransaction(v10TwoSegmentPayment())).pipe(
+        Effect.flatMap(Effect.fromNullable),
+      );
+      yield* spendableBecomes(wallet, []);
+
+      yield* Effect.promise(() => wallet.shielded.revertFailedSegments(balancing, [fallibleSegment]));
+
+      yield* spendableBecomes(wallet, [fallibleCoinValue]);
+    }).pipe(Effect.scoped, Effect.runPromise));
+});
+
+describe('a shielded wallet on the V2 variant, short of forks.v10', () => {
+  it('refuses a ledger-v10 transaction, whose epoch begins where its own ends', async () =>
+    Effect.gen(function* () {
+      const v9 = yield* v9ChainAt(v9Version, chainCoins());
+      const v10 = yield* v10ChainAt(forks.v10, []);
+      const wallet = yield* makeV10ForkWallet({
+        v9,
+        v10: Effect.succeed(v10),
+        networkId,
+        forks,
+        seed,
+        chainVersionProbe: chainReporting(v9Version),
+      });
+      yield* Effect.addFinalizer(() => wallet.stop);
+      yield* wallet.start;
+      yield* wallet.awaitState((state) => totalValue(state.state) === walletTotal);
+
+      const failure = Option.getOrThrow(yield* failureOf(wallet.shielded.balanceTransaction(v10Transaction())));
+
+      expect(failure).toBeInstanceOf(ProtocolVersionMismatchError);
+      expect(failure).toMatchObject({ authoredFor: forks.v10 });
+      expect(yield* wallet.activeTag).toBe(V2Tag);
     }).pipe(Effect.scoped, Effect.runPromise));
 });
