@@ -21,7 +21,7 @@ import {
 } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { type EmptyWalletMigrationConfiguration, type StateMigration, makeEmptyWalletMigration } from './Migration.js';
 import { RunningV3Variant, V3Tag } from './RunningV3Variant.js';
-import { makeDefaultV2SerializationCapability, type SerializationCapability } from './Serialization.js';
+import { makeDefaultV3SerializationCapability, type SerializationCapability } from './Serialization.js';
 import {
   type DefaultSyncContext,
   type DefaultSyncConfiguration,
@@ -262,7 +262,7 @@ export class V3Builder<
     TStartAux,
     TPreviousState
   > {
-    return this.withSerialization(makeDefaultV2SerializationCapability);
+    return this.withSerialization(makeDefaultV3SerializationCapability);
   }
 
   withSerialization<

@@ -45,7 +45,7 @@ import { Duration, Effect, Fiber, Stream, TestClock, TestContext, identity, pipe
 import { describe, expect, it } from 'vitest';
 import { makeDefaultCoinsAndBalancesCapability } from '../CoinsAndBalances.js';
 import { CoreWallet } from '../CoreWallet.js';
-import { makeDefaultV2SerializationCapability } from '../Serialization.js';
+import { makeDefaultV3SerializationCapability } from '../Serialization.js';
 import { WalletSyncUpdate, makeEventsSyncCapability, makeEventsSyncService } from '../Sync.js';
 import { LATER_FIELD, laterFieldIn, storedByLaterRelease } from '../../test/laterReleaseField.js';
 
@@ -59,7 +59,7 @@ const bookedAt = new Date('2026-10-08T12:00:00Z');
 const after = (ms: number): Date => new Date(bookedAt.getTime() + ms);
 
 const coinsAndBalances = makeDefaultCoinsAndBalancesCapability();
-const serialization = makeDefaultV2SerializationCapability();
+const serialization = makeDefaultV3SerializationCapability();
 
 /**
  * Applies an update that carries no events, as a caught-up wallet receives on a quiet chain, stamped by its source at

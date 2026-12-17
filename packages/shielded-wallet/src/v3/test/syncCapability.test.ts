@@ -17,7 +17,7 @@ import { V9 as OtherSimulation, V10 } from '@midnightntwrk/wallet-sdk-capabiliti
 import { Effect, Either, Option, Stream, identity } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CoreWallet } from '../CoreWallet.js';
-import { makeDefaultV2SerializationCapability } from '../Serialization.js';
+import { makeDefaultV3SerializationCapability } from '../Serialization.js';
 import {
   type EventsSyncUpdate,
   SimulatorSyncUpdate,
@@ -648,7 +648,7 @@ describe('an empty-tree signal racing the event timeline', () => {
  */
 describe('a restored wallet keeps a snapshot field this build does not know through a sync update', () => {
   const capability = makeEventsSyncCapability();
-  const serialization = makeDefaultV2SerializationCapability();
+  const serialization = makeDefaultV3SerializationCapability();
 
   const restoredCarrying = (): CoreWallet =>
     Either.getOrThrow(serialization.deserialize(null, storedByLaterRelease(serialization.serialize(freshWallet()))));

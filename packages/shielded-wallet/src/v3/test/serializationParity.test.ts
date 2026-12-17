@@ -28,7 +28,7 @@ import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { pipe } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CoreWallet } from '../CoreWallet.js';
-import { makeDefaultV2SerializationCapability } from '../Serialization.js';
+import { makeDefaultV3SerializationCapability } from '../Serialization.js';
 
 const keys = (): ledger.ZswapSecretKeys => ledger.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 5));
 
@@ -41,7 +41,7 @@ const coin = (nonceByte: string, value: bigint): ledger.ShieldedCoinInfo => ({
 /** Two coins, so a restore that carried only the first is distinguishable from one that carried both. */
 const coins = (): readonly ledger.ShieldedCoinInfo[] => [coin('bb', 100n), coin('cc', 250n)];
 
-const capability = makeDefaultV2SerializationCapability();
+const capability = makeDefaultV3SerializationCapability();
 
 let settled: CoreWallet;
 let restored: CoreWallet;

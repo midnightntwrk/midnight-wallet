@@ -39,7 +39,7 @@ import { CoreWallet } from '../CoreWallet.js';
 import { drainHistory, historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 import { makeDefaultKeysCapability } from '../Keys.js';
 import { RunningV3Variant } from '../RunningV3Variant.js';
-import { makeDefaultV2SerializationCapability } from '../Serialization.js';
+import { makeDefaultV3SerializationCapability } from '../Serialization.js';
 import { type ChangesResult, type SyncCapability } from '../Sync.js';
 import { makeDefaultTransactingCapability } from '../Transacting.js';
 import {
@@ -193,7 +193,7 @@ const variantContextOf = (
   const keysCapability = makeDefaultKeysCapability();
   const coinSelection = () => undefined;
   return {
-    serializationCapability: makeDefaultV2SerializationCapability(),
+    serializationCapability: makeDefaultV3SerializationCapability(),
     syncService: { updates: () => updates },
     syncCapability: fakeSyncCapability,
     transactingCapability: makeDefaultTransactingCapability({ networkId }, () => ({

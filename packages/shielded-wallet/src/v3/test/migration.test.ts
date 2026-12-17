@@ -39,7 +39,7 @@ import {
   makeCrossLedgerMigration,
   makeEmptyWalletMigration,
 } from '../Migration.js';
-import { makeDefaultV2SerializationCapability } from '../Serialization.js';
+import { makeDefaultV3SerializationCapability } from '../Serialization.js';
 import { historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
@@ -193,7 +193,7 @@ describe('the cross-ledger migration', () => {
     const wallet = await crossed(previous);
 
     expect(wallet).toMatchObject({ legacyTxHistory: embedded });
-    expect(JSON.parse(makeDefaultV2SerializationCapability().serialize(wallet))).toMatchObject({
+    expect(JSON.parse(makeDefaultV3SerializationCapability().serialize(wallet))).toMatchObject({
       txHistory: embedded,
     });
   });
@@ -202,7 +202,7 @@ describe('the cross-ledger migration', () => {
     const wallet = await crossed();
 
     expect('legacyTxHistory' in wallet).toBe(false);
-    expect('txHistory' in (JSON.parse(makeDefaultV2SerializationCapability().serialize(wallet)) as object)).toBe(false);
+    expect('txHistory' in (JSON.parse(makeDefaultV3SerializationCapability().serialize(wallet)) as object)).toBe(false);
   });
 
   it('carries the snapshot fields the previous wallet did not know, so the first save after the crossing still writes them', async () => {
@@ -213,7 +213,7 @@ describe('the cross-ledger migration', () => {
     const wallet = await crossed({ ...previousWallet(), unknownFields });
 
     expect(wallet.unknownFields).toEqual(unknownFields);
-    expect(JSON.parse(makeDefaultV2SerializationCapability().serialize(wallet))).toMatchObject(unknownFields);
+    expect(JSON.parse(makeDefaultV3SerializationCapability().serialize(wallet))).toMatchObject(unknownFields);
   });
 
   it('keeps those fields through completing the crossing, which recomputes the coin hashes', async () => {
@@ -222,7 +222,7 @@ describe('the cross-ledger migration', () => {
     const completed = CoreWallet.completeCrossing(await crossed({ ...previousWallet(), unknownFields }), keys());
 
     expect(completed.unknownFields).toEqual(unknownFields);
-    expect(JSON.parse(makeDefaultV2SerializationCapability().serialize(completed))).toMatchObject(unknownFields);
+    expect(JSON.parse(makeDefaultV3SerializationCapability().serialize(completed))).toMatchObject(unknownFields);
   });
 
   it('does not invent unknown fields for a wallet that carried none', async () => {
