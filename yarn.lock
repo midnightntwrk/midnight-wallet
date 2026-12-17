@@ -2590,6 +2590,7 @@ __metadata:
     "@midnightntwrk/wallet-sdk-utilities": "npm:1.3.1"
     "@midnightntwrk/zkir-v2": "npm:^2.2.0"
     "@midnightntwrk/zkir-v3": "npm:^3.2.1"
+    "@midnightntwrk/zkir-v4": "npm:4.0.0-rc.2"
     effect: "npm:^3.19.19"
     web-worker: "npm:^1.5.0"
   languageName: unknown
@@ -2778,6 +2779,13 @@ __metadata:
   version: 3.2.1
   resolution: "@midnightntwrk/zkir-v3@npm:3.2.1"
   checksum: 10c0/e7bde477373a6f7e2d2f6b660be216e67fc1ae655094d6c84e50c17d56e0a4c669373fbb46df19d4cf830eeae5dde773af5734fd7a203b94afdfe0f274c0d184
+  languageName: node
+  linkType: hard
+
+"@midnightntwrk/zkir-v4@npm:4.0.0-rc.2":
+  version: 4.0.0-rc.2
+  resolution: "@midnightntwrk/zkir-v4@npm:4.0.0-rc.2"
+  checksum: 10c0/841998a07447ebb5704d55496db8e4b14d787e829aee75020b5a0be0138997e4eb44aa0ba3a34065ec1404c0debf44564cb077ccf91de511beb199ff42538f74
   languageName: node
   linkType: hard
 
