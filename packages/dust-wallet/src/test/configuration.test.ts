@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
   InMemoryTransactionHistoryStorage,
@@ -25,6 +26,7 @@ import { describe, expect, it } from 'vitest';
 import {
   asV8DustParameters,
   asV9DustParameters,
+  asV10DustParameters,
   CustomForkingDustWallet,
   DustWallet,
   dustVariantConfigurations,
@@ -47,6 +49,9 @@ import {
 import { type NetworkId, type TotalCostParameters } from '../v2/types/index.js';
 import { type WalletSyncUpdate as V2SyncUpdate } from '../v2/SyncSchema.js';
 import { type DefaultV2Configuration } from '../v2/V2Builder.js';
+import { coreStateOf as v3CoreStateOf, Migration as V3Migration, V3Builder } from '../v3/index.js';
+import { type WalletSyncUpdate as V3SyncUpdate } from '../v3/SyncSchema.js';
+import { type DefaultV3Configuration } from '../v3/V3Builder.js';
 
 describe('DefaultDustConfiguration', () => {
   it('is a configuration the package declares itself, not the head variant s', () => {
@@ -68,7 +73,7 @@ describe('DefaultDustConfiguration', () => {
     >;
   });
 
-  it("builds either variant from everything but its dust rates, which become each ledger version's own parameters", () => {
+  it("builds every variant from everything but its dust rates, which become each ledger version's own parameters", () => {
     // One direction only, and deliberately so. The wallet's configuration now says something no single variant does —
     // where the boundary between them lies — so it is strictly larger than either variant's. What must keep holding is
     // that it can still build both: a variant asking for something this type does not carry would be a wallet that
@@ -80,28 +85,39 @@ describe('DefaultDustConfiguration', () => {
     type WithoutRates = Omit<DefaultDustConfiguration, 'dustParameters'>;
     type _1 = Expect<CanAssign<WithoutRates, DefaultV2Configuration>>;
     type _2 = Expect<CanAssign<WithoutRates, DefaultV1Configuration>>;
+    type _9 = Expect<CanAssign<WithoutRates, DefaultV3Configuration>>;
 
     // Either ledger version's own parameters still configure the rates, so a caller already holding one can go on
     // passing it.
     type _7 = Expect<CanAssign<ledgerV9.DustParameters, DustGenerationRates>>;
     type _8 = Expect<CanAssign<ledgerV8.DustParameters, DustGenerationRates>>;
+    type _10 = Expect<CanAssign<ledgerV10.DustParameters, DustGenerationRates>>;
 
     // `forks` is the wallet layer's alone: neither variant knows there is another one.
     type _3 = Expect<Equal<'forks' extends keyof DefaultV1Configuration ? true : false, false>>;
     type _4 = Expect<Equal<'forks' extends keyof DefaultV2Configuration ? true : false, false>>;
+    type _11 = Expect<Equal<'forks' extends keyof DefaultV3Configuration ? true : false, false>>;
 
     // And so is the question of where to start, for the same reason: a variant that does not know there is another
     // one has no use for the answer.
     type _5 = Expect<Equal<'chainVersionProbe' extends keyof DefaultV1Configuration ? true : false, false>>;
     type _6 = Expect<Equal<'chainVersionProbe' extends keyof DefaultV2Configuration ? true : false, false>>;
+    type _12 = Expect<Equal<'chainVersionProbe' extends keyof DefaultV3Configuration ? true : false, false>>;
   });
 });
 
 describe('CustomForkingDustWallet', () => {
-  it('composes a V2 variant built from a configuration of its own, which need not state dust parameters', () => {
+  it('composes V2 and V3 variants built from configurations of their own, which need not state dust parameters', () => {
     // A builder implementing `VariantBuilder` is configured with whatever it asks for, and may build its cross-ledger
     // migration on dust parameters it supplies itself; the wallet layer only hands each builder its configuration.
-    type _1 = typeof CustomForkingDustWallet<V1SyncUpdate, V2SyncUpdate, object, { endpoint: string }>;
+    type _1 = typeof CustomForkingDustWallet<
+      V1SyncUpdate,
+      V2SyncUpdate,
+      V3SyncUpdate,
+      object,
+      { endpoint: string },
+      { socket: string }
+    >;
   });
 });
 
@@ -118,13 +134,15 @@ describe('dustVariantConfigurations', () => {
   });
 
   it("gives each variant its own ledger version's parameters made from the configured rates, and the rest as it is", () => {
-    const { v1, v2 } = dustVariantConfigurations({ networkId: 'undeployed', dustParameters: rates });
+    const { v1, v2, v3 } = dustVariantConfigurations({ networkId: 'undeployed', dustParameters: rates });
 
     expect(v1.dustParameters).toBeInstanceOf(ledgerV8.DustParameters);
     expect(ratesOf(v1.dustParameters)).toEqual(rates);
     expect(v2.dustParameters).toBeInstanceOf(ledgerV9.DustParameters);
     expect(ratesOf(v2.dustParameters)).toEqual(rates);
-    expect([v1.networkId, v2.networkId]).toEqual(['undeployed', 'undeployed']);
+    expect(v3.dustParameters).toBeInstanceOf(ledgerV10.DustParameters);
+    expect(ratesOf(v3.dustParameters)).toEqual(rates);
+    expect([v1.networkId, v2.networkId, v3.networkId]).toEqual(['undeployed', 'undeployed', 'undeployed']);
   });
 
   it('values a crossing wallet against the same rates', async () => {
@@ -140,18 +158,20 @@ describe('dustVariantConfigurations', () => {
     expect(ratesOf(crossed.state.params)).toEqual(rates);
   });
 
-  it("values both sides against ledger-v9's initial rates when none are configured", () => {
-    const { v1, v2 } = dustVariantConfigurations({});
+  it("values every variant against ledger-v9's initial rates when none are configured", () => {
+    const { v1, v2, v3 } = dustVariantConfigurations({});
     const initial = ratesOf(ledgerV9.LedgerParameters.initialParameters().dust);
 
     expect(ratesOf(v1.dustParameters)).toEqual(initial);
     expect(ratesOf(v2.dustParameters)).toEqual(initial);
+    expect(ratesOf(v3.dustParameters)).toEqual(initial);
   });
 });
 
 describe('a dust wallet configured with dust rates', () => {
   const networkId = Networks.NetworkId.Undeployed;
   const v9 = ProtocolVersion.ProtocolVersion(7n);
+  const v10 = ProtocolVersion.ProtocolVersion(11n);
   // Deliberately not the ledger's initial parameters, so a wallet that fell back to those is told apart.
   const rates: DustGenerationRates = {
     nightDustRatio: 4_000_000_000n,
@@ -196,7 +216,7 @@ describe('a dust wallet configured with dust rates', () => {
     indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
     txHistoryStorage: new InMemoryTransactionHistoryStorage(V2TransactionHistory.DustTransactionHistoryEntrySchema),
     costParameters: { feeBlocksMargin: 0 },
-    forks: { v9, v10: ProtocolVersion.V10NativeForkVersion },
+    forks: { v9, v10 },
     dustParameters: rates,
     chainVersionProbe,
   });
@@ -223,7 +243,11 @@ describe('a dust wallet configured with dust rates', () => {
     seed: (Wallet, dustParameters) => Wallet.startWithSeed(seed, dustParameters),
     keys: (Wallet, dustParameters) =>
       Wallet.startWithKeys(
-        { v8: ledgerV8.DustSecretKey.fromSeed(seed), v9: ledgerV9.DustSecretKey.fromSeed(seed) },
+        {
+          v8: ledgerV8.DustSecretKey.fromSeed(seed),
+          v9: ledgerV9.DustSecretKey.fromSeed(seed),
+          v10: ledgerV10.DustSecretKey.fromSeed(seed),
+        },
         dustParameters,
       ),
   };
@@ -231,6 +255,7 @@ describe('a dust wallet configured with dust rates', () => {
   type RatesIn = (state: DustWalletState) => DustGenerationRates;
   const v1RatesIn: RatesIn = (state) => Option.getOrThrow(v1CoreStateOf(state)).state.params;
   const v2RatesIn: RatesIn = (state) => Option.getOrThrow(v2CoreStateOf(state)).state.params;
+  const v3RatesIn: RatesIn = (state) => Option.getOrThrow(v3CoreStateOf(state)).state.params;
 
   /** The rates the state a wallet starts in is valued against, read before any sync could revalue it. */
   const startingRates = async (
@@ -246,6 +271,7 @@ describe('a dust wallet configured with dust rates', () => {
     it.each<[string, string, ChainVersionProbe, RatesIn]>([
       ['V1', 'below forks.v9', chainAt(ProtocolVersion.MinSupportedVersion), v1RatesIn],
       ['V2', 'past forks.v9', chainAt(v9), v2RatesIn],
+      ['V3', 'past forks.v10', chainAt(v10), v3RatesIn],
       ['V1', 'that cannot be reached', unreachableChain, v1RatesIn],
     ])(
       'values the %s variant it starts on, on a chain %s, against the configured rates when it names none',
@@ -260,25 +286,26 @@ describe('a dust wallet configured with dust rates', () => {
       // Composed as `DustWallet` composes itself, and as the testkit's and the e2e suites' compositions do: the wallet
       // layer is configured with the rates, and each variant with its own ledger version's parameters made from them.
       const Wallet = CustomForkingDustWallet(
+        { networkId, forks: { v9, v10 }, chainVersionProbe: chainAt(v10), dustParameters: rates },
         {
-          networkId,
-          forks: { v9, v10: ProtocolVersion.V10NativeForkVersion },
-          chainVersionProbe: chainAt(v9),
-          dustParameters: rates,
-        },
-        {
-          builder: new V1Builder().withDefaults(),
-          configuration: { ...configuredWith(chainAt(v9)), dustParameters: asV8DustParameters(rates) },
-        },
-        {
-          builder: new V2Builder()
-            .withDefaults()
-            .withMigration(() => Migration.makeCrossLedgerMigration({ dustParameters: asV9DustParameters(rates) })),
-          configuration: { ...configuredWith(chainAt(v9)), dustParameters: asV9DustParameters(rates) },
+          v1: {
+            builder: new V1Builder().withDefaults(),
+            configuration: { ...configuredWith(chainAt(v10)), dustParameters: asV8DustParameters(rates) },
+          },
+          v2: {
+            builder: new V2Builder()
+              .withDefaults()
+              .withMigration(() => Migration.makeCrossLedgerMigration({ dustParameters: asV9DustParameters(rates) })),
+            configuration: { ...configuredWith(chainAt(v10)), dustParameters: asV9DustParameters(rates) },
+          },
+          v3: {
+            builder: new V3Builder().withDefaults().withMigration(() => V3Migration.makeCrossLedgerMigration()),
+            configuration: { ...configuredWith(chainAt(v10)), dustParameters: asV10DustParameters(rates) },
+          },
         },
       );
 
-      expect(await startingRates(await starts[start](Wallet), v2RatesIn)).toEqual(rates);
+      expect(await startingRates(await starts[start](Wallet), v3RatesIn)).toEqual(rates);
     });
 
     it('values the wallet against the rates it names, over the configured ones', async () => {

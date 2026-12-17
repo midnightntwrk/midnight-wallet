@@ -30,6 +30,7 @@
 
 import { DustSecretKey as V8SecretKey, LedgerParameters as V8LedgerParameters } from '@midnightntwrk/ledger-v8';
 import { DustSecretKey as V9SecretKey } from '@midnightntwrk/ledger-v9';
+import { DustSecretKey as V10SecretKey } from '@midnightntwrk/ledger-v10';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
 import { Deferred, Duration, Effect, Option, Queue, Ref, Schedule, type Scope, Stream, pipe } from 'effect';
@@ -203,7 +204,11 @@ describe('a dust wallet restoring a snapshot through the class it was started fr
       const restored = wallet.walletClass.restore(snapshot);
       yield* Effect.addFinalizer(() => Effect.promise(() => restored.stop()));
       yield* Effect.promise(() =>
-        restored.start({ v8: V8SecretKey.fromSeed(dustSeed()), v9: V9SecretKey.fromSeed(dustSeed()) }),
+        restored.start({
+          v8: V8SecretKey.fromSeed(dustSeed()),
+          v9: V9SecretKey.fromSeed(dustSeed()),
+          v10: V10SecretKey.fromSeed(dustSeed()),
+        }),
       );
 
       yield* pipe(
