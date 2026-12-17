@@ -52,11 +52,12 @@ import {
 } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
 import { TransactionOps as V1UnshieldedTransactionOps } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
 import { TransactionOps as V2UnshieldedTransactionOps } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v2';
+import { TransactionOps as V3UnshieldedTransactionOps } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v3';
 import { DustSectionSchema, mergeDustSections } from '@midnightntwrk/wallet-sdk-dust-wallet';
 import { Clock } from '@midnightntwrk/wallet-sdk-utilities';
 import { FetchTermsAndConditions as FetchTermsAndConditionsQuery } from '@midnightntwrk/wallet-sdk-indexer-client';
 import { QueryRunner } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
-import { Array as Arr, Cause, DateTime, Effect, Either, HashMap, Option, pipe, Ref, Schema } from 'effect';
+import { Array as Arr, Cause, DateTime, Effect, Either, HashMap, Match, Option, pipe, Ref, Schema } from 'effect';
 import {
   type AnyTx,
   type FinalizedTx,
@@ -476,6 +477,17 @@ const v9Authoring: EpochAuthoring = {
   },
 };
 
+const v10Authoring: EpochAuthoring = {
+  sampleSigningKey: () => ledgerV10.sampleSigningKey(),
+  signatureVerifyingKey: (signingKey: never) => ledgerV10.signatureVerifyingKey(signingKey),
+  signData: (signingKey: never, data: Uint8Array) => ledgerV10.signData(signingKey, data),
+  deserializers: {
+    Unproven: (bytes) => ledgerV10.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', bytes),
+    Unbound: (bytes) => ledgerV10.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes),
+    Finalized: (bytes) => ledgerV10.Transaction.deserialize('signature', 'proof', 'binding', bytes),
+  },
+};
+
 const v8Authoring: EpochAuthoring = {
   sampleSigningKey: () => ledgerV8.sampleSigningKey(),
   signatureVerifyingKey: (signingKey: never) =>
@@ -486,6 +498,23 @@ const v8Authoring: EpochAuthoring = {
     Unbound: (bytes) => ledgerV8.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes),
     Finalized: (bytes) => ledgerV8.Transaction.deserialize('signature', 'proof', 'binding', bytes),
   },
+};
+
+/** The ledger version that reads a protocol version on a chain, by its key in a {@link ProtocolVersion.ForkSchedule}. */
+type LedgerKey = 'v8' | 'v9' | 'v10';
+
+/**
+ * Which ledger version reads `version` under `forks`: the same split {@link ProtocolVersion.epochIn} makes, so a choice
+ * made by ledger version and one made by epoch cannot disagree.
+ */
+const ledgerAt = (version: ProtocolVersion.ProtocolVersion, forks: ProtocolVersion.ForkSchedule): LedgerKey =>
+  version >= forks.v10 ? 'v10' : version >= forks.v9 ? 'v9' : 'v8';
+
+/** The ledger primitives of each ledger version, by its key. */
+const authoringByLedger: Readonly<Record<LedgerKey, EpochAuthoring>> = {
+  v8: v8Authoring,
+  v9: v9Authoring,
+  v10: v10Authoring,
 };
 
 type TokenKind = 'dust' | 'shielded' | 'unshielded';
@@ -741,17 +770,20 @@ const walletKinds = ['shielded', 'unshielded', 'dust'] as const satisfies readon
  * @remarks
  *   Derived entirely from the version each wallet has reported and where the boundary lies — the same two facts every
  *   other version-routing decision in the SDK is made from, so this reading cannot disagree with them.
+ * @example
+ *   const phase = protocolPhaseOf(state.protocolVersion, configuration.forks);
+ *
  * @param versions The version each wallet has reached.
- * @param forkVersion The version at which the chain hands over to the next ledger version.
+ * @param forks Where the chain hands over to each ledger version.
  * @returns The reading. See {@link ProtocolPhase}.
  */
 export const protocolPhaseOf = (
   versions: WalletProtocolVersions,
-  forkVersion: ProtocolVersion.ProtocolVersion,
+  forks: ProtocolVersion.ForkSchedule,
 ): ProtocolPhase => {
   const reported = walletKinds.map((kind) => [kind, versions[kind]] as const);
   const from = lowestProtocolVersion(versions);
-  const epoch = ProtocolVersion.epochOf(from, forkVersion);
+  const epoch = ProtocolVersion.epochIn(from, forks);
   const crossed = reported.filter(([, version]) => !ProtocolVersion.withinRange(version, epoch));
 
   if (crossed.length === 0) return { _tag: 'Settled', version: from };
@@ -940,7 +972,7 @@ export class FacadeState {
    *   nothing about whether the difference matters. See {@link ProtocolPhase}.
    */
   public get protocol(): ProtocolPhase {
-    return protocolPhaseOf(this.protocolVersion, this.#forkVersion);
+    return protocolPhaseOf(this.protocolVersion, this.#forks);
   }
 
   public get isSynced(): boolean {
@@ -951,21 +983,25 @@ export class FacadeState {
     );
   }
 
-  /** Where the chain hands over from one ledger version to the next, which is what {@link protocol} is read against. */
-  readonly #forkVersion: ProtocolVersion.ProtocolVersion;
+  /** Where the chain hands over to each ledger version, which is what {@link protocol} is read against. */
+  readonly #forks: ProtocolVersion.ForkSchedule;
 
   constructor(
     shielded: ShieldedWalletState,
     unshielded: UnshieldedWalletState,
     dust: DustWalletState,
     lifecycle: Lifecycle.TransactionLifecycle<LifecycleTx>,
-    forkVersion: ProtocolVersion.ProtocolVersion = ProtocolVersion.MinSupportedVersion,
+    // A chain on one ledger version from its genesis: every version is in one epoch, so no crossing is ever reported.
+    forks: ProtocolVersion.ForkSchedule = {
+      v9: ProtocolVersion.MinSupportedVersion,
+      v10: ProtocolVersion.MinSupportedVersion,
+    },
   ) {
     this.shielded = shielded;
     this.unshielded = unshielded;
     this.dust = dust;
     this.lifecycle = lifecycleEntriesOf(lifecycle);
-    this.#forkVersion = forkVersion;
+    this.#forks = forks;
   }
 }
 
@@ -1579,12 +1615,12 @@ export class WalletFacade {
     return Option.getOrElse(this.#observedProtocolVersion.getValue(), () => ProtocolVersion.MinSupportedVersion);
   }
 
-  /** The range of protocol versions on the same side of the boundary as a given one. */
+  /** The range of protocol versions read by the same ledger version as a given one. */
   private epochOf(version: ProtocolVersion.ProtocolVersion): ProtocolVersion.ProtocolVersion.Range {
-    return ProtocolVersion.epochOf(version, this.#forks.v9);
+    return ProtocolVersion.epochIn(version, this.#forks);
   }
 
-  /** The range of protocol versions on the facade's current side of the boundary. */
+  /** The range of protocol versions in the facade's current epoch. */
   private currentEpoch(): ProtocolVersion.ProtocolVersion.Range {
     return this.epochOf(this.currentVersion());
   }
@@ -1631,9 +1667,9 @@ export class WalletFacade {
     return WalletTransaction.adopt(stage, transaction, protocolVersion);
   }
 
-  /** The ledger primitives the facade signs with on its current side of the boundary. */
+  /** The ledger primitives the facade signs with in its current epoch. */
   private authoring(): EpochAuthoring {
-    return this.currentVersion() < this.#forks.v9 ? v8Authoring : v9Authoring;
+    return authoringByLedger[ledgerAt(this.currentVersion(), this.#forks)];
   }
 
   /**
@@ -1709,29 +1745,45 @@ export class WalletFacade {
    * The ids of this wallet's own coins that `handle` spends, read with the ledger version that built it.
    *
    * @remarks
-   *   The identity is this wallet's in ledger-v9's shape; a transaction built below the boundary is read with ledger-v8,
-   *   whose verifying key is the bare bytes of the one scheme it has, so the key is narrowed to match. Only a schnorr
-   *   identity ever has a ledger-v8 transaction to read, because the wallet refuses to start that variant with any
-   *   other, so the narrowing cannot fail here and a failure is reported as the defect it would be.
+   *   The identity is this wallet's in the SDK's signature shape, which ledger-v9 and ledger-v10 share; a transaction
+   *   built below `forks.v9` is read with ledger-v8, whose verifying key is the bare bytes of the one scheme it has, so
+   *   the key is narrowed to match. Only a schnorr identity ever has a ledger-v8 transaction to read, because the
+   *   wallet refuses to start that variant with any other, so the narrowing cannot fail here and a failure is reported
+   *   as the defect it would be.
    * @param handle The transaction to read.
    * @param verifyingKey This wallet's verifying key, in the SDK's signature shape, as its state reports it.
    * @returns Every coin of this wallet's the transaction spends, each `intentHash#outputNo`.
    */
   #ownInputIds(handle: AnyTx, verifyingKey: Signatures.Signing.SignatureVerifyingKey): readonly string[] {
-    const ownInputs =
-      handle.protocolVersion < this.#forks.v9
-        ? V1UnshieldedTransactionOps.extractOwnInputs(
-            this.#carried<ledgerV8.Transaction<ledgerV8.SignatureEnabled, ledgerV8.Proofish, ledgerV8.Bindingish>>(
-              handle,
-            ),
-            Either.getOrThrowWith(Signatures.lowerSignatureVerifyingKey(verifyingKey), (error) => error),
-          )
-        : V2UnshieldedTransactionOps.extractOwnInputs(
-            this.#carried<ledgerV9.Transaction<ledgerV9.SignatureEnabled, ledgerV9.Proofish, ledgerV9.Bindingish>>(
-              handle,
-            ),
-            verifyingKey,
-          );
+    const ownInputs: readonly { intentHash: string; outputNo: number }[] = Match.value(
+      ledgerAt(handle.protocolVersion, this.#forks),
+    ).pipe(
+      Match.when('v10', () =>
+        V3UnshieldedTransactionOps.extractOwnInputs(
+          this.#carried<ledgerV10.Transaction<ledgerV10.SignatureEnabled, ledgerV10.Proofish, ledgerV10.Bindingish>>(
+            handle,
+          ),
+          verifyingKey,
+        ),
+      ),
+      Match.when('v9', () =>
+        V2UnshieldedTransactionOps.extractOwnInputs(
+          this.#carried<ledgerV9.Transaction<ledgerV9.SignatureEnabled, ledgerV9.Proofish, ledgerV9.Bindingish>>(
+            handle,
+          ),
+          verifyingKey,
+        ),
+      ),
+      Match.when('v8', () =>
+        V1UnshieldedTransactionOps.extractOwnInputs(
+          this.#carried<ledgerV8.Transaction<ledgerV8.SignatureEnabled, ledgerV8.Proofish, ledgerV8.Bindingish>>(
+            handle,
+          ),
+          Either.getOrThrowWith(Signatures.lowerSignatureVerifyingKey(verifyingKey), (error) => error),
+        ),
+      ),
+      Match.exhaustive,
+    );
 
     return coinIdsOf(ownInputs);
   }
@@ -1926,10 +1978,7 @@ export class WalletFacade {
     // which is then refused rather than checked against. The transaction is read at its own epoch for the same reason.
     return this.validationService.validateTx(
       Either.getOrThrowWith(
-        WalletTransaction.unwrapWithin<AnyVersionValidatableTransaction>(
-          tx,
-          ProtocolVersion.epochOf(tx.protocolVersion, this.#forks.v9),
-        ),
+        WalletTransaction.unwrapWithin<AnyVersionValidatableTransaction>(tx, this.epochOf(tx.protocolVersion)),
         (error: WalletTransactionUnwrapError) => error,
       ),
       tx.protocolVersion,
@@ -2063,7 +2112,7 @@ export class WalletFacade {
     ]).pipe(
       map(
         ([shieldedState, unshieldedState, dustState, lifecycle]) =>
-          new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forks.v9),
+          new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forks),
       ),
     );
   }
@@ -2076,7 +2125,7 @@ export class WalletFacade {
       firstValueFrom(this.transactionLifecycleService.state()),
     ]);
 
-    return new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forks.v9);
+    return new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forks);
   }
 
   /**

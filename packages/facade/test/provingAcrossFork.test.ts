@@ -238,9 +238,10 @@ describe('a transaction proved while the wallets move', () => {
       '@midnightntwrk/wallet-sdk-abstractions/WalletTransaction/ProtocolVersionMismatchError',
     );
     expect((failure as ProtocolVersionMismatchError).authoredFor).toBe(v8Version);
+    // The ledger-v9 epoch the wallets are now in, which ends where ledger-v10 begins.
     expect((failure as ProtocolVersionMismatchError).accepted).toStrictEqual([
       forkVersion,
-      ProtocolVersion.MaxSupportedVersion,
+      ProtocolVersion.V10NativeForkVersion,
     ]);
   });
 
