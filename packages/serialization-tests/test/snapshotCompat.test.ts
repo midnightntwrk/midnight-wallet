@@ -12,10 +12,13 @@
 // limitations under the License.
 import { Serialization as DustV1Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v1';
 import { Serialization as DustV2Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v2';
+import { Serialization as DustV3Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v3';
 import { Serialization as ShieldedV1Serialization } from '@midnightntwrk/wallet-sdk-shielded/v1';
 import { Serialization as ShieldedV2Serialization } from '@midnightntwrk/wallet-sdk-shielded/v2';
+import { Serialization as ShieldedV3Serialization } from '@midnightntwrk/wallet-sdk-shielded/v3';
 import { Serialization as UnshieldedV1Serialization } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
 import { Serialization as UnshieldedV2Serialization } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v2';
+import { Serialization as UnshieldedV3Serialization } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v3';
 import { Either } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { fixturesFor, isHandedTo, type Fixture, type Writer } from './fixtures.js';
@@ -32,10 +35,10 @@ const restore = <T>(fixture: Fixture, deserialize: (serialized: string) => Eithe
 /**
  * One variant's reader and writer for a surface, closed over its own wallet type.
  *
- * Both variants read every frozen snapshot. The wallet layer routes a snapshot to the variant that owns its
- * `protocolVersion`, so in a build that registers both, these all land on V1 — but a build that registers only the V2
- * variant has only V2 to open them with. Each reader is therefore held to the same content assertions, and the helper
- * exists so that the two, whose wallet types differ, can sit in one list.
+ * Every variant reads every frozen snapshot. The wallet layer routes a snapshot to the variant that owns its
+ * `protocolVersion`, so in a build that registers all of them, these all land on V1 — but a build that registers only
+ * the V2 or only the V3 variant has only that one to open them with. Each reader is therefore held to the same content
+ * assertions, and the helper exists so that the readers, whose wallet types differ, can sit in one list.
  */
 const readerOf = <TWallet>(
   reader: string,
@@ -68,6 +71,7 @@ const expectRecorded = (fixture: Fixture, key: string, actual: () => unknown): v
 
 const shieldedV1 = ShieldedV1Serialization.makeDefaultV1SerializationCapability();
 const shieldedV2 = ShieldedV2Serialization.makeDefaultV2SerializationCapability();
+const shieldedV3 = ShieldedV3Serialization.makeDefaultV3SerializationCapability();
 const shieldedReaders = [
   readerOf(
     'V1',
@@ -80,6 +84,12 @@ const shieldedReaders = [
     'v2',
     (s) => shieldedV2.deserialize(null, s),
     (w) => shieldedV2.serialize(w),
+  ),
+  readerOf(
+    'V3',
+    'v3',
+    (s) => shieldedV3.deserialize(null, s),
+    (w) => shieldedV3.serialize(w),
   ),
 ];
 
@@ -116,6 +126,7 @@ describe.each(shieldedReaders)('shielded snapshots written by published releases
 
 const unshieldedV1 = UnshieldedV1Serialization.makeDefaultV1SerializationCapability();
 const unshieldedV2 = UnshieldedV2Serialization.makeDefaultV2SerializationCapability();
+const unshieldedV3 = UnshieldedV3Serialization.makeDefaultV3SerializationCapability();
 const unshieldedReaders = [
   readerOf(
     'V1',
@@ -128,6 +139,12 @@ const unshieldedReaders = [
     'v2',
     (s) => unshieldedV2.deserialize(s),
     (w) => unshieldedV2.serialize(w),
+  ),
+  readerOf(
+    'V3',
+    'v3',
+    (s) => unshieldedV3.deserialize(s),
+    (w) => unshieldedV3.serialize(w),
   ),
 ];
 
@@ -162,6 +179,7 @@ describe.each(unshieldedReaders)('unshielded snapshots written by published rele
 
 const dustV1 = DustV1Serialization.makeDefaultV1SerializationCapability();
 const dustV2 = DustV2Serialization.makeDefaultV2SerializationCapability();
+const dustV3 = DustV3Serialization.makeDefaultV3SerializationCapability();
 const dustReaders = [
   readerOf(
     'V1',
@@ -174,6 +192,12 @@ const dustReaders = [
     'v2',
     (s) => dustV2.deserialize(null, s),
     (w) => dustV2.serialize(w),
+  ),
+  readerOf(
+    'V3',
+    'v3',
+    (s) => dustV3.deserialize(null, s),
+    (w) => dustV3.serialize(w),
   ),
 ];
 
@@ -190,6 +214,7 @@ const backingNightOf = <TUtxo>(state: {
 const backingNightBy: Record<string, (fixture: Fixture) => readonly string[]> = {
   V1: (fixture) => backingNightOf(restore(fixture, (s) => dustV1.deserialize(null, s)).state),
   V2: (fixture) => backingNightOf(restore(fixture, (s) => dustV2.deserialize(null, s)).state),
+  V3: (fixture) => backingNightOf(restore(fixture, (s) => dustV3.deserialize(null, s)).state),
 };
 
 describe.each(dustReaders)('dust snapshots written by published releases, read by $reader', (reader) => {
