@@ -14,22 +14,29 @@
  */
 
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion, WalletTransaction } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Lifecycle, TransactionTraits } from '@midnightntwrk/wallet-sdk-capabilities/transactionLifecycle';
 import { DateTime, Either, Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { type LifecycleEntry, lifecycleEntriesOf } from '../src/index.js';
-import { erasedOf, type LifecycleTx, lifecycleTransactionTraits, lifecycleTxOf } from '../src/transaction.js';
+import {
+  erasedOf,
+  type LifecycleTx,
+  lifecycleTransactionTraits,
+  lifecycleTxOf,
+  mergedLifecycleTxs,
+} from '../src/transaction.js';
 
-const FORK = ProtocolVersion.V9NativeForkVersion;
+const FORKS = ProtocolVersion.NativeForkSchedule;
 const NETWORK_ID = NetworkId.NetworkId.Undeployed;
 const TTL = new Date('2030-01-01T01:00:00.000Z');
 const CREATED_AT = DateTime.unsafeMake('2030-01-01T00:00:00.000Z');
 
-const traits = lifecycleTransactionTraits(FORK);
+const traits = lifecycleTransactionTraits(FORKS);
 
-/** The parts of a ledger transaction this file reads, the same on both ledgers. */
+/** The parts of a ledger transaction this file reads, the same on every ledger. */
 type Balanced = {
   identifiers(): string[];
   serialize(): Uint8Array;
@@ -75,6 +82,25 @@ const v9Balanced = (spentFrom: string): ledgerV9.UnprovenTransaction => {
   return ledgerV9.Transaction.fromParts(NETWORK_ID, undefined, undefined, intent);
 };
 
+/** The same transaction, built on ledger-v10. */
+const v10Balanced = (spentFrom: string): ledgerV10.UnprovenTransaction => {
+  const intent = ledgerV10.Intent.new(TTL);
+  intent.fallibleUnshieldedOffer = ledgerV10.UnshieldedOffer.new(
+    [
+      {
+        value: 1n,
+        owner: ledgerV10.signatureVerifyingKey(ledgerV10.sampleSigningKey()),
+        type: ledgerV10.nativeToken().raw,
+        intentHash: spentFrom,
+        outputNo: 0,
+      },
+    ],
+    [{ value: 1n, owner: ledgerV10.sampleUserAddress(), type: ledgerV10.nativeToken().raw }],
+    [],
+  );
+  return ledgerV10.Transaction.fromParts(NETWORK_ID, undefined, undefined, intent);
+};
+
 const LEDGERS = [
   {
     ledger: 'ledger-v8',
@@ -85,10 +111,17 @@ const LEDGERS = [
   },
   {
     ledger: 'ledger-v9',
-    version: ProtocolVersion.ProtocolVersion(FORK + 1n),
-    epochStart: FORK,
+    version: ProtocolVersion.ProtocolVersion(FORKS.v9 + 1n),
+    epochStart: FORKS.v9,
     spentFrom: ledgerV9.sampleIntentHash(),
     build: (spentFrom: string): Balanced => v9Balanced(spentFrom),
+  },
+  {
+    ledger: 'ledger-v10',
+    version: ProtocolVersion.ProtocolVersion(FORKS.v10 + 1n),
+    epochStart: FORKS.v10,
+    spentFrom: ledgerV10.sampleIntentHash(),
+    build: (spentFrom: string): Balanced => v10Balanced(spentFrom),
   },
 ] as const;
 
@@ -104,7 +137,7 @@ describe.each(LEDGERS)(
     const handle = WalletTransaction.adopt('Unproven', balanced, version);
 
     it('should hold a balanced transaction with its proofs erased, stamped with the version it was built for', () => {
-      const held = erasedOf(handle, FORK);
+      const held = erasedOf(handle, FORKS);
 
       expect(held.protocolVersion).toBe(version);
       expect(held.form).toBe('Erased');
@@ -113,7 +146,7 @@ describe.each(LEDGERS)(
 
     it('should read the identifiers, intent hashes, inputs and TTL off the erased form that the balanced one carries', () => {
       const trait = traitFor(version);
-      const held = erasedOf(handle, FORK);
+      const held = erasedOf(handle, FORKS);
 
       expect(trait.ids(held)).toStrictEqual(balanced.identifiers());
       expect(trait.firstId(held)).toBe(balanced.identifiers()[0]);
@@ -128,16 +161,16 @@ describe.each(LEDGERS)(
     // the record held is stored beside the bytes and wins over what the bytes would suggest.
     it('should name the form it holds, and read erased bytes stored as finalized back as finalized', () => {
       const trait = traitFor(version);
-      const finalizedWithoutProofs = { ...erasedOf(handle, FORK), form: 'Finalized' as const };
+      const finalizedWithoutProofs = { ...erasedOf(handle, FORKS), form: 'Finalized' as const };
 
-      expect(trait.formOf?.(erasedOf(handle, FORK))).toBe('Erased');
+      expect(trait.formOf?.(erasedOf(handle, FORKS))).toBe('Erased');
       expect(trait.formOf?.(finalizedWithoutProofs)).toBe('Finalized');
       expect(trait.deserialize(trait.serialize(finalizedWithoutProofs), 'Finalized').form).toBe('Finalized');
     });
 
     it('should read back the erased bytes it wrote, stamped with the first version of their epoch', () => {
       const trait = traitFor(version);
-      const written = trait.serialize(erasedOf(handle, FORK));
+      const written = trait.serialize(erasedOf(handle, FORKS));
 
       const read = Either.try(() => trait.deserialize(written));
 
@@ -154,7 +187,7 @@ describe.each(LEDGERS)(
       const erased = balanced.eraseProofs();
       const finalized = WalletTransaction.adopt('Finalized', erased, version);
 
-      const held = lifecycleTxOf(finalized, FORK);
+      const held = lifecycleTxOf(finalized, FORKS);
 
       expect(held.protocolVersion).toBe(version);
       expect(held.transaction).toBe(erased);
@@ -164,8 +197,8 @@ describe.each(LEDGERS)(
     // The store an application keeps and hands back is written and read with these traits, so the records the facade
     // makes must come back from it as the entries they were.
     it('should read back a stored store of the records the facade makes, as the entries they were', () => {
-      const balancedTx = erasedOf(handle, FORK);
-      const finalizedTx = lifecycleTxOf(WalletTransaction.adopt('Finalized', balanced.eraseProofs(), version), FORK);
+      const balancedTx = erasedOf(handle, FORKS);
+      const finalizedTx = lifecycleTxOf(WalletTransaction.adopt('Finalized', balanced.eraseProofs(), version), FORKS);
       const recordOf = (
         held: LifecycleTx,
         state: Lifecycle.LifecycleState,
@@ -211,13 +244,68 @@ describe.each(LEDGERS)(
   },
 );
 
-describe('The lifecycle traits on either side of the fork', () => {
-  const [v8, v9] = LEDGERS;
-  const heldV8: LifecycleTx = erasedOf(WalletTransaction.adopt('Unproven', v8.build(v8.spentFrom), v8.version), FORK);
-  const heldV9: LifecycleTx = erasedOf(WalletTransaction.adopt('Unproven', v9.build(v9.spentFrom), v9.version), FORK);
+describe('The lifecycle traits of every epoch', () => {
+  it('should each recognise only its own ledger’s transaction, so none reads bytes another ledger wrote', () => {
+    const held = LEDGERS.map(({ version, spentFrom, build }) =>
+      erasedOf(WalletTransaction.adopt('Unproven', build(spentFrom), version), FORKS),
+    );
 
-  it('should each recognise only its own ledger’s transaction, so neither reads bytes the other ledger wrote', () => {
-    expect([traitFor(v8.version).isTx(heldV8), traitFor(v8.version).isTx(heldV9)]).toStrictEqual([true, false]);
-    expect([traitFor(v9.version).isTx(heldV9), traitFor(v9.version).isTx(heldV8)]).toStrictEqual([true, false]);
+    expect(LEDGERS.map(({ version }) => held.map((tx) => traitFor(version).isTx(tx)))).toStrictEqual([
+      [true, false, false],
+      [false, true, false],
+      [false, false, true],
+    ]);
+  });
+
+  it('should refuse to hold a handle whose transaction is not of the ledger its stamp names', () => {
+    const v9Bytes = WalletTransaction.adopt('Unproven', v9Balanced(ledgerV9.sampleIntentHash()), LEDGERS[2].version);
+
+    expect(() => erasedOf(v9Bytes, FORKS)).toThrow(
+      `A transaction stamped ${LEDGERS[2].version} does not belong to that version's ledger.`,
+    );
+  });
+});
+
+describe('The lifecycle traits of a schedule whose forks.v9 is the minimum supported version', () => {
+  // A chain on ledger-v9 from genesis: there is no ledger-v8 epoch at all, and ledger-v9 answers from the minimum.
+  const fromGenesis: ProtocolVersion.ForkSchedule = { v9: ProtocolVersion.MinSupportedVersion, v10: FORKS.v10 };
+  const traitAt = (version: ProtocolVersion.ProtocolVersion) =>
+    Option.getOrThrow(TransactionTraits.traitForVersion(lifecycleTransactionTraits(fromGenesis), Option.some(version)));
+  const [v8, v9, v10] = LEDGERS;
+  const heldAt = (ledger: (typeof LEDGERS)[number], version: ProtocolVersion.ProtocolVersion) =>
+    erasedOf(WalletTransaction.adopt('Unproven', ledger.build(ledger.spentFrom), version), fromGenesis);
+
+  it('should read ledger-v9 from the minimum, and ledger-v10 from forks.v10', () => {
+    expect(traitAt(ProtocolVersion.MinSupportedVersion).isTx(heldAt(v9, ProtocolVersion.MinSupportedVersion))).toBe(
+      true,
+    );
+    expect(traitAt(fromGenesis.v10).isTx(heldAt(v10, fromGenesis.v10))).toBe(true);
+    expect(() => heldAt(v8, ProtocolVersion.MinSupportedVersion)).toThrow(
+      `A transaction stamped ${ProtocolVersion.MinSupportedVersion} does not belong to that version's ledger.`,
+    );
+  });
+});
+
+describe('The transaction a recipe’s parts make once merged', () => {
+  const [, v9, v10] = LEDGERS;
+  const heldOf = (ledger: (typeof LEDGERS)[number], spentFrom: string) =>
+    erasedOf(WalletTransaction.adopt('Unproven', ledger.build(spentFrom), ledger.version), FORKS);
+
+  it('should merge ledger-v10 parts into one ledger-v10 transaction, stamped as its first part', () => {
+    const intentFree = erasedOf(
+      WalletTransaction.adopt('Unproven', ledgerV10.Transaction.fromParts(NETWORK_ID), v10.version),
+      FORKS,
+    );
+
+    const merged = mergedLifecycleTxs([heldOf(v10, ledgerV10.sampleIntentHash()), intentFree]);
+
+    expect(merged.protocolVersion).toBe(v10.version);
+    expect(merged.transaction).toBeInstanceOf(ledgerV10.Transaction);
+  });
+
+  it('should refuse to merge a ledger-v9 part with a ledger-v10 one', () => {
+    expect(() =>
+      mergedLifecycleTxs([heldOf(v9, ledgerV9.sampleIntentHash()), heldOf(v10, ledgerV10.sampleIntentHash())]),
+    ).toThrow('The parts of one recipe were built for different ledgers.');
   });
 });
