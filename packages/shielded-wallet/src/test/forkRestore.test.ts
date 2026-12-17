@@ -33,6 +33,7 @@
  *   restored is what this package actually produces rather than a fixture that could drift from it.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId, type ProtocolState, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -316,6 +317,7 @@ describe('a shielded wallet restoring a snapshot through the class it was starte
         restored.start({
           v8: ledgerV8.ZswapSecretKeys.fromSeed(seed),
           v9: ledgerV9.ZswapSecretKeys.fromSeed(seed),
+          v10: ledgerV10.ZswapSecretKeys.fromSeed(seed),
         }),
       );
 
