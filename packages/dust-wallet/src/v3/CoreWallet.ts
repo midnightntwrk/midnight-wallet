@@ -146,8 +146,8 @@ export const CoreWallet = {
    *
    * @remarks
    *   Everything the previous wallet held: the v10 fork keeps dust state in place, so the local state arrives already
-   *   read into this ledger version (see the cross-ledger migration), with the position and the coins in flight beside
-   *   it.
+   *   read into this ledger version (see the cross-ledger migration), with the position beside it. Nothing is pending:
+   *   the crossing released every coin a ledger-v9 transaction had booked, since none of them can land.
    */
   fromPreviousVersion(previous: {
     readonly state: DustLocalState;
@@ -156,13 +156,12 @@ export const CoreWallet = {
     readonly protocolVersion: bigint;
     readonly progress: SyncProgress.SyncProgressData;
     readonly syncKind: SyncKind;
-    readonly pendingDust: ReadonlyArray<PendingDust>;
   }): CoreWallet {
     return {
       state: previous.state,
       publicKey: previous.publicKey,
       networkId: previous.networkId,
-      pendingDust: [...previous.pendingDust],
+      pendingDust: [],
       // The position crosses; being connected does not, because no sync is running behind this state yet.
       progress: SyncProgress.createSyncProgress({ ...previous.progress, isConnected: false }),
       syncKind: previous.syncKind,

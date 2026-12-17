@@ -107,7 +107,7 @@ export type PreviousLedgerWallet = Readonly<{
   progress: SyncProgress.SyncProgressData;
   /** Which synchronization moved `progress`, and so how the position it hands over is read. */
   syncKind: SyncKind;
-  /** The coins transactions still in flight had spent, as the previous wallet held them. */
+  /** The coins transactions still in flight had spent, as the previous wallet held them: the crossing releases them. */
   pendingDust: ReadonlyArray<PendingDust>;
   /** The dust the previous wallet owed its transaction history, when it owed any. */
   historyBacklog?: HistoryBacklog.HistoryBacklog<OwedHistoryChange>;
@@ -130,10 +130,13 @@ export type PreviousLedgerWallet = Readonly<{
  *   `LedgerOps.ledgerTry`, so a codec that has moved is a `LedgerError` here and never a throw, and the
  *   {@link StateMigration} seam can be given the ledger team's own translation instead.
  *
- *   **The coins booked for transactions still in flight cross too.** Those transactions belong to the ledger version the
- *   chain has left behind, so none of them can ever be included. The carried state releases each of their spends once
- *   its TTL passes, as it would for any transaction that never lands, and the sync that applies that release settles
- *   the matching entry of `pendingDust`; until then the coin is reported pending rather than available.
+ *   **The coins booked for transactions still in flight are released.** Those transactions belong to the ledger version
+ *   the chain has left behind, and ledger-v10 refuses their bytes, so none of them can ever be included. Each coin goes
+ *   back among the wallet's dust, unlocked, as a revert puts it back, and the new state crosses with nothing pending:
+ *   left booked, it would be locked for the rest of its grace period for a transaction that will never land. The
+ *   previous variant has applied every ledger-v9 event before handing over, so whatever is still booked is exactly
+ *   that; and should a released coin's spend somehow arrive afterwards, applying it removes the coin as it would any
+ *   other spent one.
  *
  *   Sync progress is **parked at the fork** rather than rewound: the indexer numbers ledger-v10 events onwards from
  *   whatever id it had reached when the fork happened, never from zero, so the inherited cursor is exactly where this
@@ -145,7 +148,12 @@ export type PreviousLedgerWallet = Readonly<{
 export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet> => ({
   migrate: (previousState) =>
     pipe(
-      LedgerOps.ledgerTry(() => DustLocalState.deserialize(previousState.state.serialize())),
+      LedgerOps.ledgerTry(() =>
+        previousState.pendingDust.reduce(
+          (state, { nullifier, coin }) => state.addUtxo(nullifier, coin),
+          DustLocalState.deserialize(previousState.state.serialize()),
+        ),
+      ),
       Either.map((state) =>
         // Snapshot fields neither variant declares cross with the wallet, so its first save on this side writes them.
         SnapshotFormat.withUnknownFields(
@@ -157,7 +165,6 @@ export const makeCrossLedgerMigration = (): StateMigration<PreviousLedgerWallet>
               protocolVersion: previousState.protocolVersion,
               progress: previousState.progress,
               syncKind: previousState.syncKind,
-              pendingDust: previousState.pendingDust,
             }),
             // Owed by the previous variant and not yet written: this variant's drainer writes it.
             previousState.historyBacklog ?? HistoryBacklog.empty<OwedHistoryChange>(),
