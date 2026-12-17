@@ -95,8 +95,7 @@ export declare namespace ProverClient {
      * @remarks
      *   A ledger-v10 preimage carries a header of its own, which ledger-v9 refuses to frame, so a client serving a
      *   ledger-v10 transaction is asked for this provider. An in-process prover offers the same provider as for the
-     *   other ledger versions, but it runs ZKIR v2 and v3 circuits only and has no ledger-v10 key material, so it does
-     *   not prove ledger-v10 transactions.
+     *   other ledger versions; what it proves for is decided by the key material it was created with.
      */
     asV10ProvingProvider(): ledgerV10.ProvingProvider;
   }
