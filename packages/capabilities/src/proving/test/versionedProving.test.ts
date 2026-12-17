@@ -55,6 +55,12 @@ const aFakeProvingProvider: ledgerV8.ProvingProvider = {
   prove: () => Promise.resolve(new Uint8Array(0)),
 };
 
+/** The same provider for ledger-v10, which also requires one that can be asked for key material, even if never asked. */
+const aFakeV10ProvingProvider: ledgerV10.ProvingProvider = {
+  ...aFakeProvingProvider,
+  lookupKey: () => Promise.resolve(undefined),
+};
+
 /** A ledger-v8 transaction with nothing in it that needs a proof. */
 const aV8Transaction = (): ledgerV8.UnprovenTransaction =>
   ledgerV8.Transaction.fromParts(
@@ -104,7 +110,7 @@ describe('Proving with ledger-v8', () => {
 
 describe('Proving with ledger-v10', () => {
   it("drives the transaction with ledger-v10, and hands back that ledger version's transaction", async () => {
-    const service = fromV10ProvingProvider(aFakeProvingProvider);
+    const service = fromV10ProvingProvider(aFakeV10ProvingProvider);
 
     const proven = await Effect.runPromise(service.prove(aV10Transaction()));
 
