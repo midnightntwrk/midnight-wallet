@@ -26,13 +26,15 @@ provides:
 ```typescript
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import { DustWallet } from '@midnightntwrk/wallet-sdk-dust-wallet';
 
-// One ledger version's dust key per side of the boundary, each derived from the dust seed by its own ledger version:
-// the wallet reads the chain with whichever side it is on, and keeps the other for the hand-over
+// One ledger version's dust key per epoch, each derived from the dust seed by its own ledger version: the wallet reads
+// the chain with the key of the epoch it is in, and keeps the others for the hand-overs
 const keys = {
   v8: ledgerV8.DustSecretKey.fromSeed(dustSeed),
   v9: ledgerV9.DustSecretKey.fromSeed(dustSeed),
+  v10: ledgerV10.DustSecretKey.fromSeed(dustSeed),
 };
 
 const dustWallet = await DustWallet(configuration).startWithKeys(keys);
@@ -59,8 +61,8 @@ the empty state a wallet crossing the boundary is handed. From there it syncs by
 - Fresh starts only: a restored wallet resumes from the cursor its snapshot carries.
 - Its dust is valued against the configured `dustParameters`, as a wallet crossing the boundary values it, and not
   against dust parameters passed to the start.
-- Best-effort: a chain still below `forks.v9`, one born on ledger-v9, or an indexer that cannot be searched leaves the
-  start as it is without the option.
+- Best-effort: a chain still below `forks.v9`, one born on ledger-v9, one with no dust event between `forks.v9` and
+  `forks.v10`, or an indexer that cannot be searched leaves the start as it is without the option.
 - Dust only. The shielded and unshielded wallets have to read ledger-v8 to find the coins they hold from it.
 - A `CustomForkingDustWallet` composition opts in by setting `dustTimelineStartProbe`, for example to
   `() => Effect.runPromise(SyncService.findDustTimelineStart(configuration, configuration.forks.v9))`, with
@@ -124,10 +126,12 @@ const signedTx = await dustWallet.addDustGenerationSignature(dustGenerationTx, s
 
 ## Exports
 
-- `DustWallet` - The wallet, running the V1 variant below `forks.v9` and the V2 variant from it
+- `DustWallet` - The wallet, running the V1 variant below `forks.v9`, the V2 variant from it, and the V3 variant from
+  `forks.v10`, which is handed the dust the wallet holds as it is, since the v10 fork keeps dust state
+- `CustomForkingDustWallet` - The same wallet over builders the caller chooses, keyed `v1`, `v2` and `v3`
 - `CustomDustWallet` - A wallet composed from one variant's builder
 - `DustWalletState` - Wallet state
-- `DustWalletTypes` - The data both variants speak, and the capability contracts they implement
+- `DustWalletTypes` - The data every variant speaks, and the capability contracts they implement
 - V3 (ledger-v10) variant internals via `@midnightntwrk/wallet-sdk-dust-wallet/v3`, V2 (ledger-v9) ones via
   `@midnightntwrk/wallet-sdk-dust-wallet/v2`, and V1 (ledger-v8) ones via `@midnightntwrk/wallet-sdk-dust-wallet/v1`:
   `CoreWallet`, `Keys`, `CoinsAndBalances`, `SyncService`, `Transacting`, and `Simulator`, that ledger version's

@@ -29,6 +29,13 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
 - `@midnightntwrk/wallet-sdk-unshielded-wallet`: adds the V3 variant on ledger-v10 (`/v3`), which `UnshieldedWallet` runs
   from `forks.v10`, handing over from V2 with every UTXO, its dust registration and the identity's signature scheme as
   they were. An ecdsa identity now asks the chain where to start too, so it starts on V3 on a chain past `forks.v10`.
+- `@midnightntwrk/wallet-sdk-dust-wallet`: adds the V3 variant on ledger-v10 (`/v3`), which `DustWallet` runs from
+  `forks.v10`, handing over from V2 with the dust it holds, its sync kind and its position as they were, since the v10
+  fork keeps dust state. Dust booked by ledger-v9 transactions still in flight is released at the crossing, since none
+  of them can land from `forks.v10`. Adds `asV10DustParameters`, and `dustVariantConfigurations` gives
+  the V3 variant's configuration as `v3`. A V2 or V3 variant now refuses a migrated position its sync cannot resume
+  from, as it refuses a restored one.
+- `@midnightntwrk/wallet-sdk-testkit`: `eventLessDustWallet` syncs from projections on the V3 variant too.
 - `@midnightntwrk/wallet-sdk-prover-client`: `asV10ProvingProvider()` frames proof server requests with ledger-v10, whose
   preimages ledger-v9 refuses. `WasmProver.makeV10KeyMaterialProvider()` reads ledger-v10's key material (circuit
   generation 11), and `WasmProver` proves its ZKIR v4 circuits in process.
@@ -45,3 +52,6 @@ sync updates, `{ v1, v2, v3 }`, rather than one type parameter per variant. `Shi
 `v10: ledgerV10.ZswapSecretKeys.fromSeed(seed)` to the keys a shielded wallet is started with.
 `CustomForkingUnshieldedWallet` takes its variants as the same record, and `ForkingUnshieldedWallet`,
 `ForkingUnshieldedWalletClass` and `ForkingUnshieldedVariants` take one record of sync updates.
+`CustomForkingDustWallet` takes its variants as the same record, and `ForkingDustWallet`, `ForkingDustWalletClass` and
+`ForkingDustVariants` take one record of sync updates. `DustKeysByEpoch` requires `v10`: add
+`v10: ledgerV10.DustSecretKey.fromSeed(dustSeed)` to the keys a dust wallet is started with.

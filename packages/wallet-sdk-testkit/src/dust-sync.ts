@@ -22,14 +22,19 @@ import {
 } from '@midnightntwrk/wallet-sdk-dust-wallet';
 import { V1Builder } from '@midnightntwrk/wallet-sdk-dust-wallet/v1';
 import { SyncService, V2Builder } from '@midnightntwrk/wallet-sdk-dust-wallet/v2';
+import {
+  Migration as V3Migration,
+  SyncService as V3SyncService,
+  V3Builder,
+} from '@midnightntwrk/wallet-sdk-dust-wallet/v3';
 
 /**
  * The factory shape {@link provideWallet} and the scenarios accept for the dust sub-wallet.
  *
  * Structural rather than `DustWalletClass`, so a single-variant composition is acceptable too — but note that
- * {@link eventLessDustWallet}, the projections factory this exists for, is **not** one: it is the shipped two-variant
- * wallet with the V2 variant's sync service swapped, which is what lets it build transactions as well as sync. On a
- * chain running ledger-v9 from its first block the V1 variant never applies, so it reaches the projections sync
+ * {@link eventLessDustWallet}, the projections factory this exists for, is **not** one: it is the shipped wallet with
+ * the V2 and V3 variants' sync services swapped, which is what lets it build transactions as well as sync. On a chain
+ * running ledger-v9 or later from its first block the V1 variant never applies, so it reaches the projections sync
  * immediately. A start resolving asynchronously is accepted because such a wallet may ask the chain where it is before
  * it picks a variant.
  */
@@ -45,42 +50,52 @@ export type DustWalletFactory = (config: DefaultDustConfiguration) => {
 /**
  * A dust sub-wallet that syncs from indexer projections instead of the event stream.
  *
- * The shipped `DustWallet` with one substitution, the V2 variant's sync service, and the same start: it takes its
- * probes from `dustWalletProbes`, as `DustWallet` does, so `skipLedgerV8DustHistory` works for it too. The V1 variant
- * keeps the event stream, because the projections sync is a ledger-v9 capability: it rests on `DustLocalState` members
- * no ledger-v8 has. On a chain that runs ledger-v9 from its first block the V1 variant never applies, so a wallet built
- * this way reaches the projections sync immediately.
+ * The shipped `DustWallet` with one substitution, the V2 and V3 variants' sync services, and the same start: it takes
+ * its probes from `dustWalletProbes`, as `DustWallet` does, so `skipLedgerV8DustHistory` works for it too. The V1
+ * variant keeps the event stream, because the projections sync is a capability from ledger-v9 on: it rests on
+ * `DustLocalState` members no ledger-v8 has. On a chain that runs ledger-v9 or later from its first block the V1
+ * variant never applies, so a wallet built this way reaches the projections sync immediately.
  *
  * The projections sync synchronizes in finite passes rather than over a live subscription, but background
  * synchronization re-runs those passes on an interval, so this factory can be used on its own and the usual state
  * waiters behave as they do for the event-based sync. Pair it with `manualSync` — see
  * {@link manualProjectionsDustSyncOptions} — only when a caller wants to decide when each pass happens.
  *
- * **Both variants are registered, so a wallet built this way transacts.** A single-variant composition would answer for
+ * **Every variant is registered, so a wallet built this way transacts.** A single-variant composition would answer for
  * the whole protocol timeline and therefore report the minimum supported version; because a facade acts at the lowest
- * version its three sub-wallets report, such a sub-wallet holds the facade below the ledger-v9 boundary and the facade
- * then refuses the shielded wallet's ledger-v9 transaction, the two sides of a boundary being unmergeable. Registering
- * both variants leaves the version to the chain, which is what lets the healthcheck scenarios pay fees and transfer
- * while syncing their Dust from projections.
+ * version its three sub-wallets report, such a sub-wallet holds the facade below `forks.v9` and the facade then refuses
+ * the shielded wallet's ledger-v9 transaction, transactions of two epochs being unmergeable. Registering every variant
+ * leaves the version to the chain, which is what lets the healthcheck scenarios pay fees and transfer while syncing
+ * their Dust from projections.
  */
 export const eventLessDustWallet: DustWalletFactory = (config) => {
-  const { v1, v2, migration } = dustVariantConfigurations(config);
+  const { v1, v2, v3, migration } = dustVariantConfigurations(config);
   return CustomForkingDustWallet(
     {
       ...config,
       // The probes `DustWallet` asks, so a fresh start begins where it would for the event-based wallet: on a chain past
-      // the boundary with `skipLedgerV8DustHistory`, where the dust timeline reaches it.
+      // `forks.v9` with `skipLedgerV8DustHistory`, where the dust timeline reaches it.
       ...dustWalletProbes(config),
     },
-    { builder: new V1Builder().withDefaults(), configuration: v1 },
     {
-      builder: new V2Builder()
-        .withDefaults()
-        .withSync(SyncService.makeEventLessSyncService, SyncService.makeEventLessSyncCapability)
-        // Restated because `withSync` drops it: the seed-to-key derivation a start from a seed needs.
-        .withStartAuxDefaults()
-        .withMigration(migration),
-      configuration: v2,
+      v1: { builder: new V1Builder().withDefaults(), configuration: v1 },
+      v2: {
+        builder: new V2Builder()
+          .withDefaults()
+          .withSync(SyncService.makeEventLessSyncService, SyncService.makeEventLessSyncCapability)
+          // Restated because `withSync` drops it: the seed-to-key derivation a start from a seed needs.
+          .withStartAuxDefaults()
+          .withMigration(migration),
+        configuration: v2,
+      },
+      v3: {
+        builder: new V3Builder()
+          .withDefaults()
+          .withSync(V3SyncService.makeEventLessSyncService, V3SyncService.makeEventLessSyncCapability)
+          .withStartAuxDefaults()
+          .withMigration(() => V3Migration.makeCrossLedgerMigration()),
+        configuration: v3,
+      },
     },
   );
 };
