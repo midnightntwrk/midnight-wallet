@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
@@ -19,6 +20,9 @@ import {
   WalletTransaction,
 } from '@midnightntwrk/wallet-sdk-abstractions';
 import * as Signatures from '@midnightntwrk/wallet-sdk-capabilities/signatures';
+import * as DustV3 from '@midnightntwrk/wallet-sdk-dust-wallet/v3';
+import * as ShieldedV3 from '@midnightntwrk/wallet-sdk-shielded/v3';
+import * as UnshieldedV3 from '@midnightntwrk/wallet-sdk-unshielded-wallet/v3';
 import { Either, Option, Schema } from 'effect';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -59,12 +63,24 @@ describe('the ledger subpaths an author builds transactions with', () => {
     expect(v9.Intent).toBe(ledgerV9.Intent);
   });
 
-  it('keeps the two apart, so an author knows which one they imported', () => {
-    expect(v8.Transaction).not.toBe(v9.Transaction);
+  it('offers ledger-v10 at ./ledger/v10', async () => {
+    // Imported here rather than at the top, so a missing subpath fails this case alone.
+    const v10 = await import('../ledger/v10.js');
+
+    expect(v10.Transaction).toBe(ledgerV10.Transaction);
+    expect(v10.Intent).toBe(ledgerV10.Intent);
   });
 
-  it('declares both subpaths in the package exports, so they resolve by name', () => {
-    expect(Object.keys(declaredExports)).toEqual(expect.arrayContaining(['./ledger/v8', './ledger/v9']));
+  it('keeps them apart, so an author knows which one they imported', async () => {
+    const v10 = await import('../ledger/v10.js');
+
+    expect(new Set([v8.Transaction, v9.Transaction, v10.Transaction]).size).toBe(3);
+  });
+
+  it('declares every ledger subpath in the package exports, so they resolve by name', () => {
+    expect(Object.keys(declaredExports)).toEqual(
+      expect.arrayContaining(['./ledger/v8', './ledger/v9', './ledger/v10']),
+    );
   });
 
   it('never lets a ledger version out through the root, whatever the subpaths offer', () => {
@@ -99,6 +115,26 @@ describe('the ledger subpaths an author builds transactions with', () => {
 
   it('promotes the signing error rather than restating it, so a caught error is the one the SDK threw', () => {
     expect(sdk.UnsupportedSignatureKindError).toBe(Signatures.UnsupportedSignatureKindError);
+  });
+});
+
+describe('the V3 variant subpaths a custom composition is built from', () => {
+  it('declares each wallet’s ./v3 in the package exports, beside its ./v1 and ./v2', () => {
+    expect(Object.keys(declaredExports)).toEqual(
+      expect.arrayContaining(['./shielded/v3', './unshielded/v3', './dust/v3']),
+    );
+  });
+
+  it('offers each wallet’s V3 variant as that wallet package does', async () => {
+    const [shielded, unshielded, dust] = await Promise.all([
+      import('../shielded/v3.js'),
+      import('../unshielded/v3.js'),
+      import('../dust/v3.js'),
+    ]);
+
+    expect(shielded.V3Builder).toBe(ShieldedV3.V3Builder);
+    expect(unshielded.V3Builder).toBe(UnshieldedV3.V3Builder);
+    expect(dust.V3Builder).toBe(DustV3.V3Builder);
   });
 });
 
