@@ -128,9 +128,10 @@ const signedTx = await dustWallet.addDustGenerationSignature(dustGenerationTx, s
 - `CustomDustWallet` - A wallet composed from one variant's builder
 - `DustWalletState` - Wallet state
 - `DustWalletTypes` - The data both variants speak, and the capability contracts they implement
-- V2 (ledger-v9) variant internals via `@midnightntwrk/wallet-sdk-dust-wallet/v2`, and V1 (ledger-v8) ones via
-  `@midnightntwrk/wallet-sdk-dust-wallet/v1`: `CoreWallet`, `Keys`, `CoinsAndBalances`, `SyncService`, `Transacting`,
-  and `Simulator`, that ledger version's simulator
+- V3 (ledger-v10) variant internals via `@midnightntwrk/wallet-sdk-dust-wallet/v3`, V2 (ledger-v9) ones via
+  `@midnightntwrk/wallet-sdk-dust-wallet/v2`, and V1 (ledger-v8) ones via `@midnightntwrk/wallet-sdk-dust-wallet/v1`:
+  `CoreWallet`, `Keys`, `CoinsAndBalances`, `SyncService`, `Transacting`, and `Simulator`, that ledger version's
+  simulator
 
 ## V2 Builder
 
@@ -144,15 +145,16 @@ import { V2Builder, RunningV2Variant } from '@midnightntwrk/wallet-sdk-dust-wall
 
 ## Sync: the V1 variant replays events, permanently
 
-The two variants do not offer the same synchronisation options, and this is not a temporary gap.
+The variants do not all offer the same synchronisation options, and this is not a temporary gap.
 
-`./v2` (ledger-v9) can sync either way: by replaying the indexer's dust ledger events, or through the projections-based
-**eventless fast sync** (`SyncService.makeEventLessSyncService` / `SyncService.makeEventLessSyncCapability`).
+`./v2` (ledger-v9) and `./v3` (ledger-v10) can sync either way: by replaying the indexer's dust ledger events, or
+through the projections-based **eventless fast sync** (`SyncService.makeEventLessSyncService` /
+`SyncService.makeEventLessSyncCapability`).
 
 `./v1` (ledger-v8) offers **event replay only** — the same mechanism the shipped 1.x wallet uses in production today. It
 does not export the projection schema types, the `DustProjectionsUpdate` union, or the eventless sync service and
 capability. The reason is the ledger, not the wallet: the eventless path is built on four `DustLocalState` members that
-exist only in ledger-v9, and no published ledger-v8 (checked through 8.1.1, the latest) has any of them —
+exist from ledger-v9 on, and no published ledger-v8 (checked through 8.1.1, the latest) has any of them —
 
 | Member                             | Used for                                                     |
 | ---------------------------------- | ------------------------------------------------------------ |
