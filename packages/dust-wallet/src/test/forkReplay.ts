@@ -58,6 +58,9 @@ const v8Header = 'midnight:event[v9]:';
 /** The serialization header ledger-v9 frames an `Event` with. */
 const v9Header = 'midnight:event[v14]:';
 
+/** The serialization header ledger-v10 frames an `Event` with. */
+const v10Header = 'midnight:event[v15]:';
+
 const headerBytes = (header: string): readonly number[] => [...header].map((character) => character.charCodeAt(0));
 
 const hasHeader = (bytes: Uint8Array, header: readonly number[]): boolean =>
@@ -80,6 +83,25 @@ export const reframeAsV9 = (bytes: Uint8Array): Uint8Array => {
     throw new Error(`Not a ledger-v8 event: expected the header ${v8Header}`);
   }
   return Uint8Array.from([...headerBytes(v9Header), ...bytes.subarray(from.length)]);
+};
+
+/**
+ * Re-frames a ledger-v9 event's bytes under ledger-v10's header.
+ *
+ * @remarks
+ *   Not a replay: the v10 fork carries dust state across in place and re-emits nothing. This is how a V3 test holds the
+ *   same dust event as ledger-v10 frames it, beside the ledger-v9 original, so it can tell the two apart by version
+ *   alone. Only the header is rewritten, as in {@link reframeAsV9}.
+ * @param bytes A serialized ledger-v9 `Event`.
+ * @returns The same event, framed for ledger-v10.
+ * @throws Error if `bytes` is not a ledger-v9 event.
+ */
+export const reframeAsV10 = (bytes: Uint8Array): Uint8Array => {
+  const from = headerBytes(v9Header);
+  if (!hasHeader(bytes, from)) {
+    throw new Error(`Not a ledger-v9 event: expected the header ${v9Header}`);
+  }
+  return Uint8Array.from([...headerBytes(v10Header), ...bytes.subarray(from.length)]);
 };
 
 /**
