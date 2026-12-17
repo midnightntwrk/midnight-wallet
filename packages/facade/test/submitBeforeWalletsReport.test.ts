@@ -56,6 +56,9 @@ import {
 /** The boundary this chain forks at. */
 const forkVersion = ProtocolVersion.V9NativeForkVersion;
 
+/** Where the chain hands over to each ledger version. */
+const forks: ProtocolVersion.ForkSchedule = { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion };
+
 /** Where the wallets that have reported are, below the boundary. */
 const v8Version = ProtocolVersion.ProtocolVersion(3n);
 
@@ -64,7 +67,7 @@ const v9Version = ProtocolVersion.ProtocolVersion(forkVersion + 1n);
 
 /** A lifecycle service that orphans with the shipped pure transition, so what it records decides what it orphans. */
 class OrphaningLifecycle extends DrivenLifecycle {
-  readonly #traits = lifecycleTransactionTraits(forkVersion);
+  readonly #traits = lifecycleTransactionTraits(forks);
 
   override orphanBeyond(chainNow: ProtocolVersion.ProtocolVersion): Promise<void> {
     this.states.next(Lifecycle.orphanBeyond(this.states.value, this.#traits, chainNow));
@@ -97,7 +100,7 @@ describe('a transaction submitted before every wallet has reported a version', (
   it('is still given up on at the fork, because it is booked with the version its own bytes were built for', async () => {
     const configuration: ResolvedConfiguration = {
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
+      forks,
       relayURL: new URL('http://localhost:9944'),
       indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
       provingServerUrl: new URL('http://localhost:6300'),

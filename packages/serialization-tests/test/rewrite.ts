@@ -38,7 +38,7 @@ import { fixturesFor, type Fixture, type Surface, type Writer } from './fixtures
  * The registry the facade itself keeps its lifecycle records with, built from the fork schedule it presets, so a
  * payload is rewritten here exactly as it would be by a wallet an application hands it back to.
  */
-const lifecycleTraits = lifecycleTransactionTraits(DefaultForkSchedule.v9);
+const lifecycleTraits = lifecycleTransactionTraits(DefaultForkSchedule);
 
 type Rewriter = (serialized: string) => Promise<string> | string;
 

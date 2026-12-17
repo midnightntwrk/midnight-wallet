@@ -235,7 +235,7 @@ class UnpublishedLifecycle extends DrivenLifecycle {
 const restoring =
   (stored: string): NonNullable<Parameters<typeof facadeSubmittingWith>[1]>['transactionLifecycleService'] =>
   (config, { clock }) =>
-    TransactionLifecycleServiceImpl.restore(stored, lifecycleTransactionTraits(config.forks.v9), config, clock);
+    TransactionLifecycleServiceImpl.restore(stored, lifecycleTransactionTraits(config.forks), config, clock);
 
 /** A facade that submitted its transaction and saw finality time out, so its record is Submitted when it stops. */
 const submittedBeforeRestart = async () => {

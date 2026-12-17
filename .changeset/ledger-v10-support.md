@@ -15,7 +15,8 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
   reports), `NativeForkSchedule` (`{ v9: V9NativeForkVersion, v10: V10NativeForkVersion }`) and `epochIn`, which gives
   the epoch a version falls in under a three-epoch schedule. `V9NativeForkSchedule` is deprecated and is now the same
   value as `NativeForkSchedule`.
-- `@midnightntwrk/wallet-sdk-facade`: `DefaultForkSchedule` is `NativeForkSchedule`.
+- `@midnightntwrk/wallet-sdk-facade`: `DefaultForkSchedule` is `NativeForkSchedule`. The transaction traits read
+  ledger-v10 transactions from `forks.v10` (`v10FinalizedTransactionTrait`), and a lifecycle record holds them.
 - `@midnightntwrk/wallet-sdk-testkit`: its environments pass `NativeForkSchedule`.
 - `@midnightntwrk/wallet-sdk-capabilities`: `provers` takes a `v10` backend, proving from `forks.v10`; the proving
   services register a backend for each epoch of the fork schedule, and `provingServerUrl` serves all three. Adds the
@@ -45,7 +46,8 @@ proving services needs it. Add `v10: ProtocolVersion.V10NativeForkVersion`, or p
 `provers` requires `v10`, and `v9` becomes optional like `v8`: add a ledger-v10 backend, such as `v10: { kind: 'wasm' }`.
 `ProverClient.Service` adds `asV10ProvingProvider()`, which implementers must provide. `makeDefaultValidationServices`,
 `makeDefaultVersionedValidationService(Effect)` and `defaultLedgerParametersCodecs` take `forks` instead of one fork
-version: pass `configuration.forks` where you passed `configuration.forks.v9`.
+version: pass `configuration.forks` where you passed `configuration.forks.v9`. So do the facade's
+`finalizedTransactionTraits`, `lifecycleTransactionTraits`, `erasedOf` and `lifecycleTxOf`.
 `CustomForkingShieldedWallet` takes its variants as a record, `(configuration, { v1, v2, v3 })`, rather than one argument
 per variant, and `ForkingShieldedWallet`, `ForkingShieldedWalletClass` and `ForkingShieldedVariants` take one record of
 sync updates, `{ v1, v2, v3 }`, rather than one type parameter per variant. `ShieldedKeysByEpoch` requires `v10`: add

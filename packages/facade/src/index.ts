@@ -1200,7 +1200,7 @@ export type InitParams<TConfig extends DefaultConfiguration> = {
    * @remarks
    *   This is where an application hands back the store it kept: `facade.transactionLifecycleService.serializeState()`
    *   writes it, with the traits the service reads it with, and the factory restores it with
-   *   `TransactionLifecycleServiceImpl.restore(stored, lifecycleTransactionTraits(config.forks.v9), config, clock)`.
+   *   `TransactionLifecycleServiceImpl.restore(stored, lifecycleTransactionTraits(config.forks), config, clock)`.
    *   `clock` is the facade's own, so a restored service stamps and expires its records by the time the facade keeps,
    *   as the default service does.
    */
@@ -1259,7 +1259,7 @@ export class WalletFacade {
   >(config: TConfig, clock: Clock.Clock): Promise<TransactionLifecycleServiceImpl<LifecycleTx>> {
     return TransactionLifecycleServiceImpl.init<LifecycleTx>({
       configuration: config,
-      txTraits: lifecycleTransactionTraits(config.forks.v9),
+      txTraits: lifecycleTransactionTraits(config.forks),
       clock,
     });
   }
@@ -1418,7 +1418,7 @@ export class WalletFacade {
       provingService,
       validationService,
       configuration.txHistoryStorage,
-      configuration.forks.v9,
+      configuration.forks,
       clock,
       transactionLifecycleService,
     );
@@ -1452,10 +1452,10 @@ export class WalletFacade {
    */
   readonly #submissionAttempts = Ref.unsafeMake<AttemptsByTransaction>(HashMap.empty());
 
-  /** Where the chain hands over from one ledger version to the next, which is what divides the two epochs. */
-  readonly #forkVersion: ProtocolVersion.ProtocolVersion;
+  /** Where the chain hands over to each ledger version, which is what divides the epochs. */
+  readonly #forks: ProtocolVersion.ForkSchedule;
 
-  /** The traits lifecycle records are read with, split at {@link #forkVersion}. */
+  /** The traits lifecycle records are read with, split at {@link #forks}. */
   readonly #lifecycleTraits: TransactionTraits.VersionedTransactionTrait<LifecycleTx>;
 
   /**
@@ -1472,7 +1472,7 @@ export class WalletFacade {
     provingService: VersionedProvingService<AnyVersionUnboundTransaction, AnyVersionUnprovenTransaction>,
     validationService: VersionedValidationService<AnyVersionValidatableTransaction, AnyLedgerParameters>,
     txHistoryStorage: TransactionHistoryStorage.TransactionHistoryStorage<WalletEntry>,
-    forkVersion: ProtocolVersion.ProtocolVersion,
+    forks: ProtocolVersion.ForkSchedule,
     clock: Clock.Clock,
     transactionLifecycleService: TransactionLifecycleService<LifecycleTx>,
   ) {
@@ -1484,8 +1484,8 @@ export class WalletFacade {
     this.provingService = provingService;
     this.validationService = validationService;
     this.#txHistoryStorage = txHistoryStorage;
-    this.#forkVersion = forkVersion;
-    this.#lifecycleTraits = lifecycleTransactionTraits(forkVersion);
+    this.#forks = forks;
+    this.#lifecycleTraits = lifecycleTransactionTraits(forks);
     this.clock = clock;
     // Releases react to a record's end, not to its state: a final record stays until its TTL and is published on every
     // tick, and releasing it again could free coins booked since for another transaction. The first emission is the
@@ -1573,7 +1573,7 @@ export class WalletFacade {
 
   /** The range of protocol versions on the same side of the boundary as a given one. */
   private epochOf(version: ProtocolVersion.ProtocolVersion): ProtocolVersion.ProtocolVersion.Range {
-    return ProtocolVersion.epochOf(version, this.#forkVersion);
+    return ProtocolVersion.epochOf(version, this.#forks.v9);
   }
 
   /** The range of protocol versions on the facade's current side of the boundary. */
@@ -1625,7 +1625,7 @@ export class WalletFacade {
 
   /** The ledger primitives the facade signs with on its current side of the boundary. */
   private authoring(): EpochAuthoring {
-    return this.currentVersion() < this.#forkVersion ? v8Authoring : v9Authoring;
+    return this.currentVersion() < this.#forks.v9 ? v8Authoring : v9Authoring;
   }
 
   /**
@@ -1711,7 +1711,7 @@ export class WalletFacade {
    */
   #ownInputIds(handle: AnyTx, verifyingKey: Signatures.Signing.SignatureVerifyingKey): readonly string[] {
     const ownInputs =
-      handle.protocolVersion < this.#forkVersion
+      handle.protocolVersion < this.#forks.v9
         ? V1UnshieldedTransactionOps.extractOwnInputs(
             this.#carried<ledgerV8.Transaction<ledgerV8.SignatureEnabled, ledgerV8.Proofish, ledgerV8.Bindingish>>(
               handle,
@@ -1760,7 +1760,7 @@ export class WalletFacade {
   async #recordBalanced(recipe: BalancingRecipe): Promise<void> {
     const unfinalizedParts =
       recipe.type === 'FINALIZED_TRANSACTION' ? [recipe.balancingTransaction] : BalancingRecipe.getTransactions(recipe);
-    const parts = unfinalizedParts.map((part) => erasedOf(part, this.#forkVersion));
+    const parts = unfinalizedParts.map((part) => erasedOf(part, this.#forks));
     if (Arr.isNonEmptyReadonlyArray(parts)) {
       await this.transactionLifecycleService.balanced(this.#factsOf(mergedLifecycleTxs(parts)));
     }
@@ -1771,7 +1771,7 @@ export class WalletFacade {
    * transaction, and a part finalized on its own beforehand has a record of its own.
    */
   async #recordFinalized(finalizedTx: FinalizedTx): Promise<void> {
-    await this.transactionLifecycleService.finalized(this.#factsOf(lifecycleTxOf(finalizedTx, this.#forkVersion)));
+    await this.transactionLifecycleService.finalized(this.#factsOf(lifecycleTxOf(finalizedTx, this.#forks)));
   }
 
   /**
@@ -1920,7 +1920,7 @@ export class WalletFacade {
       Either.getOrThrowWith(
         WalletTransaction.unwrapWithin<AnyVersionValidatableTransaction>(
           tx,
-          ProtocolVersion.epochOf(tx.protocolVersion, this.#forkVersion),
+          ProtocolVersion.epochOf(tx.protocolVersion, this.#forks.v9),
         ),
         (error: WalletTransactionUnwrapError) => error,
       ),
@@ -2055,7 +2055,7 @@ export class WalletFacade {
     ]).pipe(
       map(
         ([shieldedState, unshieldedState, dustState, lifecycle]) =>
-          new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forkVersion),
+          new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forks.v9),
       ),
     );
   }
@@ -2068,7 +2068,7 @@ export class WalletFacade {
       firstValueFrom(this.transactionLifecycleService.state()),
     ]);
 
-    return new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forkVersion);
+    return new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forks.v9);
   }
 
   /**
@@ -2104,7 +2104,7 @@ export class WalletFacade {
     try {
       // The bytes' own version, never the wallets' reading: a crossing can land between building and submitting.
       // Recorded before it is sent, like the history entry: an inclusion can be reported before submission returns.
-      await this.transactionLifecycleService.submitted(this.#factsOf(lifecycleTxOf(tx, this.#forkVersion)));
+      await this.transactionLifecycleService.submitted(this.#factsOf(lifecycleTxOf(tx, this.#forks)));
       // Insert before awaiting submission so the entry exists while the tx is in flight — the per-wallet sync
       // handlers' gotFinalized call clears the pending entry on confirmation.
       const key = submitTxHistoryKey(carried);
@@ -2160,7 +2160,7 @@ export class WalletFacade {
    */
   async #endExcludedAttempt(tx: FinalizedTx, attemptKey: string, error: unknown): Promise<never> {
     const onlySend = this.#endAttempt(attemptKey);
-    const ttlPassed = this.#factsOf(lifecycleTxOf(tx, this.#forkVersion)).ttl.getTime() <= this.clock.now().getTime();
+    const ttlPassed = this.#factsOf(lifecycleTxOf(tx, this.#forks)).ttl.getTime() <= this.clock.now().getTime();
     if (!onlySend || ttlPassed) {
       throw error;
     }
@@ -3129,10 +3129,10 @@ export class WalletFacade {
    */
   async #refuseManualSyncBelowFork(): Promise<void> {
     const { protocolVersion } = await firstValueFrom(this.dust.state);
-    if (protocolVersion < this.#forkVersion) {
+    if (protocolVersion < this.#forks.v9) {
       throw new ManualSyncUnsupportedError({
         message:
-          `The dust wallet is at protocol version ${protocolVersion}, below forks.v9 (${this.#forkVersion}), where it ` +
+          `The dust wallet is at protocol version ${protocolVersion}, below forks.v9 (${this.#forks.v9}), where it ` +
           `cannot be synchronized by hand: its V1 variant has no stepped synchronization, whatever sync service it ` +
           `was built with. Start the facade without manualSync, and the dust wallet synchronizes in the background.`,
         protocolVersion,

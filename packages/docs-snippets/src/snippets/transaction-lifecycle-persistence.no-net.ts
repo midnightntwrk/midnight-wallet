@@ -30,7 +30,7 @@ const configuration = {
   forks: DefaultForkSchedule,
 };
 const facadesService = await TransactionLifecycleServiceImpl.init({
-  txTraits: lifecycleTransactionTraits(configuration.forks.v9),
+  txTraits: lifecycleTransactionTraits(configuration.forks),
   configuration,
 });
 
@@ -47,11 +47,11 @@ console.log('saved format', (JSON.parse(savedLifecycle) as { version: string }).
 export const restoreLifecycle =
   (stored: string): InitParams<DefaultConfiguration>['transactionLifecycleService'] =>
   (config, { clock }) =>
-    TransactionLifecycleServiceImpl.restore(stored, lifecycleTransactionTraits(config.forks.v9), config, clock);
+    TransactionLifecycleServiceImpl.restore(stored, lifecycleTransactionTraits(config.forks), config, clock);
 
 const restored = await TransactionLifecycleServiceImpl.restore(
   savedLifecycle,
-  lifecycleTransactionTraits(configuration.forks.v9),
+  lifecycleTransactionTraits(configuration.forks),
   configuration,
 );
 console.log('restored records', (await restored.serializeState()) === savedLifecycle);
@@ -62,7 +62,7 @@ console.log('restored records', (await restored.serializeState()) === savedLifec
 const savedByANewerSdk = JSON.stringify({ version: 'v9', records: [] });
 await TransactionLifecycleServiceImpl.restore(
   savedByANewerSdk,
-  lifecycleTransactionTraits(configuration.forks.v9),
+  lifecycleTransactionTraits(configuration.forks),
   configuration,
 ).then(
   () => console.log('opened'),
