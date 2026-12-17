@@ -92,7 +92,7 @@ describe('Wallet Facade Transfer', () => {
       ),
       networkId: NetworkId.NetworkId.Undeployed,
       forks: ProtocolVersion.NativeForkSchedule,
-      provers: { v9: { kind: 'wasm' } },
+      provers: { v9: { kind: 'wasm' }, v10: { kind: 'wasm' } },
       costParameters: {
         feeBlocksMargin: 5,
       },

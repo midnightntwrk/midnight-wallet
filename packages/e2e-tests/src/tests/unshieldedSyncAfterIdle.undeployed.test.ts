@@ -134,7 +134,7 @@ describe('Unshielded sync after an idle period', () => {
       ),
       networkId: NetworkId.NetworkId.Undeployed,
       forks: ProtocolVersion.NativeForkSchedule,
-      provers: { v9: { kind: 'wasm' } },
+      provers: { v9: { kind: 'wasm' }, v10: { kind: 'wasm' } },
       costParameters: { feeBlocksMargin: 5 },
       txHistoryStorage: new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries),
     };

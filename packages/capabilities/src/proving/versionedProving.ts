@@ -21,10 +21,17 @@
  *   fork schedule the wallets are built with. Written the same way validation's `versionedValidation.ts` is, because it
  *   is the same problem.
  */
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Effect, Either, Option } from 'effect';
+import {
+  makeV10ServerProvingServiceEffect,
+  makeV10WasmProvingServiceEffect,
+  type V10UnboundTransaction,
+  type V10UnprovenTransaction,
+} from './v10ProvingService.js';
 import {
   makeV8ServerProvingServiceEffect,
   makeV8WasmProvingServiceEffect,
@@ -54,18 +61,18 @@ import {
 } from './v9ProvingService.js';
 
 /**
- * Every unproven transaction either ledger version can be asked to prove.
+ * Every unproven transaction any ledger version can be asked to prove.
  *
  * @remarks
- *   A genuine union: the two ledger versions' transaction types are nominally distinct, so a caller holding one of them
- *   is holding something the other version's backend provably cannot read.
+ *   A genuine union: the ledger versions' transaction types are nominally distinct, so a caller holding one of them is
+ *   holding something another version's backend provably cannot read.
  */
-export type AnyVersionUnprovenTransaction = V9UnprovenTransaction | V8UnprovenTransaction;
+export type AnyVersionUnprovenTransaction = V10UnprovenTransaction | V9UnprovenTransaction | V8UnprovenTransaction;
 
-/** Every proved-but-unbound transaction either ledger version can hand back. */
-export type AnyVersionUnboundTransaction = V9UnboundTransaction | V8UnboundTransaction;
+/** Every proved-but-unbound transaction any ledger version can hand back. */
+export type AnyVersionUnboundTransaction = V10UnboundTransaction | V9UnboundTransaction | V8UnboundTransaction;
 
-/** A backend registered in a two-version registry, whichever ledger version it was written against. */
+/** A backend registered in a version registry, whichever ledger version it was written against. */
 export type VersionProvingServiceEffect = ProvingServiceEffect<
   AnyVersionUnboundTransaction,
   AnyVersionUnprovenTransaction
@@ -94,7 +101,7 @@ const onlyFrom = <TUnproven extends AnyVersionUnprovenTransaction, TUnbound exte
       ? service.prove(transaction)
       : Effect.fail(
           new ProvingEpochMismatchError({
-            message: `The proving backend registered for protocol versions [${epoch[0]}, ${epoch[1]}) was handed a transaction built by the other ledger version.`,
+            message: `The proving backend registered for protocol versions [${epoch[0]}, ${epoch[1]}) was handed a transaction built by another ledger version.`,
             epoch,
           }),
         ),
@@ -105,6 +112,9 @@ const isV8Transaction = (transaction: AnyVersionUnprovenTransaction): transactio
 
 const isV9Transaction = (transaction: AnyVersionUnprovenTransaction): transaction is V9UnprovenTransaction =>
   transaction instanceof ledgerV9.Transaction;
+
+const isV10Transaction = (transaction: AnyVersionUnprovenTransaction): transaction is V10UnprovenTransaction =>
+  transaction instanceof ledgerV10.Transaction;
 
 /** The in-process backend's configuration, with a key material override only when one was named. */
 const wasmConfigurationOf = (backend: Extract<ProvingBackend, { kind: 'wasm' }>): WasmProvingConfiguration =>
@@ -129,7 +139,7 @@ const makeV8Backend = (
     epoch,
   );
 
-/** Builds the backend a description names, driven by ledger-v9, for the epoch from `forks.v9`. */
+/** Builds the backend a description names, driven by ledger-v9, for the epoch from `forks.v9` up to `forks.v10`. */
 const makeV9Backend = (
   backend: ProvingBackend,
   epoch: ProtocolVersion.ProtocolVersion.Range,
@@ -139,6 +149,19 @@ const makeV9Backend = (
       ? makeV9ServerProvingServiceEffect(serverConfigurationOf(backend))
       : makeV9WasmProvingServiceEffect(wasmConfigurationOf(backend)),
     isV9Transaction,
+    epoch,
+  );
+
+/** Builds the backend a description names, driven by ledger-v10, for the epoch from `forks.v10`. */
+const makeV10Backend = (
+  backend: ProvingBackend,
+  epoch: ProtocolVersion.ProtocolVersion.Range,
+): VersionProvingServiceEffect =>
+  onlyFrom(
+    backend.kind === 'server'
+      ? makeV10ServerProvingServiceEffect(serverConfigurationOf(backend))
+      : makeV10WasmProvingServiceEffect(wasmConfigurationOf(backend)),
+    isV10Transaction,
     epoch,
   );
 
@@ -172,22 +195,34 @@ export const makeV9WasmProvingServices = (
 };
 
 /**
- * The range of protocol versions each ledger version reads on a chain, from where the chain says the hand-over is.
+ * The range of protocol versions each ledger version reads on a chain, from where the chain says each hand-over is.
  *
  * @remarks
- *   A chain whose boundary is at or below the minimum supported version has no history ledger-v8 authored, so there is no
- *   ledger-v8 epoch on it and a ledger-v8 backend has nothing to serve.
+ *   An epoch that begins where the next one does is empty: ledger-v8 reads nothing of a chain whose `forks.v9` is at or
+ *   below the minimum supported version, and ledger-v9 nothing of one whose `forks.v10` is at `forks.v9`, so their
+ *   backends have nothing to serve there.
  */
 const epochsOf = (forks: ProtocolVersion.ForkSchedule) => ({
   v8:
     forks.v9 > ProtocolVersion.MinSupportedVersion
-      ? Option.some(ProtocolVersion.epochOf(ProtocolVersion.MinSupportedVersion, forks.v9))
+      ? Option.some(ProtocolVersion.epochIn(ProtocolVersion.MinSupportedVersion, forks))
       : Option.none(),
-  v9: ProtocolVersion.epochOf(forks.v9, forks.v9),
+  v9: forks.v10 > forks.v9 ? Option.some(ProtocolVersion.epochIn(forks.v9, forks)) : Option.none(),
+  v10: ProtocolVersion.epochIn(forks.v10, forks),
 });
 
+/** The entry registering a backend for its epoch, when the configuration names one and the chain has that epoch. */
+const entryOf = (
+  backend: ProvingBackend | undefined,
+  epoch: Option.Option<ProtocolVersion.ProtocolVersion.Range>,
+  makeBackend: (backend: ProvingBackend, epoch: ProtocolVersion.ProtocolVersion.Range) => VersionProvingServiceEffect,
+): Option.Option<{ range: ProtocolVersion.ProtocolVersion.Range; value: VersionProvingServiceEffect }> =>
+  Option.all([Option.fromNullable(backend), epoch]).pipe(
+    Option.map(([named, range]) => ({ range, value: makeBackend(named, range) })),
+  );
+
 /**
- * Registers a proving backend either side of the protocol boundary.
+ * Registers a proving backend for each epoch of the chain.
  *
  * @remarks
  *   The configuration names a backend per ledger version and the fork schedule says where each ledger version begins; the
@@ -207,11 +242,12 @@ export const makeDefaultProvingServices = (
   resolveProvingBackends(configuration).pipe(
     Either.map((backends) => {
       const epochs = epochsOf(forks);
-      const v8Entry = Option.all([Option.fromNullable(backends.v8), epochs.v8]).pipe(
-        Option.map(([backend, range]) => ({ range, value: makeV8Backend(backend, range) })),
-      );
       return {
-        entries: [...Option.toArray(v8Entry), { range: epochs.v9, value: makeV9Backend(backends.v9, epochs.v9) }],
+        entries: [
+          ...Option.toArray(entryOf(backends.v8, epochs.v8, makeV8Backend)),
+          ...Option.toArray(entryOf(backends.v9, epochs.v9, makeV9Backend)),
+          { range: epochs.v10, value: makeV10Backend(backends.v10, epochs.v10) },
+        ],
       };
     }),
   );

@@ -32,6 +32,9 @@ const PROOF_SERVER_PORT = Number.parseInt(process.env['PROOF_SERVER_PORT'] ?? '6
 // The proof server built against ledger-v8, for the chain's history below `forks.v9`. Never contacted on a chain
 // that has been on ledger-v9 since genesis, like the one this runs against.
 const V8_PROOF_SERVER_PORT = Number.parseInt(process.env['V8_PROOF_SERVER_PORT'] ?? '6301', 10);
+// The proof server built against ledger-v10, for the chain from `forks.v10`. Never contacted on a chain still below
+// `forks.v10`, like the one this runs against.
+const V10_PROOF_SERVER_PORT = Number.parseInt(process.env['V10_PROOF_SERVER_PORT'] ?? '6302', 10);
 const INDEXER_HTTP_URL = `http://localhost:${INDEXER_PORT}/api/v4/graphql`;
 const INDEXER_WS_URL = `ws://localhost:${INDEXER_PORT}/api/v4/graphql/ws`;
 
@@ -44,12 +47,13 @@ const configuration: DefaultConfiguration = {
   // position against the chain's finalized head — and rather than name the same endpoint twice, this one is used. A
   // wallet built without submission configuration names its own under `nodeClientConnection` instead.
   relayURL: new URL(`ws://localhost:${NODE_PORT}`),
-  // One proof server per ledger version, keyed the way `forks` is: `v8` answers below `forks.v9`, `v9` from it. A
-  // transaction is proved by the backend for the ledger version that authored its bytes, so the wallet proves on either
-  // side of the fork and across it. `hard-fork-support.ts` explains the shape in full.
+  // One proof server per ledger version, keyed the way `forks` is: `v8` answers below `forks.v9`, `v9` from it up
+  // to `forks.v10`, `v10` from `forks.v10`. A transaction is proved by the backend for the ledger version that authored
+  // its bytes, so the wallet proves in every epoch and across each fork. `hard-fork-support.ts` explains the shape in full.
   provers: {
     v8: { kind: 'server', url: new URL(`http://localhost:${V8_PROOF_SERVER_PORT}`) },
     v9: { kind: 'server', url: new URL(`http://localhost:${PROOF_SERVER_PORT}`) },
+    v10: { kind: 'server', url: new URL(`http://localhost:${V10_PROOF_SERVER_PORT}`) },
   },
   indexerClientConnection: {
     indexerHttpUrl: INDEXER_HTTP_URL,

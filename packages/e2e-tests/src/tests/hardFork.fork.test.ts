@@ -380,12 +380,15 @@ describe.sequential('Hard fork crossing @fork', () => {
   const makeConfiguration = () => ({
     ...fixture.getWalletConfig(),
     ...fixture.getDustWalletConfig(),
-    // A backend per ledger version wins over the fixture's single `provingServerUrl`, and names both, because that
-    // is what an application crossing the fork actually has to configure: no proof server serves both ledger
-    // versions, so a wallet that spends on each side of the boundary needs one per side.
+    // A backend per ledger version wins over the fixture's single `provingServerUrl`, and names one for each side of
+    // the v9 fork, because that is what an application crossing it actually has to configure: no proof server serves
+    // more than one ledger version, so a wallet that spends on each side of the boundary needs one per side. The
+    // required `v10` backend is never reached on this chain, which stays below `forks.v10`, so it proves in process
+    // rather than asking for a third proof server.
     provers: {
       v8: { kind: 'server', url: new URL(fixture.getV8ProverUri()) },
       v9: { kind: 'server', url: new URL(fixture.getProverUri()) },
+      v10: { kind: 'wasm' },
     } satisfies DefaultConfiguration['provers'],
   });
 

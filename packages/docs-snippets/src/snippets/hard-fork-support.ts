@@ -58,6 +58,9 @@ const PROOF_SERVER_PORT = Number.parseInt(process.env['PROOF_SERVER_PORT'] ?? '6
 // The proof server built against ledger-v8. A separate deployment from the one above — see the `provers`
 // comment below — and never contacted on a chain that has been on ledger-v9 since genesis.
 const V8_PROOF_SERVER_PORT = Number.parseInt(process.env['V8_PROOF_SERVER_PORT'] ?? '6301', 10);
+// The proof server built against ledger-v10, for the chain from `forks.v10`. Never contacted on a chain still below
+// `forks.v10`, like the one this runs against.
+const V10_PROOF_SERVER_PORT = Number.parseInt(process.env['V10_PROOF_SERVER_PORT'] ?? '6302', 10);
 const INDEXER_HTTP_URL = `http://localhost:${INDEXER_PORT}/api/v4/graphql`;
 const INDEXER_WS_URL = `ws://localhost:${INDEXER_PORT}/api/v4/graphql/ws`;
 
@@ -75,22 +78,25 @@ const configuration = WalletFacade.resolveConfiguration({
     feeBlocksMargin: 5,
   },
   relayURL: new URL(`ws://localhost:${NODE_PORT}`),
-  // Proving backends keyed by ledger version, the way `forks` is: `v8` proves below `forks.v9`, `v9` from it, and the
-  // boundary is read off `forks` rather than restated here. A transaction is proved by the backend for the ledger
+  // Proving backends keyed by ledger version, the way `forks` is: `v8` proves below `forks.v9`, `v9` from it up to
+  // `forks.v10`, `v10` from `forks.v10`, and the boundaries are read off `forks` rather than restated here. A transaction is proved by the backend for the ledger
   // version that authored its bytes, so a fork landing between building a transaction and proving it cannot send it to
   // the wrong prover — and, just as importantly, the ledger version that built those bytes is the one that frames the
   // proving request.
   //
-  // Two entries, because a proof server is built against one ledger version and no published image serves both: the
-  // ledger-v8 half of a chain that has history below `forks.v9` needs its own deployment. On a chain that has been
-  // on ledger-v9 since genesis — like the one this runs against — the `v8` entry is simply never reached.
+  // Three entries, because a proof server is built against one ledger version and no published image serves more than
+  // one: the ledger-v8 part of a chain that has history below `forks.v9` needs its own deployment, and so does the
+  // ledger-v10 part from `forks.v10`. On a chain that has been on ledger-v9 since genesis and is still below
+  // `forks.v10` — like the one this runs against — the `v8` and `v10` entries are never reached. `v10` is the one entry
+  // that is required: it proves every transaction authored from `forks.v10`.
   //
   // `provingServerUrl: url` is the shortest form and means one server under every key; the SDK drives it with each
-  // ledger version on its own side of `forks.v9`, which makes it correct but rarely what an operator wants, since the
-  // one URL then has to answer for both.
+  // ledger version in its own epoch, which makes it correct but rarely what an operator wants, since the one URL then
+  // has to answer for every ledger version.
   provers: {
     v8: { kind: 'server', url: new URL(`http://localhost:${V8_PROOF_SERVER_PORT}`) },
     v9: { kind: 'server', url: new URL(`http://localhost:${PROOF_SERVER_PORT}`) },
+    v10: { kind: 'server', url: new URL(`http://localhost:${V10_PROOF_SERVER_PORT}`) },
   },
   indexerClientConnection: {
     indexerHttpUrl: INDEXER_HTTP_URL,

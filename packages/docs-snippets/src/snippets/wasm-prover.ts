@@ -48,7 +48,7 @@ const configuration: DefaultConfiguration = {
   relayURL: new URL(`ws://localhost:${NODE_PORT}`),
   // The in-process prover, for every ledger version. Left out, `keyMaterialProvider` reads each ledger version's own
   // published key material, checked against the hashes the ledger release declares; supply one to use your own.
-  provers: { v8: { kind: 'wasm' }, v9: { kind: 'wasm' } },
+  provers: { v8: { kind: 'wasm' }, v9: { kind: 'wasm' }, v10: { kind: 'wasm' } },
   indexerClientConnection: {
     indexerHttpUrl: INDEXER_HTTP_URL,
     indexerWsUrl: INDEXER_WS_URL,
