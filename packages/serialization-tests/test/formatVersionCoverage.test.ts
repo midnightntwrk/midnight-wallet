@@ -10,6 +10,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   SURFACES,
@@ -93,5 +96,28 @@ describe('every format version this build knows is backed by a fixture', () => {
     );
 
     expect(unknown).toEqual([]);
+  });
+});
+
+/** The wallet packages whose variants each write a snapshot surface. */
+const SNAPSHOT_PACKAGES = ['shielded-wallet', 'unshielded-wallet', 'dust-wallet'] as const;
+
+const PACKAGES_DIR = fileURLToPath(new URL('../..', import.meta.url));
+
+/** The variant directories of a wallet package that hold a snapshot writer, e.g. `['v1', 'v2']`. */
+const variantWritersOf = (walletPackage: string): readonly string[] =>
+  readdirSync(join(PACKAGES_DIR, walletPackage, 'src'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^v\d+$/.test(entry.name))
+    .map((entry) => entry.name)
+    .filter((variant) => existsSync(join(PACKAGES_DIR, walletPackage, 'src', variant, 'Serialization.ts')))
+    .toSorted();
+
+// Every check in this package iterates `WRITERS`, so a variant missing from it ships a writer no check ever reads.
+describe('the writers every check runs against', () => {
+  it.each(SNAPSHOT_PACKAGES)('should be every variant of %s that writes a snapshot', (walletPackage) => {
+    expect({ walletPackage, writers: [...WRITERS].toSorted() }).toEqual({
+      walletPackage,
+      writers: variantWritersOf(walletPackage),
+    });
   });
 });

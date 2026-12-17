@@ -35,6 +35,7 @@ const snapshotAt = (protocolVersion: bigint | undefined): string =>
 const belowTheFork = snapshotAt(forkVersion - 1n);
 const atTheFork = snapshotAt(forkVersion);
 const pastTheFork = snapshotAt(forkVersion + 1_000n);
+const pastTheV10Fork = snapshotAt(ProtocolVersion.V10NativeForkVersion + 1_000n);
 const noVersionAtAll = snapshotAt(undefined);
 
 describe('which reader a stored snapshot could be handed', () => {
@@ -54,6 +55,17 @@ describe('which reader a stored snapshot could be handed', () => {
   it('gives the V2 reader every payload, whichever side of the fork wrote it', () => {
     expect(isHandedTo('v2', 'shielded', belowTheFork)).toBe(true);
     expect(isHandedTo('v2', 'shielded', pastTheFork)).toBe(true);
+    expect(isHandedTo('v2', 'shielded', pastTheV10Fork)).toBe(true);
+  });
+
+  // A build registering only the V3 variant is in the same position as a V2-only one: it opens every stored snapshot
+  // with the one reader it has, whichever ledger version's epoch wrote it.
+  it('gives the V3 reader every payload, whichever epoch wrote it', () => {
+    expect(
+      (['shielded', 'unshielded', 'dust'] as const).flatMap((surface) =>
+        [belowTheFork, pastTheFork, pastTheV10Fork].map((payload) => isHandedTo('v3', surface, payload)),
+      ),
+    ).toEqual(Array.from({ length: 9 }, () => true));
   });
 
   it('treats a payload that declares no protocol version as written below the fork', () => {
