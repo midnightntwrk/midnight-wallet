@@ -20,6 +20,7 @@ import {
   ServerError,
 } from '@midnightntwrk/wallet-sdk-utilities/networking';
 import { BlobOps, EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 
@@ -30,9 +31,10 @@ const CHECK_TX_PATH = '/check';
  * How one ledger version frames a proof server request and reads its reply.
  *
  * @remarks
- *   The only thing that differs between the two ledger versions' providers, so it is the only thing named. A preimage is
- *   produced by one ledger version and has to be framed by that same one; that the two framings agree byte for byte on
- *   today's preimages is a coincidence of the current releases, not a property to build on.
+ *   The only thing that differs between the ledger versions' providers, so it is the only thing named. A preimage is
+ *   produced by one ledger version and has to be framed by that same one: ledger-v10's preimages carry a header of
+ *   their own, which ledger-v9 refuses, and that ledger-v8's and ledger-v9's framings agree byte for byte on today's
+ *   preimages is a coincidence of those releases, not a property to build on.
  */
 type PayloadFraming = Readonly<{
   createProvingPayload: (serializedPreimage: Uint8Array, overwriteBindingInput: bigint | undefined) => Uint8Array;
@@ -44,6 +46,12 @@ const v9Framing: PayloadFraming = {
   createProvingPayload: (preimage, binding) => ledgerV9.createProvingPayload(preimage, binding),
   createCheckPayload: (preimage) => ledgerV9.createCheckPayload(preimage),
   parseCheckResult: (result) => ledgerV9.parseCheckResult(result),
+};
+
+const v10Framing: PayloadFraming = {
+  createProvingPayload: (preimage, binding) => ledgerV10.createProvingPayload(preimage, binding),
+  createCheckPayload: (preimage) => ledgerV10.createCheckPayload(preimage),
+  parseCheckResult: (result) => ledgerV10.parseCheckResult(result),
 };
 
 const v8Framing: PayloadFraming = {
@@ -354,5 +362,9 @@ class HttpProverClientImpl implements Context.Tag.Service<ProverClient> {
 
   asV8ProvingProvider(): ledgerV8.ProvingProvider {
     return this.serverProverProvider(v8Framing);
+  }
+
+  asV10ProvingProvider(): ledgerV10.ProvingProvider {
+    return this.serverProverProvider(v10Framing);
   }
 }

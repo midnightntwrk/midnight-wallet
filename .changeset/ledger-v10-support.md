@@ -5,6 +5,7 @@
 '@midnightntwrk/wallet-sdk-unshielded-wallet': major
 '@midnightntwrk/wallet-sdk-dust-wallet': major
 '@midnightntwrk/wallet-sdk-capabilities': major
+'@midnightntwrk/wallet-sdk-prover-client': major
 '@midnightntwrk/wallet-sdk-testkit': patch
 ---
 
@@ -16,6 +17,9 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
   value as `NativeForkSchedule`.
 - `@midnightntwrk/wallet-sdk-facade`: `DefaultForkSchedule` is `NativeForkSchedule`.
 - `@midnightntwrk/wallet-sdk-testkit`: its environments pass `NativeForkSchedule`.
+- `@midnightntwrk/wallet-sdk-prover-client`: `asV10ProvingProvider()` frames proof server requests with ledger-v10, whose
+  preimages ledger-v9 refuses.
 
 BREAKING CHANGE: `ProtocolVersion.ForkSchedule` requires `v10`, so every `forks` given to a wallet, the facade or the
 proving services needs it. Add `v10: ProtocolVersion.V10NativeForkVersion`, or pass `ProtocolVersion.NativeForkSchedule`.
+`ProverClient.Service` adds `asV10ProvingProvider()`, which implementers must provide.

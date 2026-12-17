@@ -294,6 +294,17 @@ class WasmProverImpl implements Context.Tag.Service<ProverClient> {
   asV8ProvingProvider() {
     return this.wasmProverProvider();
   }
+
+  /**
+   * The same provider {@link asProvingProvider} returns.
+   *
+   * @remarks
+   *   It does not prove ledger-v10 transactions: this prover runs ZKIR v2 and v3 circuits only, and no ledger-v10 key
+   *   material is bundled.
+   */
+  asV10ProvingProvider() {
+    return this.wasmProverProvider();
+  }
 }
 
 export {

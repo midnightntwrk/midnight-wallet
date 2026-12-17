@@ -85,12 +85,14 @@ const client = await Effect.runPromise(HttpProverClient.create({ url: proofServe
 
 client.asV9ProvingProvider(); // frames with @midnightntwrk/ledger-v9; asProvingProvider() is the same provider
 client.asV8ProvingProvider(); // frames with @midnightntwrk/ledger-v8
+client.asV10ProvingProvider(); // frames with @midnightntwrk/ledger-v10
 ```
 
-`WasmProver` offers both names too, and returns the same provider for each: the in-process prover drives a zkir runtime
-over bytes and never looks at a ledger version. Its key material, though, is per ledger version: each ledger version's
-circuits were generated as their own generation, and a node rejects a proof made with another's. Create the prover with
-the key material of the ledger version it proves for:
+`WasmProver` offers these names too, and returns the same provider for each: the in-process prover drives a zkir runtime
+over bytes and never looks at a ledger version. It runs ZKIR v2 and v3 circuits only and bundles no ledger-v10 key
+material, so it does not prove ledger-v10 transactions. Its key material, though, is per ledger version: each ledger
+version's circuits were generated as their own generation, and a node rejects a proof made with another's. Create the
+prover with the key material of the ledger version it proves for:
 
 ```typescript
 WasmProver.makeV9KeyMaterialProvider(); // ledger-v9: circuit generation 10
