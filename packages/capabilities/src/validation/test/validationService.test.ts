@@ -49,6 +49,7 @@ describe('Naming the ledger version a validator is written against', () => {
 
   it("names the simulator's ledger version on the block-data fetcher that reads one", () => {
     expect(Validation).toHaveProperty('makeV9SimulatorBlockDataFetcher');
+    expect(Validation).toHaveProperty('makeV10SimulatorBlockDataFetcher');
     expect(Validation).not.toHaveProperty('makeSimulatorBlockDataFetcher');
   });
 });
