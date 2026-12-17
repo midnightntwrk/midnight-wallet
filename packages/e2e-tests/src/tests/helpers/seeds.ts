@@ -57,10 +57,11 @@ export const shieldedKeysFromSeed = (seed: Uint8Array): ShieldedKeysByEpoch => (
 });
 
 /**
- * One ledger version's dust key per side of the boundary, each derived from the seed by its own ledger version — what a
- * dust wallet spanning the boundary is started and stepped with.
+ * One ledger version's dust key per epoch, each derived from the seed by its own ledger version — what a dust wallet
+ * spanning the fork schedule is started and stepped with.
  */
 export const dustKeysFromSeed = (seed: Uint8Array): DustKeysByEpoch => ({
   v8: ledgerV8.DustSecretKey.fromSeed(seed),
   v9: ledgerV9.DustSecretKey.fromSeed(seed),
+  v10: ledgerV10.DustSecretKey.fromSeed(seed),
 });

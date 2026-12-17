@@ -46,7 +46,12 @@ import {
   type DustWalletAPI,
 } from '@midnightntwrk/wallet-sdk-dust-wallet';
 import { V1Builder } from '@midnightntwrk/wallet-sdk-dust-wallet/v1';
-import { SyncService, V2Builder } from '@midnightntwrk/wallet-sdk-dust-wallet/v2';
+import { SyncService as V2SyncService, V2Builder } from '@midnightntwrk/wallet-sdk-dust-wallet/v2';
+import {
+  Migration as V3Migration,
+  SyncService as V3SyncService,
+  V3Builder,
+} from '@midnightntwrk/wallet-sdk-dust-wallet/v3';
 import {
   type DefaultConfiguration,
   type FacadeState,
@@ -254,7 +259,7 @@ const trackPhases = (facade: WalletFacade): rx.Observable<Tracked> =>
   );
 
 /**
- * The dust wallet the projections twin runs: the shipped two-variant composition, with the V2 variant's synchronization
+ * The dust wallet the projections twin runs: the shipped composition, with the V2 and V3 variants' synchronization
  * swapped for the projections fast sync.
  *
  * @remarks
@@ -272,23 +277,31 @@ const trackPhases = (facade: WalletFacade): rx.Observable<Tracked> =>
 const projectionsTwinDustWallet = (configuration: DefaultDustConfiguration) => {
   // Each variant's own ledger version's dust parameters, made from the configured rates as the shipped composition makes
   // them.
-  const { v1, v2, migration } = dustVariantConfigurations(configuration);
-  return CustomForkingDustWallet(
-    configuration,
-    { builder: new V1Builder().withDefaults(), configuration: v1 },
-    {
+  // This lane crosses forks.v9 only, so the V3 variant is registered for completeness and never reached here.
+  const { v1, v2, v3, migration } = dustVariantConfigurations(configuration);
+  return CustomForkingDustWallet(configuration, {
+    v1: { builder: new V1Builder().withDefaults(), configuration: v1 },
+    v2: {
       builder: new V2Builder()
         .withDefaults()
-        .withSync(SyncService.makeEventLessSyncService, SyncService.makeEventLessSyncCapability)
+        .withSync(V2SyncService.makeEventLessSyncService, V2SyncService.makeEventLessSyncCapability)
         // Restated because `withSync` drops it: a sync service names the key material it is started with, so choosing
         // one un-chooses whatever derivation the previous choice had. This service is started with the same
-        // `DustSecretKey` the default one is, and a two-variant wallet needs the derivation by name — it is how a
-        // start from a seed answers for both sides of the boundary at once.
+        // `DustSecretKey` the default one is, and a multi-variant wallet needs the derivation by name — it is how a
+        // start from a seed answers for every epoch at once.
         .withStartAuxDefaults()
         .withMigration(migration),
       configuration: v2,
     },
-  );
+    v3: {
+      builder: new V3Builder()
+        .withDefaults()
+        .withSync(V3SyncService.makeEventLessSyncService, V3SyncService.makeEventLessSyncCapability)
+        .withStartAuxDefaults()
+        .withMigration(() => V3Migration.makeCrossLedgerMigration()),
+      configuration: v3,
+    },
+  });
 };
 
 /**
