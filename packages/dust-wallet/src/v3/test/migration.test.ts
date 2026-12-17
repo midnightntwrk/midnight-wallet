@@ -39,6 +39,7 @@ import { historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
 import { DustTransactionHistoryEntrySchema } from '../TransactionHistory.js';
 import { type DefaultV3Configuration, V3Builder } from '../V3Builder.js';
 import { CoreWallet as V2CoreWallet } from '../../v2/CoreWallet.js';
+import { fixtureSecretKey as v10SecretKey } from './dustEvents.js';
 import {
   DUST_EVENT_COUNT,
   buildDustChain as buildV9Chain,
@@ -176,6 +177,25 @@ describe('the cross-ledger migration', () => {
     const wallet = await Effect.runPromise(migration().migrate({ ...previousWallet(), pendingDust: [pending] }));
 
     expect(wallet.pendingDust).toEqual([pending]);
+  });
+
+  it('should release a coin a ledger-v9 transaction still in flight had spent once its grace period ends, since that transaction can no longer land', async () => {
+    const { wallet: holding, syncTime } = await v9WalletHoldingDust();
+    const [coin] = holding.state.utxos;
+    const [, spent] = V2CoreWallet.spendCoins(holding, v9SecretKey(), [{ token: coin, value: 1n }], syncTime);
+    expect(spent.pendingDust).toHaveLength(1);
+
+    const migrated = await Effect.runPromise(migration().migrate(spent));
+
+    // Still booked across the fork: the carried state remembers the spend, and the coin is reported pending.
+    expect(migrated.pendingDust.map(({ coin: pending }) => pending.nonce)).toEqual([coin.nonce]);
+    expect(migrated.state.utxos.map(({ nonce }) => nonce)).not.toContain(coin.nonce);
+
+    const lockEnd = new Date(syncTime.getTime() + Number(migrated.state.params.dustGracePeriodSeconds) * 1000);
+    const [released] = CoreWallet.applyEventsWithChanges(migrated, v10SecretKey(), [], lockEnd);
+
+    expect(released.pendingDust).toEqual([]);
+    expect(released.state.utxos.map(({ nonce }) => nonce)).toContain(coin.nonce);
   });
 
   it.each(['events', 'projections'] as const)(
