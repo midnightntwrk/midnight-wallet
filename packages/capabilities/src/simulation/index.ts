@@ -23,9 +23,8 @@
  * - **{@link V8}** — the ledger-v8 line. Used to drive a chain before the v9 fork, standalone or via {@link ForkSimulator}.
  * - **{@link ForkSimulator}** — ledger-v8 and ledger-v9 composed into a single chain that crosses the v9 fork.
  *
- * No twin is exported unqualified: they export identical names over different ledger packages, whose objects each
- * other's WASM refuses although TypeScript may accept them, so a simulator is always named by the ledger version it
- * runs, `V10.Simulator`, `V9.Simulator` or `V8.Simulator`.
+ * No twin is exported unqualified: they export identical names over nominally distinct ledger types, so a simulator is
+ * always named by the ledger version it runs, `V10.Simulator`, `V9.Simulator` or `V8.Simulator`.
  */
 
 /** The ledger-v10 simulator. */
