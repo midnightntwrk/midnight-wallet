@@ -133,6 +133,7 @@ While still proving:
 - `CustomShieldedWallet` - A wallet composed from one variant's builder
 - `ShieldedWalletState` - Wallet state
 - `ShieldedWalletTypes` - The data both variants speak, and the capability contracts they implement
+- V3 (ledger-v10) variant internals via `@midnightntwrk/wallet-sdk-shielded/v3`
 - V2 (ledger-v9) variant internals via `@midnightntwrk/wallet-sdk-shielded/v2`
 - V1 (ledger-v8) variant internals via `@midnightntwrk/wallet-sdk-shielded/v1`
 
