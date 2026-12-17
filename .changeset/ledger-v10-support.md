@@ -26,6 +26,9 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
   ledger-v10's.
 - `@midnightntwrk/wallet-sdk-shielded`: adds the V3 variant on ledger-v10 (`/v3`), which `ShieldedWallet` runs from
   `forks.v10`, handing over from V2 with the cross-ledger migration; a snapshot it writes names `v3` as its writer.
+- `@midnightntwrk/wallet-sdk-unshielded-wallet`: adds the V3 variant on ledger-v10 (`/v3`), which `UnshieldedWallet` runs
+  from `forks.v10`, handing over from V2 with every UTXO, its dust registration and the identity's signature scheme as
+  they were. An ecdsa identity now asks the chain where to start too, so it starts on V3 on a chain past `forks.v10`.
 - `@midnightntwrk/wallet-sdk-prover-client`: `asV10ProvingProvider()` frames proof server requests with ledger-v10, whose
   preimages ledger-v9 refuses. `WasmProver.makeV10KeyMaterialProvider()` reads ledger-v10's key material (circuit
   generation 11), and `WasmProver` proves its ZKIR v4 circuits in process.
@@ -40,3 +43,5 @@ version: pass `configuration.forks` where you passed `configuration.forks.v9`.
 per variant, and `ForkingShieldedWallet`, `ForkingShieldedWalletClass` and `ForkingShieldedVariants` take one record of
 sync updates, `{ v1, v2, v3 }`, rather than one type parameter per variant. `ShieldedKeysByEpoch` requires `v10`: add
 `v10: ledgerV10.ZswapSecretKeys.fromSeed(seed)` to the keys a shielded wallet is started with.
+`CustomForkingUnshieldedWallet` takes its variants as the same record, and `ForkingUnshieldedWallet`,
+`ForkingUnshieldedWalletClass` and `ForkingUnshieldedVariants` take one record of sync updates.

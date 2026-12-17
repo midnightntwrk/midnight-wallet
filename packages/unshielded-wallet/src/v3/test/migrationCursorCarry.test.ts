@@ -48,7 +48,7 @@ const previousWallet = (params: {
 }): PreviousLedgerWallet => ({
   state: UnshieldedState.restore([fixtureUtxo(owner, 100n, 0)], []),
   publicKey: {
-    publicKey: owner.publicKey.value,
+    publicKey: owner.publicKey,
     addressHex: owner.addressHex,
     address: owner.address,
   },

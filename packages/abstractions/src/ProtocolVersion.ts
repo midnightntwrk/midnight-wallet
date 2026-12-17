@@ -106,8 +106,11 @@ export const V10NativeForkVersion: ProtocolVersion = ProtocolVersion(3_000_000n)
  *
  *   Every entry is required in the wallet packages: where a chain forks is a fact about the chain rather than the SDK,
  *   and a wrong guess does not degrade — it decides which ledger version reads the chain. The entries are expected in
- *   ascending order: what a schedule whose entries decrease means is not defined. {@link NativeForkSchedule} names the
- *   schedule the node lines report; only the facade presets one, `DefaultForkSchedule`, and says there why.
+ *   ascending order: what a schedule whose entries decrease means is not defined. A wallet registers a variant at
+ *   {@link MinSupportedVersion} and at every entry, and two variants cannot begin at the same version, so a wallet is
+ *   built only from a schedule whose entries strictly ascend above {@link MinSupportedVersion}; one that leaves an epoch
+ *   empty is refused when the wallet class is built. {@link NativeForkSchedule} names the schedule the node lines
+ *   report; only the facade presets one, `DefaultForkSchedule`, and says there why.
  */
 export type ForkSchedule = Readonly<{
   /** The protocol version from which ledger-v9 reads the chain. */

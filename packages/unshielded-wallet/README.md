@@ -36,8 +36,8 @@ const configuration = {
     indexerHttpUrl: 'http://localhost:8088/api/v4/graphql',
   },
   txHistoryStorage: new InMemoryTransactionHistoryStorage(),
-  // Where this chain hands over to ledger-v9: the schedule of a chain born on ledger-v9, as a 2.x node runs. The
-  // final mainnet fork constant is not yet fixed, so a chain that hands over elsewhere states `{ v9: ... }` here.
+  // Where this chain hands over to each ledger version: the schedule the node lines report. The final mainnet fork
+  // constants are not yet fixed, so a chain that hands over elsewhere states `{ v9: ..., v10: ... }` here.
   forks: ProtocolVersion.NativeForkSchedule,
 };
 
@@ -116,7 +116,9 @@ const swapTx = await unshieldedWallet.initSwap(
 
 ## Exports
 
-- `UnshieldedWallet` - Main wallet class
+- `UnshieldedWallet` - The wallet, running the V1 variant below `forks.v9`, the V2 variant from it and the V3 variant
+  from `forks.v10`
+- `CustomForkingUnshieldedWallet` - The same wallet over the variant builders the caller chooses, keyed `v1`, `v2`, `v3`
 - `UnshieldedWalletState` - Wallet state type
 - `KeyStore` - Key storage utilities (ledger-v9)
 - Storage utilities for persistence
@@ -127,10 +129,10 @@ Variant internals are published under three subpaths, one per ledger version:
 - V2 (ledger-v9) variant internals via `@midnightntwrk/wallet-sdk-unshielded-wallet/v2`
 - V1 (ledger-v8) variant internals via `@midnightntwrk/wallet-sdk-unshielded-wallet/v1`
 
-The production wallet registers both variants and hands over at `forks.v9`; `./v1` is the ledger-v8 half on its own, for
-code that needs the ledger that produced ledger-v8 history. The two are not interchangeable — `./v1` has no ECDSA
-support (ledger-v8 has a single signature scheme) and carries its own ledger-v8 `createKeystore`, whose secret is a
-plain `Uint8Array` rather than the root export's `{kind, secret}`.
+The production wallet registers all three variants and hands over at `forks.v9` and `forks.v10`; `./v1` is the ledger-v8
+variant on its own, for code that needs the ledger that produced ledger-v8 history. It is not interchangeable with the
+others — `./v1` has no ECDSA support (ledger-v8 has a single signature scheme) and carries its own ledger-v8
+`createKeystore`, whose secret is a plain `Uint8Array` rather than the root export's `{kind, secret}`.
 
 ```typescript
 import { V2Builder, RunningV2Variant } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v2';

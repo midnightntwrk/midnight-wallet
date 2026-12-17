@@ -313,7 +313,7 @@ describe('an unshielded wallet on the V3 variant', () => {
       expect(sortedValues((yield* publicState(wallet)).availableCoins)).toEqual([100n, 200n]);
     }).pipe(Effect.scoped, Effect.runPromise));
 
-  it('restores a snapshot it wrote onto the V3 variant, with what it held', async () =>
+  it('restores a snapshot it wrote onto the V3 variant directly, with what it held and no hand-over', async () =>
     Effect.gen(function* () {
       const wallet = yield* syncedWallet(v10Version);
 
@@ -327,6 +327,8 @@ describe('an unshielded wallet on the V3 variant', () => {
       expect(tag).toBe(V3Tag);
       const state = yield* Effect.promise(() => rx.firstValueFrom(restored.state));
       expect(valuesOf(utxosOf(eitherCoreStateOf(state)))).toEqual([100n, 200n]);
+      // The snapshot names its writer, so it goes home rather than to the variant below and across the fork again.
+      expect(yield* wallet.v3Migration).toStrictEqual(Option.none());
     }).pipe(Effect.scoped, Effect.runPromise));
 });
 
