@@ -39,11 +39,12 @@ import {
   mintable,
   translationStub,
   v10Payment,
+  simulatedV10ChainRoot,
   v10TranslationStub,
   v8Payment,
   v9Payment,
 } from './translationStub.js';
-import { totalValue } from './forkWalletAssertions.js';
+import { coinIndices, coinValues, merkleRoot, totalValue, treeSize } from './forkWalletAssertions.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -70,6 +71,14 @@ const epochCoins = (): Readonly<{ v8: readonly MintedCoin[]; v9: readonly Minted
     v9: [mintable(tokenType, 300n, us)],
   };
 };
+
+/**
+ * Where the wallet's coins sit once both earlier epochs have paid it: the stranger's coin takes index 1, so a tree that
+ * lost or re-ordered a commitment moves the wallet's coins off these.
+ */
+const walletValuesAcrossBothForks = [100n, 200n, 300n];
+const walletIndicesAcrossBothForks = [0n, 2n, 3n];
+const treeSizeAcrossBothForks = 4n;
 
 const valueTo = (coins: readonly MintedCoin[]): bigint =>
   coins
@@ -139,13 +148,18 @@ describe('A shielded wallet following one chain across both forks', () => {
   it('should hold on ledger-v10 every coin it was paid on ledger-v8 and ledger-v9, so both migrations carried its state', async () =>
     Effect.gen(function* () {
       const coins = epochCoins();
-      const { wallet } = yield* crossBothForks(coins);
+      const { wallet, v10 } = yield* crossBothForks(coins);
 
       const state = yield* wallet.currentState;
+      const chain = yield* v10.getLatestState();
 
       expect(yield* wallet.activeTag).toBe(V3Tag);
       expect(state.version).toBe(v10ForkVersion);
-      expect(totalValue(state.state)).toBe(valueTo([...coins.v8, ...coins.v9]));
+      expect(coinValues(state.state)).toEqual(walletValuesAcrossBothForks);
+      expect(coinIndices(state.state)).toEqual(walletIndicesAcrossBothForks);
+      // The stranger's commitment crossed too: the wallet's tree is the ledger-v10 chain's, not merely as tall.
+      expect(treeSize(state.state)).toBe(treeSizeAcrossBothForks);
+      expect(merkleRoot(state.state)).toBe(simulatedV10ChainRoot(chain));
     }).pipe(Effect.scoped, Effect.runPromise));
 
   it('should receive a ledger-v10 payment once it has crossed forks.v10', async () =>
@@ -159,6 +173,10 @@ describe('A shielded wallet following one chain across both forks', () => {
         (current) => totalValue(current.state) === valueTo([...coins.v8, ...coins.v9]) + 900n,
       );
 
-      expect(totalValue(state.state)).toBe(valueTo([...coins.v8, ...coins.v9, late]));
+      const chain = yield* v10.getLatestState();
+
+      expect(coinValues(state.state)).toEqual([...walletValuesAcrossBothForks, 900n]);
+      expect(coinIndices(state.state)).toEqual([...walletIndicesAcrossBothForks, treeSizeAcrossBothForks]);
+      expect(merkleRoot(state.state)).toBe(simulatedV10ChainRoot(chain));
     }).pipe(Effect.scoped, Effect.runPromise));
 });

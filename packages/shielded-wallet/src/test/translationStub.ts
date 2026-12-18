@@ -238,6 +238,16 @@ export const chainMerkleRoot = (chain: ledgerV9.ZswapChainState): bigint | undef
 /** The commitment tree of a simulated chain, as a root. */
 export const simulatedChainRoot = (state: V9.SimulatorState): bigint | undefined => chainMerkleRoot(state.ledger.zswap);
 
+/** The commitment tree of a simulated ledger-v10 chain, as a root, read the way {@link chainMerkleRoot} reads one. */
+export const simulatedV10ChainRoot = (state: V10.SimulatorState): bigint | undefined => {
+  const chain = state.ledger.zswap;
+  return chain.firstFree === 0n
+    ? new ledgerV10.ZswapLocalState().merkleTreeRoot
+    : new ledgerV10.ZswapLocalState().applyCollapsedUpdate(
+        new ledgerV10.MerkleTreeCollapsedUpdate(chain, 0n, chain.firstFree - 1n),
+      ).merkleTreeRoot;
+};
+
 /**
  * The fork schedule of a chain these suites cross at the v9 fork only.
  *
