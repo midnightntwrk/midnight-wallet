@@ -71,10 +71,10 @@ import { V2Builder } from '../v2/V2Builder.js';
 import { type CoreWallet as V3CoreWallet } from '../v3/CoreWallet.js';
 import * as V3Migration from '../v3/Migration.js';
 import * as V3Sync from '../v3/Sync.js';
-import { type BlockData as V10BlockData, type WalletSyncUpdate as V3Update } from '../v3/SyncSchema.js';
+import { type BlockData as V10BlockData, WalletSyncUpdate as V3Update } from '../v3/SyncSchema.js';
 import { type TransactionHistoryService as V3TransactionHistoryService } from '../v3/TransactionHistory.js';
 import { V3Builder } from '../v3/V3Builder.js';
-import { asV2Items, asV1Items, type TimelineEvent } from './forkReplay.js';
+import { asReplayItems, asV1Items, type TimelineEvent } from './forkReplay.js';
 
 // =============================================================================
 // Observation channels
@@ -250,10 +250,20 @@ type V1SourceConfiguration = Readonly<{
   syncTime: Date;
 }>;
 
-/** What the V2 variant is configured with: a source that does not exist yet. */
-type V2SourceConfiguration = Readonly<{
-  /** The replay — the indexer's re-emission of the timeline — which only exists once the fork has happened. */
+/** What the V2 and V3 variants are configured with: a source that does not exist yet. */
+type ReplaySourceConfiguration = Readonly<{
+  /**
+   * The replay — the indexer's re-emission of the timeline — which only exists once the fork has happened.
+   *
+   * The V3 variant reads it on: the v10 fork re-emits nothing, so the events from `forks.v10` continue the replay.
+   */
   replayed: Effect.Effect<readonly TimelineEvent[], never>;
+  /**
+   * The wallet's `forks.v10`, from which the replay's events are framed as ledger-v10 frames them.
+   *
+   * Absent for a wallet whose V2 variant answers for the whole timeline.
+   */
+  v10ForkVersion?: ProtocolVersion.ProtocolVersion;
   syncTime: Date;
 }>;
 
@@ -283,21 +293,32 @@ const v1SyncService = (
  *   error channel.
  */
 const v2SyncService = (
-  configuration: V2SourceConfiguration,
+  configuration: ReplaySourceConfiguration,
 ): V2Sync.SyncService<V2CoreWallet, V9SecretKey, V2Update> => ({
   backgroundRepeat: V2Sync.BackgroundRepeat.Once(),
-  updates: (state, secretKey) => {
-    const from = resumeFrom(state.progress.appliedIndex);
-    return pipe(
-      configuration.replayed,
-      Effect.orDie,
-      Effect.map((replay) => replay.filter((event) => event.id > from)),
-      Effect.map((batch) => V2Update.create(asV2Items(batch), secretKey, configuration.syncTime)),
+  updates: (state, secretKey) =>
+    pipe(
+      replayFrom(configuration, state.progress.appliedIndex),
+      Effect.map((items) => V2Update.create(items, secretKey, configuration.syncTime)),
       Stream.fromEffect,
-    );
-  },
+    ),
   blockData: () => Effect.succeed(v9BlockData(configuration.syncTime)),
 });
+
+/** The replay from the wallet's cursor on, framed for whichever variant reads it. */
+const replayFrom = (configuration: ReplaySourceConfiguration, appliedIndex: bigint) => {
+  const from = resumeFrom(appliedIndex);
+  return pipe(
+    configuration.replayed,
+    Effect.orDie,
+    Effect.map((replay) =>
+      asReplayItems(
+        replay.filter((event) => event.id > from),
+        configuration.v10ForkVersion,
+      ),
+    ),
+  );
+};
 
 /**
  * The V2 variant's builder: the shipped one, reading the replay instead of an indexer.
@@ -333,24 +354,29 @@ export const v10BlockData = (timestamp: Date): V10BlockData => ({
 });
 
 /**
- * The V3 variant's builder over a source that never delivers anything.
+ * The ledger-v10 sync service: the replay read on past `forks.v10`, where the V2 variant handed over.
  *
  * @remarks
- *   For a timeline that never reaches `forks.v10`, which is every timeline {@link makeForkWallet} serves: the variant is
- *   registered, as the shipped wallet registers it, and never runs. A sync that cannot be reached must not need a
- *   source either.
+ *   On a timeline that never reaches `forks.v10` the variant is registered, as the shipped wallet registers it, and never
+ *   runs.
  */
-const unreachedV3Builder = () =>
+const v3SyncService = (
+  configuration: ReplaySourceConfiguration,
+): V3Sync.SyncService<V3CoreWallet, V10SecretKey, V3Update> => ({
+  backgroundRepeat: V3Sync.BackgroundRepeat.Once(),
+  updates: (state, secretKey) =>
+    pipe(
+      replayFrom(configuration, state.progress.appliedIndex),
+      Effect.map((items) => V3Update.create(items, secretKey, configuration.syncTime)),
+      Stream.fromEffect,
+    ),
+  blockData: () => Effect.succeed(v10BlockData(configuration.syncTime)),
+});
+
+const timelineV3Builder = () =>
   new V3Builder()
     .withDefaultTransactionType()
-    .withSync(
-      (_configuration: object): V3Sync.SyncService<V3CoreWallet, V10SecretKey, V3Update> => ({
-        backgroundRepeat: V3Sync.BackgroundRepeat.Once(),
-        updates: () => Stream.never,
-        blockData: () => Effect.succeed(v10BlockData(new Date(0))),
-      }),
-      () => V3Sync.makeDefaultSyncCapability(),
-    )
+    .withSync(v3SyncService, () => V3Sync.makeDefaultSyncCapability())
     .withSerializationDefaults()
     .withTransactingDefaults()
     .withCoinsAndBalancesDefaults()
@@ -379,7 +405,13 @@ export type ForkWalletConfig = Readonly<{
    * final.
    */
   forkVersion: ProtocolVersion.ProtocolVersion;
-  /** The seed both variants derive their dust key from. */
+  /**
+   * The version at which the V3 variant is registered, the wallet's `forks.v10`.
+   *
+   * Absent means {@link ProtocolVersion.V10NativeForkVersion}, which no timeline about the v9 fork alone reaches.
+   */
+  v10ForkVersion?: ProtocolVersion.ProtocolVersion;
+  /** The seed every variant derives its dust key from. */
   seed: Uint8Array;
   /**
    * Which class-level start the wallet is built through.
@@ -481,6 +513,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     replayed,
     networkId,
     forkVersion,
+    v10ForkVersion = ProtocolVersion.V10NativeForkVersion,
     seed,
     startFrom,
     dustParameters,
@@ -516,7 +549,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
   const WalletClass = CustomForkingDustWallet(
     {
       networkId,
-      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
+      forks: { v9: forkVersion, v10: v10ForkVersion },
       ...(chainVersionProbe !== undefined ? { chainVersionProbe } : {}),
       ...(dustTimelineStartProbe !== undefined ? { dustTimelineStartProbe } : {}),
     },
@@ -538,12 +571,13 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
           costParameters: { feeBlocksMargin: 5 },
           dustParameters: dustParameters.v9,
           replayed,
+          v10ForkVersion,
           syncTime,
         },
       },
       v3: {
-        builder: unreachedV3Builder(),
-        configuration: { networkId, costParameters: { feeBlocksMargin: 5 } },
+        builder: timelineV3Builder(),
+        configuration: { networkId, costParameters: { feeBlocksMargin: 5 }, replayed, v10ForkVersion, syncTime },
       },
     },
   );

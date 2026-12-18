@@ -51,6 +51,7 @@
 
 import { type WalletSyncSubscription as V1Item } from '../v1/Sync.js';
 import { type WalletSyncSubscription as V2Item } from '../v2/SyncSchema.js';
+import { type WalletSyncSubscription as V3Item } from '../v3/SyncSchema.js';
 
 /** The serialization header ledger-v8 frames an `Event` with. */
 const v8Header = 'midnight:event[v9]:';
@@ -166,13 +167,31 @@ export const asV1Items = (batch: readonly TimelineEvent[]): V1Item[] => {
   }));
 };
 
-/** The batch as the V2 variant's subscription sees it: the same events, re-framed for ledger-v9. */
-export const asV2Items = (batch: readonly TimelineEvent[]): V2Item[] => {
+/**
+ * The replay as the indexer serves it to the V2 and V3 variants: each event framed by the ledger that reported it.
+ *
+ * @remarks
+ *   Ledger-v9 frames an event reported below `forks.v10`, and ledger-v10 one reported from it. That is all the v10 fork
+ *   changes about a dust event, since it carries dust state across in place and re-emits nothing; a variant is handed
+ *   the other ledger's framing and has to leave it unread.
+ * @param batch The events, held in the ledger-v8 encoding as every {@link TimelineEvent} is.
+ * @param v10ForkVersion The version from which ledger-v10 reports, the wallet's `forks.v10`. Absent for a wallet whose
+ *   V2 variant answers for the whole timeline, which reads every event as ledger-v9 frames it.
+ * @returns The items, one per event, in the order given.
+ */
+export const asReplayItems = (batch: readonly TimelineEvent[], v10ForkVersion?: bigint): V2Item[] & V3Item[] => {
   const maxId = tipOf(batch);
-  return batch.map((event) => ({
-    id: event.id,
-    maxId,
-    protocolVersion: event.protocolVersion,
-    raw: hexOf(reframeAsV9(event.bytes)),
-  }));
+  return batch.map((event) => {
+    const v9Framed = reframeAsV9(event.bytes);
+    return {
+      id: event.id,
+      maxId,
+      protocolVersion: event.protocolVersion,
+      raw: hexOf(
+        v10ForkVersion !== undefined && BigInt(event.protocolVersion) >= v10ForkVersion
+          ? reframeAsV10(v9Framed)
+          : v9Framed,
+      ),
+    };
+  });
 };
