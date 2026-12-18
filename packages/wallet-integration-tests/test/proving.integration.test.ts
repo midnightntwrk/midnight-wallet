@@ -13,6 +13,7 @@
 import {
   type V9ProvingServiceEffect,
   makeV8ServerProvingServiceEffect,
+  makeV10ServerProvingServiceEffect,
   makeV9WasmProvingServiceEffect,
   fromV9ProvingProvider,
   makeV9ServerProvingServiceEffect,
@@ -20,6 +21,7 @@ import {
 } from '@midnightntwrk/wallet-sdk-capabilities/proving';
 import { HttpProverClient, WasmProver } from '@midnightntwrk/wallet-sdk-prover-client/effect';
 import { NetworkId } from '@midnightntwrk/wallet-sdk-abstractions';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { Effect, Either, Schedule, Duration, type Scope, pipe } from 'effect';
@@ -27,9 +29,15 @@ import { GenericContainer, Wait } from 'testcontainers';
 import { describe, expect, it, vi } from 'vitest';
 import { getNonDustImbalance } from './utils.js';
 
-const PROOF_SERVER_IMAGE: string = 'ghcr.io/midnight-ntwrk/proof-server:9.0.2';
-/** The proof server of the epoch before the boundary: no image serves both sides, so the ledger-v8 case needs its own. */
+/** The proof server from `forks.v9` up to `forks.v10`, which every ledger-v9 case here proves at. */
+const V9_PROOF_SERVER_IMAGE: string = 'ghcr.io/midnight-ntwrk/proof-server:9.0.2';
+/** The proof server below `forks.v9`: no image serves both sides, so the ledger-v8 case needs its own. */
 const V8_PROOF_SERVER_IMAGE: string = 'ghcr.io/midnight-ntwrk/proof-server:8.1.0';
+/**
+ * The proof server from `forks.v10`. It reads only ledger-v10's framing of a preimage, which ledger-v9's proof server
+ * refuses in turn, so the ledger-v10 case needs its own too.
+ */
+const V10_PROOF_SERVER_IMAGE: string = 'ghcr.io/midnight-ntwrk/proof-server:10.0.0-rc.1';
 const PROOF_SERVER_PORT: number = 6300;
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
@@ -49,7 +57,7 @@ const makeTransaction = () => {
 const proofServerContainerResource = Effect.acquireRelease(
   Effect.tryPromise({
     try: async () => {
-      return await new GenericContainer(PROOF_SERVER_IMAGE)
+      return await new GenericContainer(V9_PROOF_SERVER_IMAGE)
         .withExposedPorts(PROOF_SERVER_PORT)
         .withWaitStrategy(Wait.forListeningPorts())
         .withStartupTimeout(120_000)
@@ -214,6 +222,62 @@ describe('Ledger-v8 Server Proving', () => {
     strictness.verifySignatures = false;
     expect(() =>
       proven.wellFormed(ledgerV8.LedgerState.blank(NetworkId.NetworkId.Undeployed), strictness, new Date(0)),
+    ).not.toThrow();
+  });
+});
+
+/**
+ * Proving a transaction of the epoch from `forks.v10`, at the proof server of that epoch.
+ *
+ * @remarks
+ *   The ledger-v10 backend frames its requests with ledger-v10, whose preimages carry a tag of their own; a framing the
+ *   server did not expect is refused rather than misproved, so the request reaching the prover at all is half of what
+ *   this checks. The other half is ledger-v10 accepting, under a strictness that verifies native proofs, what came
+ *   back.
+ */
+describe('Ledger-v10 Server Proving', () => {
+  const v10ProofServer = Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () =>
+        new GenericContainer(V10_PROOF_SERVER_IMAGE)
+          .withExposedPorts(PROOF_SERVER_PORT)
+          .withWaitStrategy(Wait.forListeningPorts())
+          .withStartupTimeout(120_000)
+          .withReuse()
+          .start(),
+      catch: (error) => Effect.fail(error),
+    }),
+    (container) => Effect.promise(() => container.stop()),
+  ).pipe(
+    Effect.map((container) => new URL(`http://localhost:${container.getMappedPort(PROOF_SERVER_PORT)}`)),
+    Effect.retry(Schedule.spaced(Duration.millis(10))),
+  );
+
+  const aV10Transaction = (): ledgerV10.UnprovenTransaction => {
+    const recipient = ledgerV10.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 0));
+    const v10ShieldedTokenType = ledgerV10.shieldedToken().raw;
+    const coin = ledgerV10.createShieldedCoinInfo(v10ShieldedTokenType, 42n);
+    const output = ledgerV10.ZswapOutput.new(coin, 0, recipient.coinPublicKey, recipient.encryptionPublicKey);
+    const offer = ledgerV10.ZswapOffer.fromOutput(output, v10ShieldedTokenType, 42n);
+    return ledgerV10.Transaction.fromParts(NetworkId.NetworkId.Undeployed, offer);
+  };
+
+  it('proves a ledger-v10 transaction at a ledger-v10 proof server, and ledger-v10 verifies the proof', async () => {
+    const proven = await Effect.gen(function* () {
+      const provingServerUrl = yield* v10ProofServer;
+      return yield* makeV10ServerProvingServiceEffect({ provingServerUrl }).prove(aV10Transaction());
+    }).pipe(Effect.scoped, Effect.runPromise);
+
+    expect(proven).toBeInstanceOf(ledgerV10.Transaction);
+
+    const strictness = new ledgerV10.WellFormedStrictness();
+    strictness.enforceBalancing = false;
+    strictness.verifyNativeProofs = true;
+    strictness.verifyContractProofs = false;
+    strictness.enforceLimits = false;
+    strictness.verifySignatures = false;
+    expect(() =>
+      proven.wellFormed(ledgerV10.LedgerState.blank(NetworkId.NetworkId.Undeployed), strictness, new Date(0)),
     ).not.toThrow();
   });
 });
