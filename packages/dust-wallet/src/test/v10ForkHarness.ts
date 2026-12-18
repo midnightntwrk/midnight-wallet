@@ -40,53 +40,18 @@ import * as V2Sync from '../v2/Sync.js';
 import { type WalletSyncSubscription as V2Item, WalletSyncUpdate as V2Update } from '../v2/SyncSchema.js';
 import { V2Builder } from '../v2/V2Builder.js';
 import { type CoreWallet as V3CoreWallet } from '../v3/CoreWallet.js';
-import * as V3Migration from '../v3/Migration.js';
 import * as V3Sync from '../v3/Sync.js';
 import { type WalletSyncSubscription as V3Item, WalletSyncUpdate as V3Update } from '../v3/SyncSchema.js';
 import { V3Builder } from '../v3/V3Builder.js';
-import { type ForkedState, type TimelineUpdates, noOpV3History, v10BlockData } from './forkHarness.js';
+import {
+  type CapturedV3Migration,
+  type ForkedState,
+  type TimelineUpdates,
+  capturingV3Migration,
+  noOpV3History,
+  v10BlockData,
+} from './forkHarness.js';
 import { type TimelineEvent } from './forkReplay.js';
-
-/** Both ends of the hand-over to the V3 variant, as plain data. */
-export type CapturedV3Migration = Readonly<{
-  from: Readonly<{ appliedIndex: bigint; protocolVersion: bigint; dustCount: number }>;
-  to: Readonly<{
-    appliedIndex: bigint;
-    protocolVersion: bigint;
-    dustCount: number;
-    commitmentTreeRoot: bigint | undefined;
-    generationTreeRoot: bigint | undefined;
-  }>;
-}>;
-
-/** The V3 variant's cross-ledger migration, with both ends recorded on the way through. */
-const capturingV3Migration = (
-  captured: Deferred.Deferred<CapturedV3Migration>,
-): V3Migration.StateMigration<V2CoreWallet> => {
-  const inner = V3Migration.makeCrossLedgerMigration();
-  return {
-    migrate: (previousState) =>
-      pipe(
-        inner.migrate(previousState),
-        Effect.tap((migrated) =>
-          Deferred.succeed(captured, {
-            from: {
-              appliedIndex: previousState.progress.appliedIndex,
-              protocolVersion: previousState.protocolVersion,
-              dustCount: previousState.state.utxos.length,
-            },
-            to: {
-              appliedIndex: migrated.progress.appliedIndex,
-              protocolVersion: migrated.protocolVersion,
-              dustCount: migrated.state.utxos.length,
-              commitmentTreeRoot: migrated.state.commitmentTreeRoot(),
-              generationTreeRoot: migrated.state.generatingTreeRoot(),
-            },
-          }),
-        ),
-      ),
-  };
-};
 
 const hexOf = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
 

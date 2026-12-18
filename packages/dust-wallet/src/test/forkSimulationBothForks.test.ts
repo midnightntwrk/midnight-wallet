@@ -115,6 +115,19 @@ describe('a dust wallet following one timeline across both forks', () => {
       yield* Queue.offer(wire, [replay[0]]);
       yield* Deferred.succeed(replayed, replay);
 
+      // The v9 fork wiped dust, so the V2 variant opens holding none and re-discovers it from the replay.
+      const v2Migration = yield* wallet.awaitMigration;
+      expect(v2Migration.to.dustCount).toBe(0);
+      expect(v2Migration.to.appliedIndex).toBe(BigInt(DUST_EVENT_COUNT));
+
+      // The V2 variant hands over holding exactly the dust it re-discovered on ledger-v9, parked on the last event it
+      // applied; the v10 fork keeps that dust, so the V3 variant opens holding it rather than holding none.
+      const v3Migration = yield* wallet.awaitV3Migration;
+      expect(v3Migration.from.dustCount).toBe(replayedOnV9);
+      expect(v3Migration.from.appliedIndex).toBe(BigInt(DUST_EVENT_COUNT + replayedOnV9));
+      expect(v3Migration.to.dustCount).toBe(replayedOnV9);
+      expect(v3Migration.to.appliedIndex).toBe(v3Migration.from.appliedIndex);
+
       const v3State = yield* wallet.awaitState(
         (state) => state.version >= forks.v10 && state.state.progress.appliedIndex === BigInt(replayEndId),
       );

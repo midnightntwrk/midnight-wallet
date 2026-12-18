@@ -373,7 +373,48 @@ const v3SyncService = (
   blockData: () => Effect.succeed(v10BlockData(configuration.syncTime)),
 });
 
-const timelineV3Builder = () =>
+/** Both ends of the hand-over to the V3 variant, as plain data. */
+export type CapturedV3Migration = Readonly<{
+  from: Readonly<{ appliedIndex: bigint; protocolVersion: bigint; dustCount: number }>;
+  to: Readonly<{
+    appliedIndex: bigint;
+    protocolVersion: bigint;
+    dustCount: number;
+    commitmentTreeRoot: bigint | undefined;
+    generationTreeRoot: bigint | undefined;
+  }>;
+}>;
+
+/** The V3 variant's cross-ledger migration, with both ends recorded on the way through. */
+export const capturingV3Migration = (
+  captured: Deferred.Deferred<CapturedV3Migration>,
+): V3Migration.StateMigration<V2CoreWallet> => {
+  const inner = V3Migration.makeCrossLedgerMigration();
+  return {
+    migrate: (previousState) =>
+      pipe(
+        inner.migrate(previousState),
+        Effect.tap((migrated) =>
+          Deferred.succeed(captured, {
+            from: {
+              appliedIndex: previousState.progress.appliedIndex,
+              protocolVersion: previousState.protocolVersion,
+              dustCount: previousState.state.utxos.length,
+            },
+            to: {
+              appliedIndex: migrated.progress.appliedIndex,
+              protocolVersion: migrated.protocolVersion,
+              dustCount: migrated.state.utxos.length,
+              commitmentTreeRoot: migrated.state.commitmentTreeRoot(),
+              generationTreeRoot: migrated.state.generatingTreeRoot(),
+            },
+          }),
+        ),
+      ),
+  };
+};
+
+const timelineV3Builder = (captured: Deferred.Deferred<CapturedV3Migration>) =>
   new V3Builder()
     .withDefaultTransactionType()
     .withSync(v3SyncService, () => V3Sync.makeDefaultSyncCapability())
@@ -384,7 +425,7 @@ const timelineV3Builder = () =>
     .withKeysDefaults()
     .withStartAuxDefaults()
     .withCoinSelectionDefaults()
-    .withMigration(() => V3Migration.makeCrossLedgerMigration());
+    .withMigration(() => capturingV3Migration(captured));
 
 // =============================================================================
 // The wallet
@@ -481,6 +522,8 @@ export type ForkWallet = Readonly<{
   awaitMigration: Effect.Effect<CapturedMigration>;
   /** Both ends of the migration, or `None` if none has happened yet. */
   migration: Effect.Effect<Option.Option<CapturedMigration>>;
+  /** Resolves when the hand-over to the V3 variant happens, with both ends of it. */
+  awaitV3Migration: Effect.Effect<CapturedV3Migration>;
   /** The tag of the variant currently running — `V1Tag` before a migration, `V2Tag` after one. */
   activeTag: Effect.Effect<string | symbol>;
   /** The wallet's current state, whichever variant produced it. */
@@ -530,6 +573,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
   const keys = { v8: v8Key, v9: v9Key, v10: v10Key };
 
   const captured = Deferred.unsafeMake<CapturedMigration>(FiberId.none);
+  const capturedV3 = Deferred.unsafeMake<CapturedV3Migration>(FiberId.none);
 
   const v1Builder = new V1Builder()
     .withDefaultTransactionType()
@@ -581,7 +625,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
         },
       },
       v3: {
-        builder: timelineV3Builder(),
+        builder: timelineV3Builder(capturedV3),
         configuration: { networkId, costParameters: { feeBlocksMargin: 5 }, replayed, framing, syncTime },
       },
     },
@@ -607,6 +651,8 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
         start: Effect.promise(() => wallet.start(keys)),
 
         awaitMigration: Deferred.await(captured),
+
+        awaitV3Migration: Deferred.await(capturedV3),
 
         migration: Deferred.poll(captured).pipe(
           Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: Effect.asSome })),
