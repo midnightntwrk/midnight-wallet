@@ -176,13 +176,8 @@ describe('Projections-based synchronisation model', () => {
     await receiver.wallet.doSync(receiver.seeds);
 
     // Built on the event-based twin rather than on the projections wallet, and the same goes for the
-    // registration below. A projections wallet's dust sub-wallet is a `CustomDustWallet`: a single-variant
-    // composition, whose one variant answers for the whole protocol timeline. It therefore reports the minimum
-    // supported version and stamps everything it builds at that version. A facade acts at the lowest version
-    // its three sub-wallets report, so such a sub-wallet holds the facade below `forks.v9` for good — and the
-    // facade then refuses the shielded wallet's transaction, because the two sides of a boundary cannot be merged.
-    // Transacting belongs to the fork-aware event-based wallet; what this suite
-    // is about is whether the projections wallet then *sees* the result, which is asserted below unchanged.
+    // registration below: transacting is not what this suite measures. What it is about is whether the
+    // projections wallet then *sees* the result, which is asserted below unchanged.
     await fundedEventsSynced.wallet.waitForSyncedState();
 
     const ttl = new Date(Date.now() + 30 * 60 * 1000);

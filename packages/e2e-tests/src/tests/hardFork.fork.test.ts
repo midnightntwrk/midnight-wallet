@@ -264,11 +264,11 @@ const trackPhases = (facade: WalletFacade): rx.Observable<Tracked> =>
  *
  * @remarks
  *   The one composition no other suite reaches. `projectionsBasedSync.undeployed.test.ts` exercises projections on a
- *   chain that is on ledger-v9 from its first block, so it can use a single-variant wallet and never crosses anything;
- *   the shipped `DustWallet` crosses but syncs by events on both sides. This one does both: the V1 variant reads the
- *   chain by event replay, hands its state to the V2 variant's cross-ledger migration, and everything after the
- *   boundary is read by `makeEventLessSyncService` — which means a synced ledger-v9 state _is_ the proof that the
- *   projections path ran on a migrated state.
+ *   chain that is on ledger-v10 from its first block, so it never crosses anything; the shipped `DustWallet` crosses
+ *   but syncs by events on both sides. This one does both: the V1 variant reads the chain by event replay, hands its
+ *   state to the V2 variant's cross-ledger migration, and everything after the boundary is read by
+ *   `makeEventLessSyncService` — which means a synced ledger-v9 state _is_ the proof that the projections path ran on a
+ *   migrated state.
  *
  *   No `chainVersionProbe` is configured, deliberately: this chain's genesis carries the ledger-v8 runtime, so the probe
  *   the shipped wallet defaults to would answer "ledger-v8" and choose exactly the variant a wallet with no probe

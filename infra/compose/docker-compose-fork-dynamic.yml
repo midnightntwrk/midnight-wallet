@@ -1,6 +1,7 @@
 # The hard-fork e2e stack: a chain whose genesis carries the ledger-v8 runtime, running
-# on the ledger-v9 binary, with the indexer and proof server the smoke lane uses, plus the node
-# toolkit on hand to enact the fork through governance.
+# on the ledger-v9 binary, with the ledger-v9 line's indexer and proof server, plus the node toolkit on
+# hand to enact the fork through governance. The other stacks run the ledger-v10 line; this one
+# stays on the v9 fork's images, which are what it crosses.
 #
 # Driven by `packages/e2e-tests/src/tests/fork-fixture.ts` (vitest project `fork`). Every image tag is
 # overridable so the lane can follow node release candidates without an edit here. Ports bind to
