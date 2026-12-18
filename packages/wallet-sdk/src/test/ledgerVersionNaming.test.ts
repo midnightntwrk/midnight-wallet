@@ -12,8 +12,8 @@
 // limitations under the License.
 
 /**
- * The two sides of a protocol boundary are named by version, never by position; see "Naming the two sides of a fork" in
- * CLAUDE.md.
+ * The epochs of the fork schedule are named by version, never by position; see "Naming the epochs of the fork schedule"
+ * in CLAUDE.md.
  *
  * @remarks
  *   Ledger material is `V8`/`V9` and wallet variants are `V1`/`V2`, on the root barrel and on every subpath. What is

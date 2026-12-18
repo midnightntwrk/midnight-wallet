@@ -106,12 +106,14 @@ Plus external clients (`indexer-client` GraphQL, `node-client` Polkadot RPC, `pr
 management (`hd` BIP32/BIP39, `address-format` Bech32m). Each protocol-version variant follows Services (side-effecting:
 sync, proving, submission) + Capabilities (pure state transforms) with state in `SubscriptionRef` — details in ADR 0006.
 
-### Two ledgers, side by side
+### Three ledgers, side by side
 
-The SDK runs ledger-v8 below the protocol boundary and ledger-v9 from it, so both are installed and both are real:
+The SDK runs ledger-v8 below `forks.v9`, ledger-v9 from it and ledger-v10 from `forks.v10`, so all three are installed
+and all three are real:
 
 - **`@midnightntwrk/ledger-v8`** — ledger-v8, run by the `v1` variants below `forks.v9`
 - **`@midnightntwrk/ledger-v9`** — ledger-v9, run by the `v2` variants from `forks.v9`
+- **`@midnightntwrk/ledger-v10`** — ledger-v10, run by the `v3` variants from `forks.v10`
 - **Watch the scope.** Every Midnight package the SDK depends on comes from the public `@midnightntwrk` npm org.
   `@midnight-ntwrk` (hyphenated) is a legacy org that mirrors the same builds, and it is still in `node_modules`: the
   published releases `serialization-tests` restores from depend on it. A hyphenated import therefore resolves rather
@@ -120,57 +122,61 @@ The SDK runs ledger-v8 below the protocol boundary and ledger-v9 from it, so bot
 - Never hardcode a ledger version in SDK code that a wallet runs. Version travels as `ProtocolVersion` data;
   `packages/abstractions/src/WalletTransaction.ts` is how a transaction carries the version that built it.
 
-### The v1/v2 Twin Convention
+### The v1/v2/v3 Twin Convention
 
-Each of the three wallet packages holds **two variants of the same wallet**, one per ledger version, in sibling
+Each of the three wallet packages holds **three variants of the same wallet**, one per ledger version, in sibling
 directories under `src/`:
 
 - **`src/v1`** - the **V1** variant, on `@midnightntwrk/ledger-v8`. Active below the chain's `forks.v9`.
-- **`src/v2`** - the **V2** variant, on `@midnightntwrk/ledger-v9`. Active from `forks.v9` upwards.
+- **`src/v2`** - the **V2** variant, on `@midnightntwrk/ledger-v9`. Active from `forks.v9` up to `forks.v10`.
+- **`src/v3`** - the **V3** variant, on `@midnightntwrk/ledger-v10`. Active from `forks.v10` upwards.
 
-The two trees are near-identical modulo the ledger import: same file names, same exports with `V1`/`V2` in their names.
+The trees are near-identical modulo the ledger import: same file names, same exports with `V1`/`V2`/`V3` in their names.
 
-**Working rule: edit `v2`, then mirror the change into `v1` with the ledger swapped.** `v2` is where a change belongs
-first, because it is what the chain runs from `forks.v9`. A change that lands in only one twin is a bug that shows up as
-a wallet that misbehaves on one side of the fork.
+**Working rule: edit `v3`, then mirror the change into `v2` and `v1` with the ledger swapped.** `v3` is where a change
+belongs first, because it is what the chain runs from `forks.v10`. A change that lands in only some twins is a bug that
+shows up as a wallet that misbehaves in one epoch.
 
-**Justified `v9`-only exclusions.** A few things are deliberately absent from `v1` because no published ledger-v8 has
+**Justified exclusions from `v1`.** A few things are deliberately absent from `v1` because no published ledger-v8 has
 the API they need — the largest is dust's projections-based fast sync (`makeEventLessSyncService`), which rests on
-`DustLocalState` members that exist only in v9 and cannot be back-ported. These are permanent, not gaps to be closed;
-each is documented where it is excluded. Do not "fix" a missing `v1` counterpart without checking whether it is one of
-them.
+`DustLocalState` members that exist only from ledger-v9 and cannot be back-ported. These are permanent, not gaps to be
+closed; each is documented where it is excluded. Do not "fix" a missing `v1` counterpart without checking whether it is
+one of them.
 
-**The wallet layer above the twins is single.** `ShieldedWallet` / `DustWallet` / `UnshieldedWallet` each register both
-variants and hand over at `configuration.forks.v9`; the package's own `Default*Configuration` is declared by the
-package, not aliased to either variant's. `Custom*Wallet(configuration, builder)` is the single-variant composition. The
-wallet packages require `forks`; only the facade presets it (`DefaultForkSchedule`), handing every factory in
-`InitParams` a `ResolvedConfiguration` with it filled in, and `WalletFacade.resolveConfiguration` gives code outside a
-factory the same one. Do not push the preset down into the wallets or remove it from the facade — the facade README says
-why it sits exactly there.
+**The wallet layer above the twins is single.** `ShieldedWallet` / `DustWallet` / `UnshieldedWallet` each register all
+three variants and hand over at `configuration.forks.v9` and `configuration.forks.v10`; the package's own
+`Default*Configuration` is declared by the package, not aliased to any variant's.
+`Custom*Wallet(configuration, builder)` is the single-variant composition,
+`CustomForking*Wallet(configuration, { v1, v2, v3 })` the full one. The wallet packages require `forks`; only the facade
+presets it (`DefaultForkSchedule`), handing every factory in `InitParams` a `ResolvedConfiguration` with it filled in,
+and `WalletFacade.resolveConfiguration` gives code outside a factory the same one. Do not push the preset down into the
+wallets or remove it from the facade — the facade README says why it sits exactly there.
 
-### Naming the two sides of a fork
+### Naming the epochs of the fork schedule
 
 Names say **which version**, never **which side of the fork**. Two axes, decided by what a thing is:
 
-- **Wallet code is `V1`/`V2`.** Anything under a twin tree, and any variant, builder, tag, sync update, core wallet or
-  wallet error, carries the variant ordinal: `V1Builder`, `V1ShieldedVariant`, `TV1SyncUpdate`, `v1Builder`. V1 runs on
-  ledger-v8 below `forks.v9`; V2 runs on ledger-v9 from it. The ordinal is not the ledger major, because a variant is a
-  wallet implementation and more than one could serve a ledger version.
-- **Ledger code is `V8`/`V9`.** Anything typed by a ledger package or standing for one ledger's runtime - transactions,
-  keys, parameters, signatures, proving backends, validators, simulators, and the protocol-version epochs and stamps
-  that say which ledger made some bytes - carries the ledger version: `V8UnprovenTransaction`, `makeV9Backend`,
-  `v8Authoring`, `forks.v9`, `provers.v8`, `v8ProvingService.ts`, and `ledger-v8`/`ledger-v9` in prose.
+- **Wallet code is `V1`/`V2`/`V3`.** Anything under a twin tree, and any variant, builder, tag, sync update, core wallet
+  or wallet error, carries the variant ordinal: `V1Builder`, `V1ShieldedVariant`, `TV1SyncUpdate`, `v1Builder`. V1 runs
+  on ledger-v8 below `forks.v9`; V2 runs on ledger-v9 from it; V3 runs on ledger-v10 from `forks.v10`. The ordinal is
+  not the ledger major, because a variant is a wallet implementation and more than one could serve a ledger version.
+- **Ledger code is `V8`/`V9`/`V10`.** Anything typed by a ledger package or standing for one ledger's runtime -
+  transactions, keys, parameters, signatures, proving backends, validators, simulators, and the protocol-version epochs
+  and stamps that say which ledger made some bytes - carries the ledger version: `V8UnprovenTransaction`,
+  `makeV9Backend`, `v8Authoring`, `forks.v9`, `provers.v8`, `v8ProvingService.ts`, and
+  `ledger-v8`/`ledger-v9`/`ledger-v10` in prose.
 - **An intermediary is named for what it is.** A variant type over ledger-v8 material is `V1ShieldedVariant`; a
   conversion returning a ledger object is `asV8DustParameters`; one returning the v1 tree's own type is `asV1PublicKey`.
-- **Pairs are symmetric.** Where a v8-named thing has a twin, the twin is v9-named, never bare or "current". A file that
-  imports both ledgers aliases them `ledgerV8` and `ledgerV9`; bare `ledger` belongs only in a file that imports one,
-  which is what the twin trees do.
+- **Twins are symmetric.** Where a v8-named thing has twins, they are v9- and v10-named, never bare or "current". A file
+  that imports several ledgers aliases them `ledgerV8`, `ledgerV9` and `ledgerV10`; bare `ledger` belongs only in a file
+  that imports one, which is what the twin trees do.
 - **Relative words are fine when relative to a parameter, not to the fork**: `PreviousLedgerWallet` and
   `migrateState(previousState)` are relative to the variant at hand, `currentVariant` and `nextProtocolVersion` in the
   runtime to runtime state. Fork-neutral words stay too: `forks`, `ForkSchedule`, `forkVersion` for the boundary itself,
   `epochOf`, `*KeysByEpoch`, `Settled`/`Crossing`, `ForkSimulator`, `advanceToFork`, "hands over", "boundary".
-- **Prose** writes `ledger-v8`/`ledger-v9` or "the V1/V2 variant", says "below `forks.v9`" / "from `forks.v9`" for the
-  ranges, and names a fork by the version it introduces ("the v9 fork") wherever "the fork" could mean more than one.
+- **Prose** writes `ledger-v8`/`ledger-v9`/`ledger-v10` or "the V1/V2/V3 variant", says "below `forks.v9`" / "from
+  `forks.v9`" / "from `forks.v10`" for the ranges, and names a fork by the version it introduces ("the v9 fork")
+  wherever "the fork" could mean more than one.
 
 Never name a side by its position relative to the fork, or by recency. `scripts/check-fork-vocabulary.mjs` holds the
 retired words and fails `verify:check` and CI on any of them, in identifiers and prose alike; a line carrying
@@ -210,5 +216,5 @@ touched; full rationale and worked examples: `docs/CodingConventions.md`.
 - **Turbo's cache can be stale** after branch switches, rebases, or changes it doesn't track — bypass with `--force`
   (`yarn dist --force`, `yarn test --force`).
 - **A hyphen away from the legacy scope** — `@midnight-ntwrk/ledger-v8` still resolves, to a second copy of the ledger
-  (see Two ledgers, side by side); a ledger object the wallet rejects although it is plainly the right type is almost
+  (see Three ledgers, side by side); a ledger object the wallet rejects although it is plainly the right type is almost
   always a hyphenated import.
