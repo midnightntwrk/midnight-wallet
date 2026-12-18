@@ -66,6 +66,7 @@ sync updates, `{ v1, v2, v3 }`, rather than one type parameter per variant. `Shi
 `v10: ledgerV10.DustSecretKey.fromSeed(dustSeed)` to the keys a dust wallet is started with. `FacadeKeysByEpoch` requires
 `v10`, ledger-v10's shielded and dust key objects, and a facade started from seeds derives them too.
 `ForkSimulator.init` takes `forks: { v9, v10 }`, each `{ block, version, translator }`, instead of `forkBlock`,
-`forkVersion` and `translator`, which become `forks.v9`; `forks.v10.block` must be above `forks.v9.block`.
+`forkVersion` and `translator`, which become `forks.v9`; `forks.v9.block` must be above 0 and `forks.v10.block` above
+`forks.v9.block`.
 `advanceToFork` takes the fork to advance to, `'v9'` or `'v10'`, and the simulator exposes `forks` instead of `forkBlock`
 and `forkVersion`.

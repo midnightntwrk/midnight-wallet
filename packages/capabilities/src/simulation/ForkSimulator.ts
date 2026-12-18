@@ -74,8 +74,9 @@ export type ForkSimulatorConfig = Readonly<{
    * The chain's two forks, keyed like `ProtocolVersion.ForkSchedule`: `v9` hands the ledger-v8 chain over to ledger-v9,
    * `v10` the ledger-v9 chain over to ledger-v10.
    *
-   * Both are required. `v10.block` must be above `v9.block`, since the ledger-v9 chain begins at `v9.block` and would
-   * never reach a fork at or below it.
+   * Both are required. `v9.block` must be above 0, since the ledger-v8 chain's genesis block at height 0 carries its
+   * own version and so cannot carry the migration signal, and `v10.block` must be above `v9.block`, since the ledger-v9
+   * chain begins at `v9.block` and would never reach a fork at or below it.
    */
   forks: Readonly<{ v9: SimulatedFork; v10: SimulatedFork }>;
   /** Protocol version the ledger-v8 chain runs on. Defaults to {@link ProtocolVersion.MinSupportedVersion}. */
@@ -213,11 +214,18 @@ export class ForkSimulator {
    * chain is constructed when the chain before it reaches its fork block.
    *
    * @param config - Configuration options
-   * @returns Effect that produces a ForkSimulator; it dies if `forks.v10.block` is not above `forks.v9.block`
+   * @returns Effect that produces a ForkSimulator; it dies if `forks.v9.block` is not above 0, or `forks.v10.block` not
+   *   above `forks.v9.block`
    */
   static init(config: ForkSimulatorConfig): Effect.Effect<ForkSimulator, never, Scope.Scope> {
     return Effect.gen(function* () {
       const { forks } = config;
+      if (forks.v9.block <= 0n) {
+        return yield* Effect.dieMessage(
+          `forks.v9.block must be above 0 (it is ${forks.v9.block}): the ledger-v8 chain's genesis block at height 0 ` +
+            'carries its own version, so a v9 fork at or below it could never stamp the migration signal',
+        );
+      }
       if (forks.v10.block <= forks.v9.block) {
         return yield* Effect.dieMessage(
           `forks.v10.block must be above forks.v9.block (${forks.v10.block} <= ${forks.v9.block}): the ledger-v9 chain ` +
