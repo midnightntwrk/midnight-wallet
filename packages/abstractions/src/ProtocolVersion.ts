@@ -89,10 +89,11 @@ export const V9NativeForkVersion: ProtocolVersion = ProtocolVersion(2_000_000n);
  * The protocol version ledger-v10 begins at, for the node line that runs it.
  *
  * @remarks
- *   Measured, not assumed, the same way as {@link V9NativeForkVersion}: a `midnight-node` 3.x (runtime `spec_version`
- *   3000000) reports protocol version `3000000` on its blocks and ledger events. A chain running the 2.x line reports a
- *   lower value, so this boundary places such a chain in the ledger-v9 epoch, and a chain on the 3.x runtime in the
- *   ledger-v10 epoch, whether it was born on it or upgraded into it.
+ *   The runtime `spec_version` of `midnight-node` 3.0, by the mapping measured for {@link V9NativeForkVersion}: a block's
+ *   protocol version is the `spec_version` of the runtime that produced it, which is how preview and preprod report
+ *   `2001100` from the first block their 2.1.x runtime ran. A chain running the 2.x line reports a lower value, so this
+ *   boundary places such a chain in the ledger-v9 epoch, and a chain on the 3.x runtime in the ledger-v10 epoch,
+ *   whether it was born on it or upgraded into it.
  */
 export const V10NativeForkVersion: ProtocolVersion = ProtocolVersion(3_000_000n);
 
