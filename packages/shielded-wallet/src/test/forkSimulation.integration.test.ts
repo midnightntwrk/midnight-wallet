@@ -35,7 +35,7 @@
  *
  *   **Integration tier because of a build step, not infra.** The translation is a WASM artifact built from
  *   `packages/state-translation/wasm`, so it has to be compiled first; this package's `turbo.json` declares
- *   `test:integration` dependent on that package's `build:wasm`, exactly as `capabilities` does. Nothing here needs
+ *   `test:integration` dependent on that package's `artifacts` gate, exactly as `capabilities` does. Nothing here needs
  *   Docker or a network, and nothing is skipped — if the artifact were missing these tests would fail rather than pass
  *   vacuously.
  */
