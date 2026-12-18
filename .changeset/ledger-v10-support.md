@@ -27,7 +27,8 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
   Validation checks ledger-v10 transactions from `forks.v10` (`makeV10ValidationServiceEffect`), block data reads
   ledger-v10 parameters there, and `AnyLedgerParameters` includes them. Adds the ledger-v10 simulator (`V10.Simulator`),
   `makeV10SimulatorSubmissionService` and `makeV10SimulatorBlockDataFetcher`; `AnyVersionFinalizedTransaction` includes
-  ledger-v10's.
+  ledger-v10's. `ForkSimulator` crosses both forks, from ledger-v8 through ledger-v9 to ledger-v10, with `v10()`,
+  `awaitV10()` and `v10BlockProducer`.
 - `@midnightntwrk/wallet-sdk-shielded`: adds the V3 variant on ledger-v10 (`/v3`), which `ShieldedWallet` runs from
   `forks.v10`, handing over from V2 with the cross-ledger migration; a snapshot it writes names `v3` as its writer.
 - `@midnightntwrk/wallet-sdk-unshielded-wallet`: adds the V3 variant on ledger-v10 (`/v3`), which `UnshieldedWallet` runs
@@ -64,3 +65,7 @@ sync updates, `{ v1, v2, v3 }`, rather than one type parameter per variant. `Shi
 `ForkingDustVariants` take one record of sync updates. `DustKeysByEpoch` requires `v10`: add
 `v10: ledgerV10.DustSecretKey.fromSeed(dustSeed)` to the keys a dust wallet is started with. `FacadeKeysByEpoch` requires
 `v10`, ledger-v10's shielded and dust key objects, and a facade started from seeds derives them too.
+`ForkSimulator.init` takes `forks: { v9, v10 }`, each `{ block, version, translator }`, instead of `forkBlock`,
+`forkVersion` and `translator`, which become `forks.v9`; `forks.v10.block` must be above `forks.v9.block`.
+`advanceToFork` takes the fork to advance to, `'v9'` or `'v10'`, and the simulator exposes `forks` instead of `forkBlock`
+and `forkVersion`.

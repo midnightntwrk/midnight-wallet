@@ -32,7 +32,7 @@ import { translateLedgerState } from '@midnightntwrk/wallet-sdk-state-translatio
 import { Effect, type Array as Arr } from 'effect';
 import { describe, expect, it } from 'vitest';
 
-import { ForkSimulator, V8, translatorFromAsync, V9 } from '../index.js';
+import { ForkSimulator, V8, translatorFromAsync, unavailableTranslator, V9 } from '../index.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -65,12 +65,18 @@ const translator = translatorFromAsync(translateLedgerState);
 
 const baseConfig = {
   networkId,
-  forkBlock,
-  forkVersion,
   v8Version,
   v8BlockProducer: V8.immediateBlockProducer(undefined, V8.genesisStrictness),
   v9BlockProducer: V9.immediateBlockProducer(undefined, V9.genesisStrictness),
-  translator,
+  forks: {
+    v9: { block: forkBlock, version: forkVersion, translator },
+    // These tests cross the v9 fork only; the v10 one sits where the ledger-v9 chain is never driven.
+    v10: {
+      block: forkBlock + 1_000_000n,
+      version: ProtocolVersion.ProtocolVersion(forkVersion + 1_000_000n),
+      translator: unavailableTranslator,
+    },
+  },
 };
 
 /** Ledger-v8 genesis funding, so ledger-v8 holds something worth carrying across. */
@@ -97,7 +103,7 @@ describe('ForkSimulator over the real v8-to-v9 state translation', () => {
       // if they ever do not, this fails first and unambiguously, before anything downstream depends on it.
       const fork = yield* ForkSimulator.init(baseConfig);
 
-      const v9Chain = yield* fork.advanceToFork();
+      const v9Chain = yield* fork.advanceToFork('v9');
       const state = yield* v9Chain.getLatestState();
 
       expect(state.ledger).toBeInstanceOf(ledgerV9.LedgerState);
@@ -114,7 +120,7 @@ describe('ForkSimulator over the real v8-to-v9 state translation', () => {
       const fork = yield* ForkSimulator.init({ ...baseConfig, v8GenesisMints: v8GenesisMints });
       yield* fork.v8.submitTransaction(v8Transfer());
 
-      const v9Chain = yield* fork.advanceToFork();
+      const v9Chain = yield* fork.advanceToFork('v9');
       const preState = yield* fork.v8.getLatestState();
       const postState = yield* v9Chain.getLatestState();
 
@@ -131,7 +137,7 @@ describe('ForkSimulator over the real v8-to-v9 state translation', () => {
       const fork = yield* ForkSimulator.init({ ...baseConfig, v8GenesisMints: v8GenesisMints });
       yield* fork.v8.submitTransaction(v8Transfer());
 
-      const v9Chain = yield* fork.advanceToFork();
+      const v9Chain = yield* fork.advanceToFork('v9');
       const carried = v9CommitmentCount((yield* v9Chain.getLatestState()).ledger.serialize());
       // Without this, a translation that carried nothing would still satisfy the count below as 0 + 1, and "on top of
       // the translated state" would not actually be what was tested.
@@ -153,7 +159,7 @@ describe('ForkSimulator over the real v8-to-v9 state translation', () => {
       // recognisably empty rather than to whatever ledger-v9's own blank state happens to be.
       const fork = yield* ForkSimulator.init(baseConfig);
 
-      const v9Chain = yield* fork.advanceToFork();
+      const v9Chain = yield* fork.advanceToFork('v9');
       const postState = yield* v9Chain.getLatestState();
 
       expect(v9CommitmentCount(postState.ledger.serialize())).toBe(0n);
@@ -168,7 +174,7 @@ describe('ForkSimulator over the real v8-to-v9 state translation', () => {
       // nonces, so two ledger-v8 chains built from an identical config do *not* produce identical ledgers. That is the
       // harness being nondeterministic, which says nothing either way about the translation.
       const fork = yield* ForkSimulator.init({ ...baseConfig, v8GenesisMints: v8GenesisMints });
-      yield* fork.advanceToFork();
+      yield* fork.advanceToFork('v9');
       const v8State = (yield* fork.v8.getLatestState()).ledger.serialize();
 
       const first = yield* Effect.promise(() => translateLedgerState(v8State));

@@ -53,6 +53,7 @@ import {
   mintable,
   v9Payment,
   v8Payment,
+  crossingV9Only,
   translationStub,
 } from './translationStub.js';
 import {
@@ -256,11 +257,13 @@ describe('a shielded wallet restoring a snapshot through the class it was starte
       const coins = crossingCoins();
       const fork = yield* ForkSimulator.init({
         networkId,
-        forkBlock,
-        forkVersion,
         v8BlockProducer: V8.immediateBlockProducer(undefined, V8.genesisStrictness),
         v9BlockProducer: V9.immediateBlockProducer(undefined, V9.genesisStrictness),
-        translator: translationStub({ networkId, coins }),
+        forks: crossingV9Only({
+          block: forkBlock,
+          version: forkVersion,
+          translator: translationStub({ networkId, coins }),
+        }),
       });
       // Withholding the ledger-v9 source is what holds the wallet in the mid-crossing window: the hand-over happens,
       // and the first sync update that would complete it cannot arrive, because nothing is answering yet. That is the
@@ -281,7 +284,7 @@ describe('a shielded wallet restoring a snapshot through the class it was starte
         discard: true,
       });
       yield* wallet.awaitState((state) => totalValue(state.state) === walletTotal);
-      const v9 = yield* fork.advanceToFork();
+      const v9 = yield* fork.advanceToFork('v9');
 
       const migration = yield* wallet.awaitMigration;
       expect(migration.to.coinCount).toBe(walletValues.length);
@@ -338,11 +341,13 @@ describe('a shielded wallet restoring a snapshot through the class it was starte
       const coins = chainCoins();
       const fork = yield* ForkSimulator.init({
         networkId,
-        forkBlock,
-        forkVersion: v9Version,
         v8BlockProducer: V8.immediateBlockProducer(undefined, V8.genesisStrictness),
         v9BlockProducer: V9.immediateBlockProducer(undefined, V9.genesisStrictness),
-        translator: translationStub({ networkId, coins }),
+        forks: crossingV9Only({
+          block: forkBlock,
+          version: v9Version,
+          translator: translationStub({ networkId, coins }),
+        }),
       });
       const answering = yield* Deferred.make<V9.Simulator>();
 
@@ -375,7 +380,7 @@ describe('a shielded wallet restoring a snapshot through the class it was starte
       });
       expect(Option.getOrThrow(peekProtocolVersion(snapshot))).toBe(forkVersion);
 
-      const v9 = yield* fork.advanceToFork();
+      const v9 = yield* fork.advanceToFork('v9');
       yield* Deferred.succeed(answering, v9);
 
       const restored = wallet.walletClass.restore(snapshot);

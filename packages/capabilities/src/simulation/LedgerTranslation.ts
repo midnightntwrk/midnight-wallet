@@ -12,7 +12,8 @@
 // limitations under the License.
 
 /**
- * Translating a ledger-v8 state into a ledger-v9 one.
+ * Translating one ledger version's state into the next one's, across a fork: ledger-v8 into ledger-v9 at the v9 fork,
+ * ledger-v9 into ledger-v10 at the v10 fork.
  *
  * The translation itself is a ledger-side tool reached across a WASM boundary, so this module only describes the seam,
  * never the mechanism: serialized bytes in, serialized bytes out, as an `Effect`. Bytes because that is the only thing
@@ -23,19 +24,19 @@
 
 import { Data, Effect } from 'effect';
 
-/** Thrown when a ledger-v8 state cannot be translated into a ledger-v9 one. */
+/** Thrown when a ledger state cannot be translated into the next ledger version's. */
 export class LedgerTranslationError extends Data.TaggedError('LedgerTranslationError')<{
   message: string;
   cause?: unknown;
 }> {}
 
 /**
- * Translates a serialized ledger-v8 state into a serialized ledger-v9 one.
+ * Translates a serialized ledger state into the next ledger version's, serialized.
  *
  * Implementations own loading whatever performs the translation and running it to completion. Deserializing the result
- * is the caller's, so bytes that are not valid ledger-v9 state are reported as a translation failure.
+ * is the caller's, so bytes that are not valid state of the next ledger version are reported as a translation failure.
  */
-export type LedgerStateTranslator = (v8State: Uint8Array) => Effect.Effect<Uint8Array, LedgerTranslationError>;
+export type LedgerStateTranslator = (state: Uint8Array) => Effect.Effect<Uint8Array, LedgerTranslationError>;
 
 /**
  * Build a translator from an async function, turning anything it throws or rejects with into a
@@ -52,14 +53,14 @@ export type LedgerStateTranslator = (v8State: Uint8Array) => Effect.Effect<Uint8
  *   });
  *   ```;
  *
- * @param translate - Async translation of serialized ledger-v8 state into serialized ledger-v9 state
+ * @param translate - Async translation of a serialized ledger state into the next ledger version's
  * @returns A translator over that function
  */
 export const translatorFromAsync =
-  (translate: (v8State: Uint8Array) => Promise<Uint8Array>): LedgerStateTranslator =>
-  (v8State) =>
+  (translate: (state: Uint8Array) => Promise<Uint8Array>): LedgerStateTranslator =>
+  (state) =>
     Effect.tryPromise({
-      try: () => translate(v8State),
+      try: () => translate(state),
       catch: (cause) => new LedgerTranslationError({ message: 'Ledger state translation failed', cause }),
     });
 
@@ -72,6 +73,6 @@ export const translatorFromAsync =
 export const unavailableTranslator: LedgerStateTranslator = () =>
   Effect.fail(
     new LedgerTranslationError({
-      message: 'A v8-to-v9 ledger state translation is not yet available; supply a translator explicitly',
+      message: 'This ledger state translation is not yet available; supply a translator explicitly',
     }),
   );

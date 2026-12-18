@@ -39,10 +39,13 @@
 
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
-import { type NetworkId, type ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { type NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import {
   LedgerTranslationError,
+  unavailableTranslator,
+  type ForkSimulatorConfig,
   type LedgerStateTranslator,
+  type SimulatedFork,
   V9,
 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
 import { type LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
@@ -189,3 +192,22 @@ export const chainMerkleRoot = (chain: ledgerV9.ZswapChainState): bigint | undef
 
 /** The commitment tree of a simulated chain, as a root. */
 export const simulatedChainRoot = (state: V9.SimulatorState): bigint | undefined => chainMerkleRoot(state.ledger.zswap);
+
+/**
+ * The fork schedule of a chain these suites cross at the v9 fork only.
+ *
+ * @remarks
+ *   The fork simulator always schedules both forks. These suites drive the ledger-v9 chain only a few blocks past the v9
+ *   fork, so the v10 fork is placed a million blocks and versions beyond it, where it is never reached, with the
+ *   placeholder translation that fails loudly if it ever is.
+ * @param v9 - The v9 fork the suite crosses.
+ * @returns Both forks, the v10 one out of reach.
+ */
+export const crossingV9Only = (v9: SimulatedFork): ForkSimulatorConfig['forks'] => ({
+  v9,
+  v10: {
+    block: v9.block + 1_000_000n,
+    version: ProtocolVersion.ProtocolVersion(v9.version + 1_000_000n),
+    translator: unavailableTranslator,
+  },
+});

@@ -53,11 +53,14 @@ export class StateTranslationFailedError extends Error {
  * Translate a serialized ledger-v8 state into a serialized ledger-v9 one.
  *
  * Shaped for `translatorFromAsync` from `@midnightntwrk/wallet-sdk-capabilities`, which is how it reaches a
- * `ForkSimulator`.
+ * `ForkSimulator` as the translation of its v9 fork.
  *
  * @example
  *   ```typescript
- *   const fork = yield* ForkSimulator.init({ ...config, translator: translatorFromAsync(translateLedgerState) });
+ *   const fork = yield* ForkSimulator.init({
+ *     ...config,
+ *     forks: { v9: { block, version, translator: translatorFromAsync(translateLedgerState) }, v10 },
+ *   });
  *   ```;
  *
  * @param v8State - A ledger-v8 `LedgerState.serialize()`

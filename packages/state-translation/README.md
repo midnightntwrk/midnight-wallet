@@ -13,7 +13,7 @@ const v9State = ledgerV9.LedgerState.deserialize(await translateLedgerState(v8St
 
 **This package is private and test-only.** No wallet runtime path translates ledger state — a resync with ledger-v9 is
 the wallet's migration mechanism. What this exists for is testing a fork faithfully: a `ForkSimulator` in
-`@midnightntwrk/wallet-sdk-capabilities` can carry the ledger-v8 chain's own state across the boundary instead of
+`@midnightntwrk/wallet-sdk-capabilities` can carry the ledger-v8 chain's own state across its v9 fork instead of
 approximating it.
 
 ## Layout
