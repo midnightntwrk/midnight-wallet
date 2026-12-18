@@ -37,7 +37,7 @@ import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { Cause, Effect, Exit, Fiber, Option, pipe, type Array as Arr } from 'effect';
+import { Cause, Duration, Effect, Exit, Fiber, Option, pipe, type Array as Arr } from 'effect';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -91,6 +91,45 @@ const forksWith = (
   v9: { block: v9ForkBlock, version: v9ForkVersion, translator: translators.v9 ?? blankV9() },
   v10: { block: v10ForkBlock, version: v10ForkVersion, translator: translators.v10 ?? blankV10() },
 });
+
+/**
+ * A ledger state a blank one is not: one shielded mint, read off a throwaway chain of that ledger version.
+ *
+ * A chain built from a translation already opens on a blank ledger, so only a state that differs from blank shows the
+ * translated one was installed rather than discarded.
+ */
+const mintedV9Ledger = (): Effect.Effect<Uint8Array> =>
+  Effect.gen(function* () {
+    const chain = yield* V9.Simulator.init({
+      networkId,
+      genesisMints: [
+        {
+          type: 'shielded',
+          tokenType: ledgerV9.shieldedToken().raw,
+          amount: 1_000n,
+          recipient: ledgerV9.ZswapSecretKeys.fromSeed(seed(2)),
+        },
+      ],
+    });
+    return yield* chain.query((state) => state.ledger.serialize());
+  }).pipe(Effect.scoped);
+
+/** The ledger-v10 counterpart of {@link mintedV9Ledger}. */
+const mintedV10Ledger = (): Effect.Effect<Uint8Array> =>
+  Effect.gen(function* () {
+    const chain = yield* V10.Simulator.init({
+      networkId,
+      genesisMints: [
+        {
+          type: 'shielded',
+          tokenType: ledgerV10.shieldedToken().raw,
+          amount: 1_000n,
+          recipient: ledgerV10.ZswapSecretKeys.fromSeed(seed(2)),
+        },
+      ],
+    });
+    return yield* chain.query((state) => state.ledger.serialize());
+  }).pipe(Effect.scoped);
 
 /** Ledger-v8 genesis funding, so the ledger-v8 chain can do real work before the boundary. */
 const v8GenesisMints: Arr.NonEmptyArray<V8.GenesisMint> = [
@@ -420,16 +459,17 @@ describe('ForkSimulator state-translation handover', () => {
 
   it('starts the ledger-v9 chain from the translated state', async () =>
     Effect.gen(function* () {
-      const translated = ledgerV9.LedgerState.blank(networkId);
+      const translated = yield* mintedV9Ledger();
       const fork = yield* ForkSimulator.init({
         ...baseConfig,
-        forks: forksWith({ v9: translatorYielding(translated.serialize()) }),
+        forks: forksWith({ v9: translatorYielding(translated) }),
       });
 
       const v9Chain = yield* fork.advanceToFork('v9');
       const state = yield* v9Chain.getLatestState();
 
-      expect(state.ledger.serialize()).toEqual(translated.serialize());
+      expect(translated).not.toEqual(ledgerV9.LedgerState.blank(networkId).serialize());
+      expect(state.ledger.serialize()).toEqual(translated);
       // The boundary invariants hold on the translation path exactly as on the re-mint path.
       expect(V9.getCurrentBlockNumber(state)).toBe(v9ForkBlock);
       expect(V9.getLastBlock(state).protocolVersion).toBe(v9ForkVersion);
@@ -438,16 +478,17 @@ describe('ForkSimulator state-translation handover', () => {
 
   it('starts the ledger-v10 chain from the translated state', async () =>
     Effect.gen(function* () {
-      const translated = ledgerV10.LedgerState.blank(networkId);
+      const translated = yield* mintedV10Ledger();
       const fork = yield* ForkSimulator.init({
         ...baseConfig,
-        forks: forksWith({ v10: translatorYielding(translated.serialize()) }),
+        forks: forksWith({ v10: translatorYielding(translated) }),
       });
 
       const v10Chain = yield* fork.advanceToFork('v10');
       const state = yield* v10Chain.getLatestState();
 
-      expect(state.ledger.serialize()).toEqual(translated.serialize());
+      expect(translated).not.toEqual(ledgerV10.LedgerState.blank(networkId).serialize());
+      expect(state.ledger.serialize()).toEqual(translated);
       expect(V10.getCurrentBlockNumber(state)).toBe(v10ForkBlock);
       expect(state.protocolVersion).toBe(v10ForkVersion);
     }).pipe(Effect.scoped, Effect.runPromise));
@@ -511,6 +552,47 @@ describe('ForkSimulator state-translation handover', () => {
         expect(Exit.isFailure(exit)).toBe(true);
         const error = Exit.isFailure(exit) ? Cause.failureOption(exit.cause) : Option.none();
         expect(Option.getOrThrow(error)._tag).toBe('LedgerTranslationError');
+      }).pipe(Effect.scoped, Effect.runPromise),
+  );
+
+  // The v10 handover waits on the v9 one, so a waiter for the v10 fork has to hear about a v9 handover that failed —
+  // otherwise it blocks forever on a fork that can no longer happen.
+  it.each([
+    ['fails', 'Fail' as const],
+    ['dies', 'Die' as const],
+  ])(
+    'fails a waiter for the v10 fork when the v9 handover %s, without running the v10 translation',
+    async (_how, how) =>
+      Effect.gen(function* () {
+        const v10Inputs: Uint8Array[] = [];
+        const brokenV9: LedgerStateTranslator = () =>
+          how === 'Fail'
+            ? Effect.fail(new LedgerTranslationError({ message: 'v9 translation exploded' }))
+            : Effect.die(new Error('v9 translator exploded'));
+        const fork = yield* ForkSimulator.init({
+          ...baseConfig,
+          forks: forksWith({
+            v9: brokenV9,
+            v10: translatorYielding(ledgerV10.LedgerState.blank(networkId).serialize(), (input) =>
+              v10Inputs.push(input),
+            ),
+          }),
+        });
+
+        const waiting = yield* Effect.fork(fork.awaitV10());
+        yield* Effect.exit(fork.advanceToFork('v9'));
+        const exit = yield* pipe(Fiber.await(waiting), Effect.timeout(Duration.seconds(5)));
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        const cause = Exit.isFailure(exit) ? exit.cause : Cause.empty;
+        expect(
+          how === 'Fail'
+            ? Option.map(Cause.failureOption(cause), (error) => error.message)
+            : Option.map(Cause.dieOption(cause), String),
+        ).toEqual(Option.some(how === 'Fail' ? 'v9 translation exploded' : 'Error: v9 translator exploded'));
+        expect(v10Inputs).toEqual([]);
+        expect(Option.isNone(yield* fork.v9())).toBe(true);
+        expect(Option.isNone(yield* fork.v10())).toBe(true);
       }).pipe(Effect.scoped, Effect.runPromise),
   );
 
