@@ -37,6 +37,7 @@
  *   have nothing to carry.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { type NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -46,6 +47,7 @@ import {
   type ForkSimulatorConfig,
   type LedgerStateTranslator,
   type SimulatedFork,
+  V10,
   V9,
 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
 import { type LedgerOps } from '@midnightntwrk/wallet-sdk-utilities';
@@ -98,6 +100,18 @@ export const v9Payment = (networkId: NetworkId.NetworkId, coin: MintedCoin): led
   return ledgerV9.Transaction.fromParts(networkId, offer).eraseProofs();
 };
 
+/** The same payment again, built by ledger-v10. */
+export const v10Payment = (networkId: NetworkId.NetworkId, coin: MintedCoin): ledgerV10.ProofErasedTransaction => {
+  const output = ledgerV10.ZswapOutput.new(
+    { type: coin.type, nonce: coin.nonce, value: coin.value },
+    0,
+    coin.recipient.coinPublicKey,
+    coin.recipient.encryptionPublicKey,
+  );
+  const offer = ledgerV10.ZswapOffer.fromOutput<ledgerV10.PreProof>(output, coin.type, coin.value);
+  return ledgerV10.Transaction.fromParts(networkId, offer).eraseProofs();
+};
+
 export type TranslationStubConfig = Readonly<{
   networkId: NetworkId.NetworkId;
   /** Every ledger-v8 commitment, in the order the ledger-v8 chain created them. */
@@ -138,6 +152,37 @@ export const translationStub =
       Effect.mapError(
         (cause) =>
           new LedgerTranslationError({ message: 'The translation stub could not rebuild the ledger-v8 tree', cause }),
+      ),
+    );
+
+/**
+ * A stand-in for the ledger team's v9-to-v10 state translation, built the way {@link translationStub} is.
+ *
+ * @remarks
+ *   The v10 fork recasts the zswap state unchanged, so the ledger-v10 chain must open holding exactly the tree the
+ *   ledger-v9 chain ended with. Re-paying the same coins, in the same order, on a throwaway ledger-v10 chain reproduces
+ *   it, for the reason the module remarks give for the v9 fork. `config.coins` is therefore every commitment the
+ *   ledger-v9 chain ended with: the ledger-v8 ones it opened holding, then its own.
+ * @param config The network the reconstructed chain claims to be on, and the commitments it must end up holding.
+ * @returns A translator producing a ledger-v10 state whose commitment tree is the ledger-v9 chain's.
+ */
+export const v10TranslationStub =
+  (config: TranslationStubConfig): LedgerStateTranslator =>
+  () =>
+    Effect.gen(function* () {
+      const chain = yield* V10.Simulator.init({
+        networkId: config.networkId,
+        blockProducer: V10.immediateBlockProducer(undefined, V10.genesisStrictness),
+      });
+      yield* Effect.forEach(config.coins, (coin) => chain.submitTransaction(v10Payment(config.networkId, coin)), {
+        discard: true,
+      });
+      return yield* chain.query((state) => state.ledger.serialize());
+    }).pipe(
+      Effect.scoped,
+      Effect.mapError(
+        (cause) =>
+          new LedgerTranslationError({ message: 'The translation stub could not rebuild the ledger-v9 tree', cause }),
       ),
     );
 

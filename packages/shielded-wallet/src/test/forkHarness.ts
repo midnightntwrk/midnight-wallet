@@ -31,7 +31,12 @@ import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { type NetworkId, type ProtocolState, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
-import { type LedgerTranslationError, type V8, type V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
+import {
+  type LedgerTranslationError,
+  type V10,
+  type V8,
+  type V9,
+} from '@midnightntwrk/wallet-sdk-capabilities/simulation';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { Deferred, Effect, FiberId, Option, Stream, pipe } from 'effect';
 import {
@@ -198,19 +203,30 @@ const v2SyncService = (
     ),
 });
 
+/** What the V3 variant is configured with: a source that does not exist yet, and may never. */
+type DeferredV10SourceConfiguration = Readonly<{
+  networkId: NetworkId.NetworkId;
+  v10: Effect.Effect<V10.Simulator, LedgerTranslationError>;
+}>;
+
 /**
- * The ledger-v10 source of a chain that never reaches `forks.v10`.
+ * The ledger-v10 sync source, deferred until the chain crosses `forks.v10`.
  *
  * @remarks
- *   The V3 variant is registered because the wallet registers every variant, but no chain in these proofs hands over to
- *   it, so its sync is never started; were it started, it would wait rather than invent a chain.
+ *   Failures are defects for the reason {@link v2SyncService} gives. On a chain that never reaches `forks.v10` the source
+ *   never arrives, so a V3 variant started there waits rather than invent a chain.
  */
-const unreachedV3SyncService = (): V3.Sync.SyncService<
-  V3.CoreWallet,
-  ledgerV10.ZswapSecretKeys,
-  V3.Sync.SimulatorSyncUpdate
-> => ({
-  updates: () => Stream.never,
+const v3SyncService = (
+  configuration: DeferredV10SourceConfiguration,
+): V3.Sync.SyncService<V3.CoreWallet, ledgerV10.ZswapSecretKeys, V3.Sync.SimulatorSyncUpdate> => ({
+  updates: (state, secretKeys) =>
+    Stream.unwrap(
+      pipe(
+        configuration.v10,
+        Effect.orDie,
+        Effect.map((chain) => V3.Sync.makeSimulatorSyncService({ simulator: chain }).updates(state, secretKeys)),
+      ),
+    ),
 });
 
 // =============================================================================
@@ -228,6 +244,13 @@ export type ForkWalletConfig = Readonly<{
    * holds, which is why a crossing wallet has to arrive holding its own state.
    */
   v9: Effect.Effect<V9.Simulator, LedgerTranslationError>;
+  /**
+   * The ledger-v10 source, which only exists once the chain has crossed `forks.v10`.
+   *
+   * Absent for proofs about the v9 fork alone, whose chain never reaches `forks.v10`: the V3 variant is registered
+   * because the wallet registers every variant, but its source never arrives.
+   */
+  v10?: Effect.Effect<V10.Simulator, LedgerTranslationError>;
   networkId: NetworkId.NetworkId;
   /**
    * The version at which the V2 variant is registered.
@@ -237,7 +260,14 @@ export type ForkWalletConfig = Readonly<{
    * final.
    */
   forkVersion: ProtocolVersion.ProtocolVersion;
-  /** The seed both variants derive their keys from. */
+  /**
+   * The version at which the V3 variant is registered, the wallet's `forks.v10`.
+   *
+   * Absent means {@link ProtocolVersion.V10NativeForkVersion}, which no chain in the proofs about the v9 fork alone
+   * reaches.
+   */
+  v10ForkVersion?: ProtocolVersion.ProtocolVersion;
+  /** The seed every variant derives its keys from. */
   seed: Uint8Array;
   /**
    * Which class-level start the wallet is built through.
@@ -320,8 +350,10 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
   const {
     v8,
     v9,
+    v10 = Effect.never,
     networkId,
     forkVersion,
+    v10ForkVersion = ProtocolVersion.V10NativeForkVersion,
     seed,
     startFrom,
     chainVersionProbe,
@@ -358,10 +390,10 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     .withCoinSelectionDefaults()
     .withMigration(() => capturingCrossLedgerMigration(captured));
 
-  // Registered from `forks.v10`, which no chain here reaches: these proofs are about the v9 fork.
+  // Registered from `forks.v10`, which only a chain given a ledger-v10 source reaches.
   const v3Builder = new V3.V3Builder()
     .withDefaultTransactionType()
-    .withSync(unreachedV3SyncService, V3.Sync.makeSimulatorSyncCapability)
+    .withSync(v3SyncService, V3.Sync.makeSimulatorSyncCapability)
     .withSerializationDefaults()
     .withTransactingDefaults()
     .withCoinsAndBalancesDefaults()
@@ -374,13 +406,13 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
   const WalletClass = CustomForkingShieldedWallet(
     {
       networkId,
-      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
+      forks: { v9: forkVersion, v10: v10ForkVersion },
       ...(chainVersionProbe !== undefined ? { chainVersionProbe } : {}),
     },
     {
       v1: { builder: v1Builder, configuration: { networkId, simulator: v8 } },
       v2: { builder: v2Builder, configuration: { networkId, v9 } },
-      v3: { builder: v3Builder, configuration: { networkId } },
+      v3: { builder: v3Builder, configuration: { networkId, v10 } },
     },
   );
 
