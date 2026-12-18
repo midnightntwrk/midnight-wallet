@@ -231,6 +231,15 @@ jobs:
         run: |
           yarn turbo test-remote --log-order=stream -- $TEST_MODIFIER
 
+      - name: Check node RPC from the runner after a failed healthcheck
+        if: >-
+          failure() && steps.tests.outcome == 'failure' && inputs.modifier == '-t @healthcheck' && (inputs.network ==
+          'preview' || inputs.network == 'preprod')
+        timeout-minutes: 1
+        env:
+          NETWORK: ${{ inputs.network }}
+        run: node packages/e2e-tests/scripts/check-healthcheck-rpc.mjs
+
       # Uploaded even when tests failed or the run was stopped: a test saves its wallets' snapshots only when it passes,
       # and deletes them when it fails on its last attempt, so each run keeps the wallets whose tests passed and a lane
       # with some wallets cold rebuilds only those. A run uploads only when it passed every test, restored the previous
