@@ -49,6 +49,7 @@
  *       over.
  */
 
+import { type ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type WalletSyncSubscription as V1Item } from '../v1/Sync.js';
 import { type WalletSyncSubscription as V2Item } from '../v2/SyncSchema.js';
 import { type WalletSyncSubscription as V3Item } from '../v3/SyncSchema.js';
@@ -110,9 +111,10 @@ export const reframeAsV10 = (bytes: Uint8Array): Uint8Array => {
  *
  * @remarks
  *   Bytes rather than an `Event` instance, because `replayEventsWithChanges` takes ownership of the events it is handed
- *   (wasm-bindgen moves them) — so every delivery deserializes its own instance. Held in the ledger-v8 encoding
- *   throughout: whether an item is read as a ledger-v8 or a ledger-v9 event is decided by which variant is being fed,
- *   which is the fork itself expressed as a type.
+ *   (wasm-bindgen moves them) — so every delivery deserializes its own instance. Held in the ledger-v8 encoding, and
+ *   framed on the wire by the ledger that reported it ({@link ChainFraming}): the indexer serves an event's bytes as
+ *   they were stored, so every subscription is handed the same item and a variant has to leave unread the ones another
+ *   ledger framed.
  */
 export type TimelineEvent = Readonly<{
   /** The indexer's event id. One id space, shared by the ledger-v8 timeline and the replay that continues it. */
@@ -150,48 +152,52 @@ const tipOf = (batch: readonly TimelineEvent[]): number => batch.at(-1)?.id ?? 0
 
 const hexOf = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
 
+/** Which ledger framed an event the chain reported at a given protocol version. */
+export type ChainFraming = (protocolVersion: number) => 'v8' | 'v9' | 'v10';
+
 /**
- * The batch as the V1 variant's subscription sees it: the events as ledger-v8 framed them.
+ * The framing of a chain that crosses both forks: ledger-v8 below `forks.v9`, ledger-v9 from it, ledger-v10 from
+ * `forks.v10`.
  *
  * @remarks
- *   Hex rather than an `Event` instance, because that is what the indexer serves and what the subscription now carries:
- *   whether this ledger version can read a given item is decided by the capability that applies it, not here.
+ *   Re-framing is all either fork changes about a dust event: the v9 fork's replay re-emits the same events under
+ *   ledger-v9's header, and the v10 fork carries dust state across in place and re-emits nothing.
+ * @param forks The chain's fork schedule.
+ * @returns The framing.
  */
-export const asV1Items = (batch: readonly TimelineEvent[]): V1Item[] => {
+export const framingAcross =
+  (forks: ProtocolVersion.ForkSchedule): ChainFraming =>
+  (protocolVersion) =>
+    BigInt(protocolVersion) >= forks.v10 ? 'v10' : BigInt(protocolVersion) >= forks.v9 ? 'v9' : 'v8';
+
+/** The framing of a chain on ledger-v9 throughout, which a single-variant wallet's V2 variant reads all of. */
+export const ledgerV9Throughout: ChainFraming = () => 'v9';
+
+const framed = (event: TimelineEvent, framing: ChainFraming): Uint8Array => {
+  const ledger = framing(event.protocolVersion);
+  return ledger === 'v8'
+    ? event.bytes
+    : ledger === 'v9'
+      ? reframeAsV9(event.bytes)
+      : reframeAsV10(reframeAsV9(event.bytes));
+};
+
+/**
+ * The batch as every variant's subscription sees it: each event framed by the ledger that reported it.
+ *
+ * @remarks
+ *   Hex rather than an `Event` instance, because that is what the indexer serves and what the subscription carries:
+ *   whether a ledger version can read a given item is decided by the capability that applies it, not here.
+ * @param batch The events, held in the ledger-v8 encoding as every {@link TimelineEvent} is.
+ * @param framing Which ledger framed each event, by the version the chain reported it at.
+ * @returns The items, one per event, in the order given.
+ */
+export const asWireItems = (batch: readonly TimelineEvent[], framing: ChainFraming): V1Item[] & V2Item[] & V3Item[] => {
   const maxId = tipOf(batch);
   return batch.map((event) => ({
     id: event.id,
     maxId,
     protocolVersion: event.protocolVersion,
-    raw: hexOf(event.bytes),
+    raw: hexOf(framed(event, framing)),
   }));
-};
-
-/**
- * The replay as the indexer serves it to the V2 and V3 variants: each event framed by the ledger that reported it.
- *
- * @remarks
- *   Ledger-v9 frames an event reported below `forks.v10`, and ledger-v10 one reported from it. That is all the v10 fork
- *   changes about a dust event, since it carries dust state across in place and re-emits nothing; a variant is handed
- *   the other ledger's framing and has to leave it unread.
- * @param batch The events, held in the ledger-v8 encoding as every {@link TimelineEvent} is.
- * @param v10ForkVersion The version from which ledger-v10 reports, the wallet's `forks.v10`. Absent for a wallet whose
- *   V2 variant answers for the whole timeline, which reads every event as ledger-v9 frames it.
- * @returns The items, one per event, in the order given.
- */
-export const asReplayItems = (batch: readonly TimelineEvent[], v10ForkVersion?: bigint): V2Item[] & V3Item[] => {
-  const maxId = tipOf(batch);
-  return batch.map((event) => {
-    const v9Framed = reframeAsV9(event.bytes);
-    return {
-      id: event.id,
-      maxId,
-      protocolVersion: event.protocolVersion,
-      raw: hexOf(
-        v10ForkVersion !== undefined && BigInt(event.protocolVersion) >= v10ForkVersion
-          ? reframeAsV10(v9Framed)
-          : v9Framed,
-      ),
-    };
-  });
 };

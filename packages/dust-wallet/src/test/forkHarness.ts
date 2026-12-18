@@ -74,7 +74,7 @@ import * as V3Sync from '../v3/Sync.js';
 import { type BlockData as V10BlockData, WalletSyncUpdate as V3Update } from '../v3/SyncSchema.js';
 import { type TransactionHistoryService as V3TransactionHistoryService } from '../v3/TransactionHistory.js';
 import { V3Builder } from '../v3/V3Builder.js';
-import { asReplayItems, asV1Items, type TimelineEvent } from './forkReplay.js';
+import { type ChainFraming, asWireItems, framingAcross, ledgerV9Throughout, type TimelineEvent } from './forkReplay.js';
 
 // =============================================================================
 // Observation channels
@@ -246,6 +246,8 @@ const resumeFrom = (appliedIndex: bigint): number => Number(appliedIndex) - 1;
 type V1SourceConfiguration = Readonly<{
   /** The ledger-v8 wire, one batch per emission. */
   batches: Stream.Stream<readonly TimelineEvent[]>;
+  /** Which ledger framed each event on the wire. */
+  framing: ChainFraming;
   /** The instant every batch is valued at, which has to be at or after the last event's block time. */
   syncTime: Date;
 }>;
@@ -258,12 +260,8 @@ type ReplaySourceConfiguration = Readonly<{
    * The V3 variant reads it on: the v10 fork re-emits nothing, so the events from `forks.v10` continue the replay.
    */
   replayed: Effect.Effect<readonly TimelineEvent[], never>;
-  /**
-   * The wallet's `forks.v10`, from which the replay's events are framed as ledger-v10 frames them.
-   *
-   * Absent for a wallet whose V2 variant answers for the whole timeline.
-   */
-  v10ForkVersion?: ProtocolVersion.ProtocolVersion;
+  /** Which ledger framed each event on the wire. */
+  framing: ChainFraming;
   syncTime: Date;
 }>;
 
@@ -278,7 +276,9 @@ const v1SyncService = (
       configuration.batches,
       Stream.map((batch) => batch.filter((event) => event.id > from)),
       Stream.filter((batch) => batch.length > 0),
-      Stream.map((batch) => V1Sync.WalletSyncUpdate.create(asV1Items(batch), secretKey, configuration.syncTime)),
+      Stream.map((batch) =>
+        V1Sync.WalletSyncUpdate.create(asWireItems(batch, configuration.framing), secretKey, configuration.syncTime),
+      ),
     );
   },
   blockData: () => Effect.succeed(v8BlockData(configuration.syncTime)),
@@ -312,9 +312,9 @@ const replayFrom = (configuration: ReplaySourceConfiguration, appliedIndex: bigi
     configuration.replayed,
     Effect.orDie,
     Effect.map((replay) =>
-      asReplayItems(
+      asWireItems(
         replay.filter((event) => event.id > from),
-        configuration.v10ForkVersion,
+        configuration.framing,
       ),
     ),
   );
@@ -546,10 +546,14 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     capturingCrossLedgerMigration(dustParameters.v9, captured),
   );
 
+  const forks = { v9: forkVersion, v10: v10ForkVersion };
+  // The timeline is one chain's, so every subscription is handed it as that chain framed it.
+  const framing = framingAcross(forks);
+
   const WalletClass = CustomForkingDustWallet(
     {
       networkId,
-      forks: { v9: forkVersion, v10: v10ForkVersion },
+      forks,
       ...(chainVersionProbe !== undefined ? { chainVersionProbe } : {}),
       ...(dustTimelineStartProbe !== undefined ? { dustTimelineStartProbe } : {}),
     },
@@ -561,6 +565,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
           costParameters: { feeBlocksMargin: 5 },
           dustParameters: dustParameters.v8,
           batches: v8,
+          framing,
           syncTime,
         },
       },
@@ -571,13 +576,13 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
           costParameters: { feeBlocksMargin: 5 },
           dustParameters: dustParameters.v9,
           replayed,
-          v10ForkVersion,
+          framing,
           syncTime,
         },
       },
       v3: {
         builder: timelineV3Builder(),
-        configuration: { networkId, costParameters: { feeBlocksMargin: 5 }, replayed, v10ForkVersion, syncTime },
+        configuration: { networkId, costParameters: { feeBlocksMargin: 5 }, replayed, framing, syncTime },
       },
     },
   );
@@ -654,6 +659,7 @@ export const makeSingleVariantWallet = (config: SingleVariantWalletConfig): Cust
       costParameters: { feeBlocksMargin: 5 },
       dustParameters: config.dustParameters,
       replayed: config.replayed,
+      framing: ledgerV9Throughout,
       syncTime: config.syncTime,
     },
     timelineV2Builder(),
