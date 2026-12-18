@@ -125,8 +125,8 @@ export const createWalletConfig = (
     },
     networkId: NetworkId.NetworkId.Undeployed,
     txHistoryStorage: new InMemoryTransactionHistoryStorage(UnshieldedEntrySchema),
-    // The ledger-v9-native node line these suites run against reports this protocol version, so the wallet reaches its
-    // V2 variant.
+    // The node line these suites run against reports a version from `forks.v10` of this schedule, so the wallet reaches
+    // its V3 variant.
     forks: ProtocolVersion.NativeForkSchedule,
   };
 

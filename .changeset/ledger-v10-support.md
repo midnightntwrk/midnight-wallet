@@ -7,6 +7,7 @@
 '@midnightntwrk/wallet-sdk-capabilities': major
 '@midnightntwrk/wallet-sdk-prover-client': major
 '@midnightntwrk/wallet-sdk-testkit': patch
+'@midnightntwrk/wallet-sdk-utilities': patch
 '@midnightntwrk/wallet-sdk': major
 ---
 
@@ -41,6 +42,9 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
   the V3 variant's configuration as `v3`. A V2 or V3 variant now refuses a migrated position its sync cannot resume
   from, as it refuses a restored one.
 - `@midnightntwrk/wallet-sdk-testkit`: `eventLessDustWallet` syncs from projections on the V3 variant too.
+- `@midnightntwrk/wallet-sdk-utilities`: the `TestContainers` helpers in `/testing` start the ledger-v10 line: node and
+  node toolkit 3.0.0-beta.1, from `ghcr.io/midnightntwrk`, and proof server 10.0.0-rc.1. A dev chain they start runs
+  ledger-v10 from genesis, and the proof server proves only ledger-v10 transactions.
 - `@midnightntwrk/wallet-sdk`: adds `./ledger/v10` for authoring ledger-v10 transactions, and `./shielded/v3`,
   `./unshielded/v3` and `./dust/v3` for each wallet's V3 variant; the root re-exports every change above.
 - `@midnightntwrk/wallet-sdk-prover-client`: `asV10ProvingProvider()` frames proof server requests with ledger-v10, whose

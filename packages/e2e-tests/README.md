@@ -50,7 +50,7 @@ yarn test-e2e src/tests/emptyWallet.universal.test.ts
 
 The hard-fork e2e is a further sub-project, `fork` (`src/tests/*.fork.test.ts`), and the only lane in which a wallet
 crosses a real protocol boundary. The `undeployed` and `remote` stacks boot the current node on its own genesis, so
-their chain is on ledger-v9 from block 1. This lane instead builds a genesis from the ledger-v8 node's spec, runs it on
+their chain is on ledger-v10 from block 1. This lane instead builds a genesis from the ledger-v8 node's spec, runs it on
 the ledger-v9 node binary alongside an indexer and a proof server, syncs a facade wallet on ledger-v8, enacts the ledger
 8 → 9 upgrade through the node toolkit's governance `runtime-upgrade`, and then asserts that the wallet crosses, settles
 on the new protocol version with its balances intact, and restores from its V2 snapshot. Its compose file is

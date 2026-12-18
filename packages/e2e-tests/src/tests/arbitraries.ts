@@ -15,11 +15,11 @@ import {
   ShieldedCoinPublicKey,
   ShieldedEncryptionPublicKey,
 } from '@midnightntwrk/wallet-sdk-address-format';
-import * as ledger from '@midnightntwrk/ledger-v9';
+import * as ledger from '@midnightntwrk/ledger-v10';
 import * as fc from 'fast-check';
 import { Record } from 'effect';
 
-import { type Transacting } from '@midnightntwrk/wallet-sdk-shielded/v2';
+import { type Transacting } from '@midnightntwrk/wallet-sdk-shielded/v3';
 type TokenTransfer = Transacting.TokenTransfer;
 
 export const recipientArbitrary = fc

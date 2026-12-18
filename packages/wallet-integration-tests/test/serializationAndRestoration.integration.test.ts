@@ -76,8 +76,8 @@ describe('Wallet serialization and restoration', () => {
     };
 
     unshieldedConfiguration = {
-      // The same boundary the shielded configuration names, for the same reason: this stack runs the
-      // ledger-v9-native node line, so the unshielded wallet reaches its V2 variant too.
+      // The same boundary the shielded configuration names, for the same reason: this stack runs the ledger-v10 node
+      // line from genesis, so the unshielded wallet reaches its V3 variant too.
       forks: ProtocolVersion.NativeForkSchedule,
       indexerClientConnection: {
         indexerWsUrl: `ws://localhost:${indexerPort}/api/v4/graphql/ws`,

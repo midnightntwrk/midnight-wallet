@@ -117,8 +117,9 @@ export const makeEnvironment = (
       relayURL: new URL(endpoints.nodeUrl),
       networkId: endpoints.networkId,
       txHistoryStorage: new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries),
-      // Every environment this testkit drives runs the ledger-v9-native node line, so the wallet reaches its V2
-      // variant; the final mainnet fork constant is still an open question.
+      // Each environment reports its own protocol version and this schedule places it in its epoch: the local
+      // undeployed chain runs ledger-v10 from its first block, a deployed network whichever ledger it has reached. The
+      // final mainnet fork constants are still an open question.
       forks: ProtocolVersion.NativeForkSchedule,
     };
   },
@@ -132,11 +133,10 @@ export const makeEnvironment = (
       indexerClientConnection: {
         indexerHttpUrl: endpoints.indexerHttpUrl,
       },
-      // The same boundary the shielded configuration names, for the same reason: this testkit's environments all run
-      // the ledger-v9-native node line, so the dust wallet reaches its V2 variant too.
+      // The same schedule the shielded configuration names, for the same reason.
       forks: ProtocolVersion.NativeForkSchedule,
       // A fresh wallet on a remote network that crossed the v9 fork starts its Dust at the boundary, when the search
-      // finds it, instead of replaying the ledger-v8 history. The local undeployed chain runs ledger-v9 from its first
+      // finds it, instead of replaying the ledger-v8 history. The local undeployed chain runs ledger-v10 from its first
       // block, so it has nothing to skip, and on a chain with no dust events yet the search would only wait out its
       // event-tip probe before every fresh wallet starts.
       skipLedgerV8DustHistory: network in NETWORK_PRESETS,

@@ -16,7 +16,7 @@
 // of their own, and while the address is idle it spaces those out: 30 s, then doubling up to 240 s, each ±20%. A
 // transaction is sent the moment it is indexed. So the wait here is placed after the spacing has reached its cap, which
 // is where a wallet that waited for a progress message to learn its own tip would read as unsynchronized for minutes.
-import * as ledger from '@midnightntwrk/ledger-v9';
+import * as ledger from '@midnightntwrk/ledger-v10';
 import { InMemoryTransactionHistoryStorage, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { DustWallet } from '@midnightntwrk/wallet-sdk-dust-wallet';
 import {

@@ -1,5 +1,7 @@
 services:
   proof-server:
+    # Follows the remote networks rather than the local stacks: a proof server reads one ledger's preimages, and the
+    # networks this lane targets have not reached `forks.v10`. Move it to the ledger-v10 line when they do.
     image: 'ghcr.io/midnight-ntwrk/proof-server:9.0.2'
     container_name: proof-server_$TESTCONTAINERS_UID
     cap_drop:

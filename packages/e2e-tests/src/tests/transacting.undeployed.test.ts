@@ -26,16 +26,16 @@ import { WalletBuilder } from '@midnightntwrk/wallet-sdk-runtime';
 import { type Variant, type WalletLike } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import {
   type CoinsAndBalances,
-  type DefaultRunningV2,
-  type DefaultV2Configuration,
-  type DefaultV2Variant,
+  type DefaultRunningV3,
+  type DefaultV3Configuration,
+  type DefaultV3Variant,
   type Keys,
-  V2Builder,
+  V3Builder,
   CoreWallet,
-  V2Tag,
+  V3Tag,
   type Transacting,
-} from '@midnightntwrk/wallet-sdk-shielded/v2';
-import * as ledger from '@midnightntwrk/ledger-v9';
+} from '@midnightntwrk/wallet-sdk-shielded/v3';
+import * as ledger from '@midnightntwrk/ledger-v10';
 import { Effect, pipe } from 'effect';
 import * as fc from 'fast-check';
 import { randomUUID } from 'node:crypto';
@@ -45,12 +45,12 @@ import { buildTestEnvironmentVariables, getComposeDirectory } from '@midnightntw
 import * as rx from 'rxjs';
 import { DockerComposeEnvironment, type StartedDockerComposeEnvironment } from 'testcontainers';
 import {
-  makeV9ServerProvingServiceEffect,
+  makeV10ServerProvingServiceEffect,
   singleVersionProvingServiceEffect,
   type DefaultProvingConfiguration,
   type VersionedProvingServiceEffect,
-  type V9UnboundTransaction,
-  type V9UnprovenTransaction,
+  type V10UnboundTransaction,
+  type V10UnprovenTransaction,
 } from '@midnightntwrk/wallet-sdk-capabilities/proving';
 import * as Submission from '@midnightntwrk/wallet-sdk-capabilities/submission';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -77,9 +77,9 @@ const shieldedTokenType = ledger.shieldedToken().raw;
  */
 describe.skip('Wallet transacting', () => {
   let startedEnvironment: StartedDockerComposeEnvironment;
-  let configuration: DefaultV2Configuration & Submission.DefaultSubmissionConfiguration & DefaultProvingConfiguration;
-  // Named separately from the configuration it also goes into: this suite builds a single ledger-v9 wallet, so it
-  // wants one ledger-v9 backend for every version rather than a boundary-aware registry.
+  let configuration: DefaultV3Configuration & Submission.DefaultSubmissionConfiguration & DefaultProvingConfiguration;
+  // Named separately from the configuration it also goes into: this suite builds a single ledger-v10 wallet, so it
+  // wants one ledger-v10 backend for every version rather than a boundary-aware registry.
   let provingServerUrl: URL;
 
   beforeEach(async () => {
@@ -119,7 +119,7 @@ describe.skip('Wallet transacting', () => {
     await startedEnvironment?.down();
   });
 
-  let Wallet: WalletLike.BaseWalletClass<[Variant.VersionedVariant<DefaultV2Variant>], DefaultV2Configuration>;
+  let Wallet: WalletLike.BaseWalletClass<[Variant.VersionedVariant<DefaultV3Variant>], DefaultV3Configuration>;
   type Wallet = WalletLike.WalletOf<typeof Wallet>;
   let walletKeys: ledger.ZswapSecretKeys;
   let wallet2Keys: ledger.ZswapSecretKeys;
@@ -128,7 +128,7 @@ describe.skip('Wallet transacting', () => {
   let coinsAndBalances: CoinsAndBalances.CoinsAndBalancesCapability<CoreWallet>;
   let keys: Keys.KeysCapability<CoreWallet>;
   let submissionService: Submission.SubmissionServiceEffect<ledger.FinalizedTransaction>;
-  let provingService: VersionedProvingServiceEffect<V9UnboundTransaction, V9UnprovenTransaction>;
+  let provingService: VersionedProvingServiceEffect<V10UnboundTransaction, V10UnprovenTransaction>;
 
   const getShieldedAddress = (state: CoreWallet | ledger.ZswapSecretKeys): ShieldedAddress => {
     return state instanceof ledger.ZswapSecretKeys
@@ -168,12 +168,12 @@ describe.skip('Wallet transacting', () => {
 
   beforeEach(async () => {
     submissionService = Submission.makeDefaultSubmissionServiceEffect<ledger.FinalizedTransaction>(configuration);
-    provingService = singleVersionProvingServiceEffect(makeV9ServerProvingServiceEffect({ provingServerUrl }));
+    provingService = singleVersionProvingServiceEffect(makeV10ServerProvingServiceEffect({ provingServerUrl }));
     Wallet = WalletBuilder.init()
-      .withVariant(ProtocolVersion.MinSupportedVersion, new V2Builder().withDefaults())
+      .withVariant(ProtocolVersion.MinSupportedVersion, new V3Builder().withDefaults())
       .build(configuration);
-    coinsAndBalances = Wallet.allVariantsRecord()[V2Tag].variant.coinsAndBalances;
-    keys = Wallet.allVariantsRecord()[V2Tag].variant.keys;
+    coinsAndBalances = Wallet.allVariantsRecord()[V3Tag].variant.coinsAndBalances;
+    keys = Wallet.allVariantsRecord()[V3Tag].variant.keys;
     walletKeys = ledger.ZswapSecretKeys.fromSeed(
       getShieldedSeed('0000000000000000000000000000000000000000000000000000000000000001'),
     );
@@ -183,8 +183,8 @@ describe.skip('Wallet transacting', () => {
     );
     wallet2 = Wallet.startFirst(Wallet, CoreWallet.initEmpty(wallet2Keys, Wallet.configuration.networkId));
 
-    await wallet.runtime.dispatch({ [V2Tag]: (v2) => v2.startSyncInBackground(walletKeys) }).pipe(Effect.runPromise);
-    await wallet2.runtime.dispatch({ [V2Tag]: (v2) => v2.startSyncInBackground(wallet2Keys) }).pipe(Effect.runPromise);
+    await wallet.runtime.dispatch({ [V3Tag]: (v3) => v3.startSyncInBackground(walletKeys) }).pipe(Effect.runPromise);
+    await wallet2.runtime.dispatch({ [V3Tag]: (v3) => v3.startSyncInBackground(wallet2Keys) }).pipe(Effect.runPromise);
   });
 
   afterEach(async () => {
@@ -213,7 +213,7 @@ describe.skip('Wallet transacting', () => {
 
     const result = await wallet.runtime
       .dispatch({
-        [V2Tag]: (v2: DefaultRunningV2) => {
+        [V3Tag]: (v3: DefaultRunningV3) => {
           const transferOutputs = rawOutputs.map(({ amount, type, receiverAddress }): TokenTransfer => {
             return {
               amount,
@@ -221,7 +221,7 @@ describe.skip('Wallet transacting', () => {
               receiverAddress: getShieldedAddress(receiverAddress),
             };
           });
-          return v2.transferTransaction(walletKeys, transferOutputs).pipe(
+          return v3.transferTransaction(walletKeys, transferOutputs).pipe(
             Effect.flatMap((unprovenTx) => provingService.prove(unprovenTx, ProtocolVersion.MinSupportedVersion)),
             Effect.map((tx) => tx.bind()),
             Effect.flatMap((tx) =>
@@ -260,8 +260,8 @@ describe.skip('Wallet transacting', () => {
 
     await wallet.runtime
       .dispatch({
-        [V2Tag]: (v2) =>
-          v2
+        [V3Tag]: (v3) =>
+          v3
             .transferTransaction(walletKeys, [
               {
                 type: ledger.shieldedToken().raw,
@@ -298,9 +298,9 @@ describe.skip('Wallet transacting', () => {
 
     const finalTx = await wallet.runtime
       .dispatch({
-        [V2Tag]: (v2) =>
+        [V3Tag]: (v3) =>
           pipe(
-            v2.initSwap(walletKeys, swapParams.inputs, swapParams.outputs),
+            v3.initSwap(walletKeys, swapParams.inputs, swapParams.outputs),
             Effect.andThen((unprovenTx) => provingService.prove(unprovenTx, ProtocolVersion.MinSupportedVersion)),
             Effect.map((tx) => tx.bind()),
           ),
@@ -308,9 +308,9 @@ describe.skip('Wallet transacting', () => {
       .pipe(
         Effect.andThen((tx) => {
           return wallet2.runtime.dispatch({
-            [V2Tag]: (v2) =>
+            [V3Tag]: (v3) =>
               pipe(
-                v2.balanceTransaction(wallet2Keys, tx),
+                v3.balanceTransaction(wallet2Keys, tx),
                 Effect.andThen((unprovenTx) => provingService.prove(unprovenTx!, ProtocolVersion.MinSupportedVersion)),
                 Effect.map((tx) => tx.bind()),
                 Effect.tap((tx) => submissionService.submitTransaction(tx, 'Finalized')),
