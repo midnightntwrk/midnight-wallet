@@ -94,8 +94,8 @@ turbo command.
 #### Rust (only for `packages/state-translation`)
 
 The repository is TypeScript apart from one Rust crate, `packages/state-translation/wasm`, which compiles the ledger's
-v8-to-v9 state translation to WASM. **Most work needs none of this**: `yarn dist`, `typecheck`, `lint` and `test:unit`
-have no Rust dependency. It is required to run the **integration tests** in `packages/capabilities` and
+v8-to-v9 and v9-to-v10 state translations to WASM. **Most work needs none of this**: `yarn dist`, `typecheck`, `lint`
+and `test:unit` have no Rust dependency. It is required to run the **integration tests** in `packages/capabilities` and
 `packages/state-translation`, whose `test:integration` declares a turbo dependency on that package's `artifacts` task —
 the gate that builds the WASM and verifies it translates.
 
@@ -114,7 +114,7 @@ cargo install wasm-bindgen-cli --version 0.2.108 --locked
 
 `scripts/build-wasm.sh` checks for each tool and says what is missing. See
 [`packages/state-translation/wasm/README.md`](packages/state-translation/wasm/README.md) for what the crate does, and
-for the vendored `midnight-storage` patch it applies on the way through.
+for the vendored `midnight-storage` patches it applies on the way through.
 
 ### Internal private registry and credentials
 
