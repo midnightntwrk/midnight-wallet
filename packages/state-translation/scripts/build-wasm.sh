@@ -144,8 +144,10 @@ fi
 
 echo "building $crate_lib for wasm32-unknown-unknown"
 # Run from the crate directory, not with --manifest-path: Cargo discovers `.cargo/config.toml` from the working
-# directory, and the crate's config may carry local dependency overrides.
-(cd "$crate_dir" && cargo build --target wasm32-unknown-unknown --profile wasm)
+# directory, and the crate's config may carry local dependency overrides. `--locked` because several dependencies are
+# git tags, which can move: the build compiles exactly the graph the committed Cargo.lock records, and a manifest the
+# lock no longer satisfies fails here instead of resolving something nobody reviewed. Moving a pin: wasm/README.md.
+(cd "$crate_dir" && cargo build --locked --target wasm32-unknown-unknown --profile wasm)
 
 # Clear the generated files only. `$out_dir` also holds the hand-written `.d.ts` that the loader's static import types
 # against, which is committed (see .gitignore) so `typecheck`, `lint` and `dist` need no Rust toolchain.

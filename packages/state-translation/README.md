@@ -47,10 +47,10 @@ yarn workspace @midnightntwrk/wallet-sdk-state-translation build:wasm
 
 Output lands in `wasm/pkg/`, which `src/` imports directly. Roughly 3 MB of wasm after `wasm-opt`.
 
-You rarely need to run it by hand: `turbo` builds it before any `test:integration` in this package or in
-`@midnightntwrk/wallet-sdk-capabilities`, which declare a dependency on the `artifacts` task. That is also why running
-those integration tests needs a Rust toolchain, while `dist`, `typecheck`, `lint` and `test:unit` do not — the `.d.ts`
-the import types against is committed.
+You rarely need to run it by hand: `turbo` builds it before any `test:integration` in this package,
+`@midnightntwrk/wallet-sdk-capabilities` or `@midnightntwrk/wallet-sdk-shielded`, which declare a dependency on the
+`artifacts` task. That is also why running those integration tests needs a Rust toolchain, while `dist`, `typecheck`,
+`lint` and `test:unit` do not — the `.d.ts` the import types against is committed.
 
 `artifacts` is this package's one public build task: a command-less gate meaning _the WASM exists and is known to
 translate_, which is `build:wasm` followed by the `verify:wasm` below. Anything outside this package depends on that
@@ -73,9 +73,10 @@ CI builds and verifies the artifact in the `Build WASM Translation` job, and the
 through the turbo cache.
 
 The import is static and there is no fallback: this package and the crate it wraps are the same unit, so a missing
-artifact is a broken build rather than a state worth modelling. Tests that exercise the real translation live in
-`src/test/stateTranslation.integration.test.ts` here (the adapter) and
-`packages/capabilities/src/simulation/test/forkStateTranslation.integration.test.ts` (the fork).
+artifact is a broken build rather than a state worth modelling. Tests that exercise the real translations live in
+`src/test/stateTranslation.integration.test.ts` here (the adapter),
+`packages/capabilities/src/simulation/test/forkStateTranslation.integration.test.ts` (the chain across both forks) and
+`packages/shielded-wallet/src/test/forkSimulation*.integration.test.ts` (a wallet across them).
 
 ## Errors
 

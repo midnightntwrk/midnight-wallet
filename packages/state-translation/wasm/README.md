@@ -32,6 +32,19 @@ tags node 3.0.0-beta.1 uses, through the `[patch.crates-io]` block of the **repo
 honours `[patch]` there, which is also why the `wasm` profile lives at the root. The two `midnight-storage` entries in
 that block are the patched copies described below.
 
+## Moving a pin
+
+The build script runs `cargo build --locked`: it compiles the graph the committed root `Cargo.lock` records and fails if
+the manifests ask for anything else, so a moved tag or an edited pin cannot change what is built unreviewed. To move a
+pin, edit the manifest, run the build script once — it vendors the patched storages and then stops at the lock — and
+update the lock from this directory, where the vendored copies now resolve:
+
+```bash
+cargo update -p <crate>    # or a bare `cargo update` to re-resolve everything
+```
+
+Then rebuild through the script and commit the manifest and `Cargo.lock` together.
+
 ## Iterating against a local checkout
 
 Cargo's `paths` override swaps in a local copy without touching `Cargo.toml`. Create a gitignored `.cargo/config.toml`
