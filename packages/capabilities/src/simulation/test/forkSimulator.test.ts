@@ -383,6 +383,26 @@ describe('ForkSimulator', () => {
       }).pipe(Effect.scoped, Effect.runPromise),
   );
 
+  // The ledger-v8 chain opens with its genesis block at height 0, stamped with its own version, so a v9 fork at or below
+  // that height could never stamp the migration signal on it.
+  it.each([
+    ['at', 0n],
+    ['below', -1n],
+  ])(
+    'refuses a v9 fork block %s the ledger-v8 genesis block, which carries no migration signal',
+    async (_where, block) =>
+      Effect.gen(function* () {
+        const forks = forksWith();
+        const exit = yield* Effect.exit(
+          ForkSimulator.init({ ...baseConfig, forks: { ...forks, v9: { ...forks.v9, block } } }),
+        );
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        const defect = Exit.isFailure(exit) ? Cause.dieOption(exit.cause) : Option.none();
+        expect(String(Option.getOrThrow(defect))).toContain('forks.v9.block must be above 0');
+      }).pipe(Effect.scoped, Effect.runPromise),
+  );
+
   it.each(['v9', 'v10'] as const)('surfaces a %s handover that dies, instead of never forking', async (dying) =>
     Effect.gen(function* () {
       // Each handover runs in a background fiber. If a defect there is not propagated to whoever is waiting for the
