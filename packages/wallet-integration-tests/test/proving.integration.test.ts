@@ -54,26 +54,32 @@ const makeTransaction = () => {
   return ledgerV9.Transaction.fromParts(NetworkId.NetworkId.Undeployed, offer);
 };
 
-const proofServerContainerResource = Effect.acquireRelease(
-  Effect.tryPromise({
-    try: async () => {
-      return await new GenericContainer(V9_PROOF_SERVER_IMAGE)
-        .withExposedPorts(PROOF_SERVER_PORT)
-        .withWaitStrategy(Wait.forListeningPorts())
-        .withStartupTimeout(120_000)
-        .withReuse()
-        .start();
-    },
-    catch: (error) => Effect.fail(error),
-  }),
-  (container) => Effect.promise(async () => await container.stop()),
-).pipe(
-  Effect.map((proofServerContainer) => {
-    const proofServerPort = proofServerContainer.getMappedPort(PROOF_SERVER_PORT);
-    return new URL(`http://localhost:${proofServerPort}`);
-  }),
-  Effect.retry(Schedule.spaced(Duration.millis(10))),
-);
+/**
+ * A proof server of the given image, reachable for the scope and stopped with it.
+ *
+ * @remarks
+ *   A start that fails is tried again a few times, and then fails with the start's own error, so an image that cannot run
+ *   reports why rather than retrying until the test times out.
+ */
+const proofServerAt = (image: string): Effect.Effect<URL, unknown, Scope.Scope> =>
+  Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () =>
+        new GenericContainer(image)
+          .withExposedPorts(PROOF_SERVER_PORT)
+          .withWaitStrategy(Wait.forListeningPorts())
+          .withStartupTimeout(120_000)
+          .withReuse()
+          .start(),
+      catch: (error) => error,
+    }),
+    (container) => Effect.promise(() => container.stop()),
+  ).pipe(
+    Effect.retry(Schedule.spaced(Duration.millis(10)).pipe(Schedule.intersect(Schedule.recurs(3)))),
+    Effect.map((container) => new URL(`http://localhost:${container.getMappedPort(PROOF_SERVER_PORT)}`)),
+  );
+
+const proofServerContainerResource = proofServerAt(V9_PROOF_SERVER_IMAGE);
 
 function runInterfaceTests<T extends V9ProvingServiceEffect>(
   implName: string,
@@ -180,22 +186,7 @@ describe('Server Proving Service', () => {
  *   ledger-v8 prover produced.
  */
 describe('Ledger-v8 Server Proving', () => {
-  const v8ProofServer = Effect.acquireRelease(
-    Effect.tryPromise({
-      try: () =>
-        new GenericContainer(V8_PROOF_SERVER_IMAGE)
-          .withExposedPorts(PROOF_SERVER_PORT)
-          .withWaitStrategy(Wait.forListeningPorts())
-          .withStartupTimeout(120_000)
-          .withReuse()
-          .start(),
-      catch: (error) => Effect.fail(error),
-    }),
-    (container) => Effect.promise(() => container.stop()),
-  ).pipe(
-    Effect.map((container) => new URL(`http://localhost:${container.getMappedPort(PROOF_SERVER_PORT)}`)),
-    Effect.retry(Schedule.spaced(Duration.millis(10))),
-  );
+  const v8ProofServer = proofServerAt(V8_PROOF_SERVER_IMAGE);
 
   const aV8Transaction = (): ledgerV8.UnprovenTransaction => {
     const recipient = ledgerV8.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 0));
@@ -236,22 +227,7 @@ describe('Ledger-v8 Server Proving', () => {
  *   back.
  */
 describe('Ledger-v10 Server Proving', () => {
-  const v10ProofServer = Effect.acquireRelease(
-    Effect.tryPromise({
-      try: () =>
-        new GenericContainer(V10_PROOF_SERVER_IMAGE)
-          .withExposedPorts(PROOF_SERVER_PORT)
-          .withWaitStrategy(Wait.forListeningPorts())
-          .withStartupTimeout(120_000)
-          .withReuse()
-          .start(),
-      catch: (error) => Effect.fail(error),
-    }),
-    (container) => Effect.promise(() => container.stop()),
-  ).pipe(
-    Effect.map((container) => new URL(`http://localhost:${container.getMappedPort(PROOF_SERVER_PORT)}`)),
-    Effect.retry(Schedule.spaced(Duration.millis(10))),
-  );
+  const v10ProofServer = proofServerAt(V10_PROOF_SERVER_IMAGE);
 
   const aV10Transaction = (): ledgerV10.UnprovenTransaction => {
     const recipient = ledgerV10.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 0));
