@@ -12,27 +12,28 @@
 // limitations under the License.
 
 /**
- * A fork whose handover is the real ledger-side v8-to-v9 state translation.
+ * Forks whose handovers are the real ledger-side state translations, v8-to-v9 and v9-to-v10.
  *
  * `forkSimulator.test.ts` specifies the seam with test-supplied translations, which is what pins its shape. This file
- * is the other half: the actual WASM translation in that slot, so the ledger-v9 chain starts from the ledger-v8 chain's
- * own state rather than from an approximation of it.
+ * is the other half: the actual WASM translations in those slots, so each chain starts from the previous chain's own
+ * state rather than from an approximation of it.
  *
- * **Integration tier because of a build step, not infra.** The translation is Rust — the ledger's translation crate
+ * **Integration tier because of a build step, not infra.** The translations are Rust — the ledger's translation crates
  * behind WASM bindings in `packages/state-translation/wasm` — so it has to be compiled first. `turbo` does that
  * automatically: `test:integration` depends on that package's `artifacts` gate, which builds the WASM and verifies it
  * translates, so the artifact is always present here and there is nothing to skip on. Nothing in this file needs Docker
  * or a network.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { translateV8ToV9LedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
+import { translateV8ToV9LedgerState, translateV9ToV10LedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
 import { Effect, type Array as Arr } from 'effect';
 import { describe, expect, it } from 'vitest';
 
-import { ForkSimulator, V8, translatorFromAsync, unavailableTranslator, V9 } from '../index.js';
+import { ForkSimulator, V8, translatorFromAsync, unavailableTranslator, V9, V10 } from '../index.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
@@ -179,6 +180,100 @@ describe('ForkSimulator over the real v8-to-v9 state translation', () => {
 
       const first = yield* Effect.promise(() => translateV8ToV9LedgerState(v8State));
       const second = yield* Effect.promise(() => translateV8ToV9LedgerState(v8State));
+
+      expect(first.length).toBeGreaterThan(0);
+      expect(first).toEqual(second);
+    }).pipe(Effect.scoped, Effect.runPromise));
+});
+
+const v10ForkVersion = ProtocolVersion.ProtocolVersion(forkVersion + 1n);
+const v10ForkBlock = forkBlock + 3n;
+
+const v10Keys = ledgerV10.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 1));
+const v10TokenType = ledgerV10.shieldedToken().raw;
+
+const v10Transfer = (): ledgerV10.ProofErasedTransaction => {
+  const coin = ledgerV10.createShieldedCoinInfo(v10TokenType, 100n);
+  const output = ledgerV10.ZswapOutput.new(coin, 0, v10Keys.coinPublicKey, v10Keys.encryptionPublicKey);
+  const offer = ledgerV10.ZswapOffer.fromOutput<ledgerV10.PreProof>(output, v10TokenType, 100n);
+  return ledgerV10.Transaction.fromParts(networkId, offer).eraseProofs();
+};
+
+/** Both handovers real: the ledger-v8 chain's state reaches ledger-v10 through both translations. */
+const bothForksConfig = {
+  ...baseConfig,
+  v10BlockProducer: V10.immediateBlockProducer(undefined, V10.genesisStrictness),
+  forks: {
+    v9: { block: forkBlock, version: forkVersion, translator },
+    v10: { block: v10ForkBlock, version: v10ForkVersion, translator: translatorFromAsync(translateV9ToV10LedgerState) },
+  },
+};
+
+const v10CommitmentCount = (ledger: Uint8Array): bigint =>
+  ledgerV10.ZswapChainState.deserializeFromLedgerState(ledger).firstFree;
+
+describe('ForkSimulator over the real v9-to-v10 state translation', () => {
+  it('accepts a translated ledger-v9 as ledger-v10 state', async () =>
+    Effect.gen(function* () {
+      const fork = yield* ForkSimulator.init(bothForksConfig);
+
+      const v10Chain = yield* fork.advanceToFork('v10');
+      const state = yield* v10Chain.getLatestState();
+
+      expect(state.ledger).toBeInstanceOf(ledgerV10.LedgerState);
+      expect(V10.getCurrentBlockNumber(state)).toBe(v10ForkBlock);
+      expect(V10.getLastBlock(state).protocolVersion).toBe(v10ForkVersion);
+      expect(state.protocolVersion).toBe(v10ForkVersion);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it("carries the ledger-v9 chain's coin commitments, ledger-v8's among them, across the v10 fork", async () =>
+    Effect.gen(function* () {
+      // Commitments from both earlier chains: the ledger-v8 ones reach ledger-v10 only through both translations, and
+      // the ledger-v9 one only through the second, so a count that matches says both crossed.
+      const fork = yield* ForkSimulator.init({ ...bothForksConfig, v8GenesisMints });
+      yield* fork.v8.submitTransaction(v8Transfer());
+      const v9Chain = yield* fork.advanceToFork('v9');
+      const fromV8 = v9CommitmentCount((yield* v9Chain.getLatestState()).ledger.serialize());
+      yield* v9Chain.submitTransaction(v9Transfer());
+
+      const v10Chain = yield* fork.advanceToFork('v10');
+      const preState = yield* v9Chain.getLatestState();
+      const postState = yield* v10Chain.getLatestState();
+
+      const carried = v9CommitmentCount(preState.ledger.serialize());
+      expect(carried).toBe(fromV8 + 1n);
+      expect(v10CommitmentCount(postState.ledger.serialize())).toBe(carried);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('applies a ledger-v10 transaction on top of the translated state', async () =>
+    Effect.gen(function* () {
+      const fork = yield* ForkSimulator.init({ ...bothForksConfig, v8GenesisMints });
+      yield* fork.v8.submitTransaction(v8Transfer());
+
+      const v10Chain = yield* fork.advanceToFork('v10');
+      const carried = v10CommitmentCount((yield* v10Chain.getLatestState()).ledger.serialize());
+      // Without this, a translation that carried nothing would still satisfy the count below as 0 + 1.
+      expect(carried).toBeGreaterThan(0n);
+
+      const block = yield* v10Chain.submitTransaction(v10Transfer());
+      const after = yield* v10Chain.getLatestState();
+
+      expect(block.number).toBeGreaterThan(v10ForkBlock);
+      // `carried + 1` can only hold if the ledger-v10 chain grew the tree the translation produced.
+      expect(v10CommitmentCount(after.ledger.serialize())).toBe(carried + 1n);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('translates the same ledger-v9 state to the same bytes', async () =>
+    Effect.gen(function* () {
+      // The same bytes, deliberately, rather than two independently-driven chains, for the reason given for the
+      // v8-to-v9 translation above.
+      const fork = yield* ForkSimulator.init({ ...bothForksConfig, v8GenesisMints });
+      const v9Chain = yield* fork.advanceToFork('v9');
+      yield* v9Chain.submitTransaction(v9Transfer());
+      const v9State = (yield* v9Chain.getLatestState()).ledger.serialize();
+
+      const first = yield* Effect.promise(() => translateV9ToV10LedgerState(v9State));
+      const second = yield* Effect.promise(() => translateV9ToV10LedgerState(v9State));
 
       expect(first.length).toBeGreaterThan(0);
       expect(first).toEqual(second);
