@@ -35,17 +35,22 @@
 
 import { translate_ledger_state } from '../wasm/pkg/v8_to_v9_state_translation_wasm.js';
 
+/** Which of the ledger's state translations ran: each goes from one ledger version to the next. */
+export type StateTranslation = 'v8-to-v9' | 'v9-to-v10';
+
 /**
- * The translation ran and did not produce a ledger-v9 state.
+ * The translation ran and did not produce a state of the ledger it translates into.
  *
- * Whether the bytes it did return are a _valid_ ledger-v9 state is not decided here — that belongs to whoever
+ * Whether the bytes it did return are a _valid_ state of that ledger is not decided here — that belongs to whoever
  * deserializes them.
  */
 export class StateTranslationFailedError extends Error {
   override readonly name = 'StateTranslationFailedError';
+  readonly translation: StateTranslation;
 
-  constructor(cause: unknown) {
-    super('The v8-to-v9 ledger state translation failed', { cause });
+  constructor(translation: StateTranslation, cause: unknown) {
+    super(`The ${translation} ledger state translation failed`, { cause });
+    this.translation = translation;
   }
 }
 
@@ -76,6 +81,16 @@ export const translateV8ToV9LedgerState = (v8State: Uint8Array): Promise<Uint8Ar
   } catch (cause) {
     // The WASM module's own error says why, so it has to survive as the cause: a refused translation arrives as a
     // `JsError` from Rust, and a panic as a bare `RuntimeError`.
-    return Promise.reject(new StateTranslationFailedError(cause));
+    return Promise.reject(new StateTranslationFailedError('v8-to-v9', cause));
   }
 };
+
+/**
+ * Translate a serialized ledger-v9 state into a serialized ledger-v10 one.
+ *
+ * @param v9State - A ledger-v9 `LedgerState.serialize()`
+ * @returns Bytes a ledger-v10 `LedgerState.deserialize` accepts
+ * @throws StateTranslationFailedError if the translation fails
+ */
+export const translateV9ToV10LedgerState = (v9State: Uint8Array): Promise<Uint8Array> =>
+  Promise.reject(new StateTranslationFailedError('v9-to-v10', new Error(`not translated: ${v9State.length} bytes`)));

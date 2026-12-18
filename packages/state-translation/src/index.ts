@@ -22,4 +22,9 @@
  * state. See the package README for how to build it.
  */
 
-export { StateTranslationFailedError, translateV8ToV9LedgerState } from './StateTranslation.js';
+export {
+  type StateTranslation,
+  StateTranslationFailedError,
+  translateV8ToV9LedgerState,
+  translateV9ToV10LedgerState,
+} from './StateTranslation.js';

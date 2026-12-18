@@ -24,11 +24,12 @@
  * `@midnightntwrk/wallet-sdk-capabilities`.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { describe, expect, it } from 'vitest';
 
-import { StateTranslationFailedError, translateV8ToV9LedgerState } from '../index.js';
+import { StateTranslationFailedError, translateV8ToV9LedgerState, translateV9ToV10LedgerState } from '../index.js';
 
 const networkId = 'undeployed';
 
@@ -62,6 +63,47 @@ describe('translateV8ToV9LedgerState', () => {
     const copy = Uint8Array.from(original);
 
     await translateV8ToV9LedgerState(original);
+
+    expect(original).toEqual(copy);
+  });
+});
+
+/** A real serialized ledger-v9 state — the only input the v9-to-v10 translation accepts. */
+const v9State = (): Uint8Array => ledgerV9.LedgerState.blank(networkId).serialize();
+
+describe('translateV9ToV10LedgerState', () => {
+  it('translates serialized ledger-v9 state into state ledger-v10 accepts', async () => {
+    const translated = await translateV9ToV10LedgerState(v9State());
+
+    expect(translated).toBeInstanceOf(Uint8Array);
+    // Deserializing is the assertion: it is what says these bytes are a v10 ledger state rather than merely bytes.
+    expect(ledgerV10.LedgerState.deserialize(translated)).toBeInstanceOf(ledgerV10.LedgerState);
+  });
+
+  it('reports a refused translation as a failure of the v9-to-v10 translation, keeping its cause', async () => {
+    const error = await translateV9ToV10LedgerState(new Uint8Array([0, 1, 2])).catch((thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(StateTranslationFailedError);
+    expect((error as StateTranslationFailedError).translation).toBe('v9-to-v10');
+    const cause = (error as StateTranslationFailedError).cause;
+    expect(cause).toBeInstanceOf(Error);
+    expect((cause as Error).message).toContain('ledger-v9 LedgerState');
+  });
+
+  it('refuses a ledger-v8 state rather than reading it as a ledger-v9 one', async () => {
+    // Each ledger frames its state with a tag of its own, so a state one translation too early is refused at the
+    // header rather than misread.
+    const error = await translateV9ToV10LedgerState(v8State()).catch((thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(StateTranslationFailedError);
+    expect(((error as StateTranslationFailedError).cause as Error).message).toContain('ledger-v9 LedgerState');
+  });
+
+  it('does not touch its input', async () => {
+    const original = v9State();
+    const copy = Uint8Array.from(original);
+
+    await translateV9ToV10LedgerState(original).catch(() => undefined);
 
     expect(original).toEqual(copy);
   });
