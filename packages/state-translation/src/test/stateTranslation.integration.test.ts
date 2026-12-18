@@ -28,16 +28,16 @@ import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { describe, expect, it } from 'vitest';
 
-import { StateTranslationFailedError, translateLedgerState } from '../index.js';
+import { StateTranslationFailedError, translateV8ToV9LedgerState } from '../index.js';
 
 const networkId = 'undeployed';
 
 /** A real serialized ledger-v8 state — the only input the translation accepts. */
 const v8State = (): Uint8Array => ledgerV8.LedgerState.blank(networkId).serialize();
 
-describe('translateLedgerState', () => {
+describe('translateV8ToV9LedgerState', () => {
   it('translates serialized ledger-v8 state into state ledger-v9 accepts', async () => {
-    const translated = await translateLedgerState(v8State());
+    const translated = await translateV8ToV9LedgerState(v8State());
 
     expect(translated).toBeInstanceOf(Uint8Array);
     // Deserializing is the assertion: it is what says these bytes are a v9 ledger state rather than merely bytes.
@@ -47,7 +47,7 @@ describe('translateLedgerState', () => {
   it('reports a refused translation as a failure, keeping its cause', async () => {
     // Not a serialized ledger state, so the translation refuses it at the tagged-header check. That is the reachable
     // failure path: the module either returns bytes or throws.
-    const error = await translateLedgerState(new Uint8Array([0, 1, 2])).catch((thrown: unknown) => thrown);
+    const error = await translateV8ToV9LedgerState(new Uint8Array([0, 1, 2])).catch((thrown: unknown) => thrown);
 
     expect(error).toBeInstanceOf(StateTranslationFailedError);
     expect(error).toBeInstanceOf(Error);
@@ -61,7 +61,7 @@ describe('translateLedgerState', () => {
     const original = v8State();
     const copy = Uint8Array.from(original);
 
-    await translateLedgerState(original);
+    await translateV8ToV9LedgerState(original);
 
     expect(original).toEqual(copy);
   });

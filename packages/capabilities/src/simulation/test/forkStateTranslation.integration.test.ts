@@ -28,7 +28,7 @@
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { translateLedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
+import { translateV8ToV9LedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
 import { Effect, type Array as Arr } from 'effect';
 import { describe, expect, it } from 'vitest';
 
@@ -61,7 +61,7 @@ const v9Transfer = (): ledgerV9.ProofErasedTransaction => {
 };
 
 /** The whole of the wiring: the WASM translation adapted into the seam's `Effect` shape. */
-const translator = translatorFromAsync(translateLedgerState);
+const translator = translatorFromAsync(translateV8ToV9LedgerState);
 
 const baseConfig = {
   networkId,
@@ -177,8 +177,8 @@ describe('ForkSimulator over the real v8-to-v9 state translation', () => {
       yield* fork.advanceToFork('v9');
       const v8State = (yield* fork.v8.getLatestState()).ledger.serialize();
 
-      const first = yield* Effect.promise(() => translateLedgerState(v8State));
-      const second = yield* Effect.promise(() => translateLedgerState(v8State));
+      const first = yield* Effect.promise(() => translateV8ToV9LedgerState(v8State));
+      const second = yield* Effect.promise(() => translateV8ToV9LedgerState(v8State));
 
       expect(first.length).toBeGreaterThan(0);
       expect(first).toEqual(second);

@@ -193,7 +193,11 @@ const translated = <TLedger>(
  *   ```typescript
  *   const fork = yield* ForkSimulator.init({
  *     forks: {
- *       v9: { block: 3n, version: ProtocolVersion.ProtocolVersion(7n), translator: translatorFromAsync(translateLedgerState) },
+ *       v9: {
+ *         block: 3n,
+ *         version: ProtocolVersion.ProtocolVersion(7n),
+ *         translator: translatorFromAsync(translateV8ToV9LedgerState),
+ *       },
  *       v10: { block: 6n, version: ProtocolVersion.ProtocolVersion(9n), translator: unavailableTranslator },
  *     },
  *     v8GenesisMints: [{ type: 'shielded', tokenType, amount: 1_000n, recipient: v8Keys }],

@@ -4,11 +4,11 @@ Wallet-side access to the ledger's **v8-to-v9 ledger state translation**: serial
 ledger-v9 state out.
 
 ```typescript
-import { translateLedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
+import { translateV8ToV9LedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 
 // `v8State` is a ledger-v8 `LedgerState`
-const v9State = ledgerV9.LedgerState.deserialize(await translateLedgerState(v8State.serialize()));
+const v9State = ledgerV9.LedgerState.deserialize(await translateV8ToV9LedgerState(v8State.serialize()));
 ```
 
 **This package is private and test-only.** No wallet runtime path translates ledger state — a resync with ledger-v9 is

@@ -10,7 +10,7 @@
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 
-import { translateLedgerState } from '../dist/index.js';
+import { translateV8ToV9LedgerState } from '../dist/index.js';
 
 const fail = (message) => {
   console.error(`verify-wasm: ${message}`);
@@ -19,7 +19,7 @@ const fail = (message) => {
 
 const v8State = ledgerV8.LedgerState.blank('undeployed').serialize();
 
-const translated = await translateLedgerState(v8State).catch((error) => {
+const translated = await translateV8ToV9LedgerState(v8State).catch((error) => {
   const cause = error?.cause;
   if (cause?.name === 'RuntimeError') {
     fail(

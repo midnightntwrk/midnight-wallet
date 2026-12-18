@@ -49,7 +49,7 @@ import {
   ShieldedEncryptionPublicKey,
 } from '@midnightntwrk/wallet-sdk-address-format';
 import { ForkSimulator, V8, translatorFromAsync, V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
-import { translateLedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
+import { translateV8ToV9LedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { V1Tag } from '../v1/index.js';
@@ -121,7 +121,7 @@ const baseConfig = {
   forks: crossingV9Only({
     block: forkBlock,
     version: forkVersion,
-    translator: translatorFromAsync(translateLedgerState),
+    translator: translatorFromAsync(translateV8ToV9LedgerState),
   }),
 };
 

@@ -59,7 +59,7 @@ export class StateTranslationFailedError extends Error {
  *   ```typescript
  *   const fork = yield* ForkSimulator.init({
  *     ...config,
- *     forks: { v9: { block, version, translator: translatorFromAsync(translateLedgerState) }, v10 },
+ *     forks: { v9: { block, version, translator: translatorFromAsync(translateV8ToV9LedgerState) }, v10 },
  *   });
  *   ```;
  *
@@ -67,7 +67,7 @@ export class StateTranslationFailedError extends Error {
  * @returns Bytes a ledger-v9 `LedgerState.deserialize` accepts
  * @throws StateTranslationFailedError if the translation fails
  */
-export const translateLedgerState = (v8State: Uint8Array): Promise<Uint8Array> => {
+export const translateV8ToV9LedgerState = (v8State: Uint8Array): Promise<Uint8Array> => {
   try {
     // Not `async`: the WASM export is synchronous, so there is nothing to await. The result is still a `Promise`, and a
     // refusal still a rejection rather than a synchronous throw, because that is the contract `translatorFromAsync`
