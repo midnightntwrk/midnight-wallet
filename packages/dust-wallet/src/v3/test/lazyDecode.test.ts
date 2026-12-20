@@ -31,9 +31,9 @@ import {
   Event as V9Event,
   LedgerParameters as V9LedgerParameters,
 } from '@midnightntwrk/ledger-v9';
-import { LedgerParameters } from '@midnightntwrk/ledger-v10';
+import { DustSecretKey, LedgerParameters } from '@midnightntwrk/ledger-v10';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { Either, Schema } from 'effect';
+import { Effect, Either, Schema } from 'effect';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   DUST_EVENT_COUNT,
@@ -41,12 +41,16 @@ import {
   buildDustChain as buildV9Chain,
   dustSeed,
 } from '../../v2/test/dustEvents.js';
+import { buildDustChain as buildV8Chain } from '../../v1/test/dustEvents.js';
+import { buildDustSpend, type DustSpendFixture } from '../../v2/test/dustSpendEvent.js';
 import { reframeAsV10 } from '../../test/forkReplay.js';
 import { type CoreWallet } from '../CoreWallet.js';
-import { makeDefaultSyncCapability, matchedDustSpends } from '../Sync.js';
+import { makeCrossLedgerMigration } from '../Migration.js';
+import { createDustUtxoUpdates, makeDefaultSyncCapability, matchedDustSpends } from '../Sync.js';
 import {
   DustGenerationsSubscriptionSchema,
   DustNullifierTransactionSubscriptionSchema,
+  DustUtxoMap,
   SyncEventsUpdateSchema,
   WalletSyncUpdate,
   readCollapsedUpdate,
@@ -68,10 +72,14 @@ const activeRange = ProtocolVersion.makeRange(forkVersion, ProtocolVersion.MaxSu
 const v9Version = 1;
 
 let v9Chain: DustChain;
+let v9Spend: DustSpendFixture;
+let v8EventBytes: Uint8Array;
 
 beforeAll(async () => {
   v9Chain = await buildV9Chain();
   expect(v9Chain.eventBytes.length).toBe(DUST_EVENT_COUNT);
+  v9Spend = await buildDustSpend();
+  v8EventBytes = (await buildV8Chain()).eventBytes[0];
 });
 
 const hexOf = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
@@ -153,7 +161,7 @@ describe('a dust batch resuming on the cursor a previous variant parked', () => 
 
 describe('a nullifier lookup reaching back past the boundary', () => {
   /** A matched transaction in a block of the previous ledger version — parameters, events and all. */
-  const v9Match = (): unknown => ({
+  const v9Match = (raw: string = previousVersionEvent(0)): unknown => ({
     nullifierLeBytes: '00'.repeat(32),
     commitmentLeBytes: '00'.repeat(32),
     transactionId: 1,
@@ -165,10 +173,13 @@ describe('a nullifier lookup reaching back past the boundary', () => {
       block: { protocolVersion: v9Version, ledgerParameters: previousVersionParameters() },
       id: 1,
       hash: 'ab'.repeat(32),
-      dustLedgerEvents: [{ id: 1, raw: previousVersionEvent(0), maxId: DUST_EVENT_COUNT, protocolVersion: v9Version }],
+      dustLedgerEvents: [{ id: 1, raw, maxId: DUST_EVENT_COUNT, protocolVersion: v9Version }],
       zswapLedgerEvents: [],
     },
   });
+
+  const decodeMatch = (match: unknown) =>
+    Either.getOrThrow(Schema.decodeUnknownEither(DustNullifierTransactionSubscriptionSchema)(match));
 
   it('reads a ledger-v9 block without asking this ledger version to deserialize any of it', () => {
     const decoded = Schema.decodeUnknownEither(DustNullifierTransactionSubscriptionSchema)(v9Match());
@@ -178,14 +189,37 @@ describe('a nullifier lookup reaching back past the boundary', () => {
     expect(Either.isRight(decoded)).toBe(true);
   });
 
-  it('skips a matched event it cannot read instead of failing the lookup', () => {
-    const matched = Either.getOrThrow(
-      Schema.decodeUnknownEither(DustNullifierTransactionSubscriptionSchema)(v9Match()),
+  it('skips a matched ledger-v9 event that is not a dust spend', () => {
+    // The lookup over-delivers by design — a nullifier _prefix_ match, from block zero — so most of what it matches is
+    // other parties' events, and some are not spends at all.
+    expect(matchedDustSpends([decodeMatch(v9Match())])).toEqual([]);
+  });
+
+  it('skips a matched event neither ledger-v10 nor ledger-v9 can read instead of failing the lookup', () => {
+    // A ledger-v8 event: dust did not survive the v9 fork, so no event of that ledger can spend dust this wallet holds,
+    // and failing on one would take every dust spend this wallet ever made down with it.
+    expect(matchedDustSpends([decodeMatch(v9Match(hexOf(v8EventBytes)))])).toEqual([]);
+  });
+
+  it('should resolve a dust spend ledger-v9 recorded into the spent coin and its successor, because dust this wallet spent before the v10 fork must not be counted again', async () => {
+    // The wallet as it stood before spending, carried across the v10 fork by the real migration: it holds the coin.
+    const carried = await Effect.runPromise(makeCrossLedgerMigration().migrate(v9Spend.walletBeforeSpend));
+    const recorded = V9Event.deserialize(v9Spend.spendEventBytes).content;
+    expect(recorded.tag).toBe('dustSpendProcessed');
+
+    const updates = await Effect.runPromise(
+      createDustUtxoUpdates(
+        carried.state,
+        matchedDustSpends([decodeMatch(v9Match(hexOf(v9Spend.spendEventBytes)))]),
+        DustSecretKey.fromSeed(v9Spend.dustSeed),
+        DustUtxoMap.create([]),
+        new Map(),
+        [],
+      ),
     );
 
-    // The lookup over-delivers by design — a nullifier _prefix_ match, from block zero. An event this ledger version
-    // cannot read is by construction not one of this wallet's own dust spends, so it drops out silently.
-    expect(matchedDustSpends([matched])).toEqual([]);
+    expect(updates.map(({ isSpent }) => isSpent)).toEqual([true, false]);
+    expect(updates[0].dustNullifier).toBe('nullifier' in recorded ? recorded.nullifier : undefined);
   });
 
   it('still reads a block of its own version', () => {
