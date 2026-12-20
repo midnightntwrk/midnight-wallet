@@ -56,8 +56,8 @@ yarn verify           # full CI verification (typecheck, lint, tests)
 yarn verify:changed   # format → lint → Effect diagnostics on changed files (what the Stop hook runs)
 
 # --- Rust / WASM (only packages/state-translation) ---
-# Build the v8-to-v9 state translation WASM. NOT part of `yarn dist`; turbo runs it automatically before the
-# integration tests in capabilities and state-translation, which declare a dependency on it.
+# Build the state translation WASM (v8-to-v9 and v9-to-v10). NOT part of `yarn dist`; turbo runs it automatically
+# before the integration tests in capabilities, shielded-wallet and state-translation, which declare a dependency on it.
 yarn turbo run build:wasm --filter=@midnightntwrk/wallet-sdk-state-translation
 # Confirm a built artifact actually translates (compiling proves little — see the package's wasm/README.md)
 yarn workspace @midnightntwrk/wallet-sdk-state-translation verify:wasm
@@ -68,10 +68,10 @@ subcommands: `docs/ClaudeCode.md`.
 
 ### Rust toolchain
 
-The repo is TypeScript apart from one crate, `packages/state-translation/wasm`, which wraps the ledger's v8-to-v9 state
-translation. **`dist`, `typecheck`, `lint` and `test:unit` need no Rust**; only the integration tests in `capabilities`
-and `state-translation` do, because their `test:integration` depends on the state-translation package's `artifacts`
-task, which builds and verifies the WASM.
+The repo is TypeScript apart from one crate, `packages/state-translation/wasm`, which wraps the ledger's v8-to-v9 and
+v9-to-v10 state translations. **`dist`, `typecheck`, `lint` and `test:unit` need no Rust**; only the integration tests
+in `capabilities`, `shielded-wallet` and `state-translation` do, because their `test:integration` depends on the
+state-translation package's `artifacts` task, which builds and verifies the WASM.
 
 Requires `rustup` (the toolchain and wasm32 target come from the root `rust-toolchain.toml`), `wasm-bindgen-cli` at
 **exactly 0.2.108**, `binaryen` for `wasm-opt`, and on macOS Homebrew's `llvm` — Apple's clang cannot target wasm32.
@@ -191,9 +191,9 @@ user review and commit it, then implement. **A confirmed-failing test must never
 
 Tests split by filename suffix — unit `*.test.ts` (pure, no infra) vs integration `*.integration.test.ts`
 (Docker/testcontainers) vs e2e (`packages/e2e-tests`). The e2e package also holds the `fork` lane (`*.fork.test.ts`),
-the only stack that crosses a real ledger 8 → 9 runtime upgrade; new fork-crossing behaviour that needs live infra
-belongs there. Hard rules load from `.claude/rules/testing.md`; tiers, CI matrix, and local infra setup: `DEV_GUIDE.md`
-→ Testing Tiers & CI.
+the only stack that crosses the real ledger 8 → 9 and 9 → 10 runtime upgrades; new fork-crossing behaviour that needs
+live infra belongs there. Hard rules load from `.claude/rules/testing.md`; tiers, CI matrix, and local infra setup:
+`DEV_GUIDE.md` → Testing Tiers & CI.
 
 ## Versioning
 
