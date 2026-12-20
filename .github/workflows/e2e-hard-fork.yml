@@ -6,11 +6,13 @@
 # binary with an indexer and a proof server per ledger, syncs a facade wallet on ledger-v8, enacts the ledger 8 -> 9
 # upgrade through the node toolkit's governance `runtime-upgrade`, and asserts the wallet crosses, settles, keeps its
 # balances and restores from its V2 snapshot. It then enacts the ledger 9 -> 10 upgrade on the same chain and asks the
-# same of the V3 variants, which is the path a live network with ledger-v8 and ledger-v9 history takes. Three bugs found by running this scenario by hand (#699, #701, #702) were invisible to every fork test in
-# CI; this is what makes them visible.
+# same of the V3 variants, which is the path a live network with ledger-v8 and ledger-v9 history takes. Three bugs
+# found by running this scenario by hand (#699, #701, #702) were invisible to every fork test in CI; this is what makes
+# them visible.
 #
 # Why it is NOT part of the required `Tests` gate in ci.yml:
-#   * wall-clock is ~6-10 min of Docker on an 8-core runner, on top of a PR's existing test tiers;
+#   * wall-clock was ~6-10 min of Docker on an 8-core runner for the v9 fork alone, and the v10 fork repeats most of
+#     that, on top of a PR's existing test tiers;
 #   * it has yet to show a track record. Every image now comes from ghcr, so the Docker Hub rate limits that kept it
 #     out of the gate no longer apply; move it in once it has run green nightly for a couple of weeks.
 #

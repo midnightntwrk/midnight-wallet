@@ -368,6 +368,8 @@ export class ForkFixture extends TestContainersFixture {
 
     await this.#runToolkitUpgrade(fork);
 
+    // Read once: both toolkits' `runtime-upgrade` exit successfully only after the finalized head reports the new spec
+    // version and has moved past the block that applied it, so this head is already past the boundary.
     const head = await finalizedHeight(url);
     const appliedAt = await findApplyingBlock(url, oldSpecVersion, before, head);
     const newSpecVersion = await specVersionAt(url, await blockHashAt(url, appliedAt));
