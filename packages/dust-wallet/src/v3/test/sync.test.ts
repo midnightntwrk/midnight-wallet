@@ -736,6 +736,46 @@ describe('V3 projections blockData', () => {
     }
   });
 
+  it.each([1.5, Number.NaN])(
+    'should fail with a typed sync error, not a defect, on a block reported at protocol version %s, because only a whole number names one',
+    async (protocolVersion) => {
+      const malformed: BlockHashQuery = {
+        block: {
+          height: 100,
+          hash: 'ab'.repeat(32),
+          protocolVersion,
+          ledgerParameters: Buffer.from(LedgerParameters.initialParameters().serialize()).toString('hex'),
+          timestamp: 3_000_000,
+          zswapEndIndex: 0,
+          dustCommitmentEndIndex: 4,
+          dustGenerationEndIndex: 4,
+          dustCommitmentMerkleTreeRoot: '',
+          dustGenerationMerkleTreeRoot: '',
+        },
+      };
+      const service = makeIndexerSyncService({
+        indexerClientConnection: {
+          indexerHttpUrl: 'http://localhost:8088/api/v4/graphql',
+          indexerWsUrl: 'ws://localhost:8088/api/v4/graphql/ws',
+        },
+        networkId,
+      });
+
+      const exit = await service.blockData(undefined).pipe(
+        Effect.provideService(BlockHash.tag, (_variables: BlockHashQueryVariables) => Effect.succeed(malformed)),
+        Effect.provide(service.queryClient()),
+        Effect.scoped,
+        Effect.runPromiseExit,
+      );
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        expect(Cause.isDie(exit.cause)).toBe(false);
+        expect(Option.map(Cause.failureOption(exit.cause), ({ _tag }) => _tag)).toEqual(Option.some('Wallet.Sync'));
+      }
+    },
+  );
+
   it('wraps a transport failure as an unexpected WalletError with the original cause', async () => {
     const transportError = new ServerError({ message: 'indexer unavailable' });
     const stub = (_variables: BlockHashQueryVariables): Effect.Effect<BlockHashQuery, ServerError> =>
