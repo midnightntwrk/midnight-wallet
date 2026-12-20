@@ -208,7 +208,7 @@ describe('V3 projections sync capability', () => {
     expect(result.protocolVersion).toBe(Number(state.protocolVersion));
   });
 
-  it('should apply a pass pinned inside its range, leaving the recorded version where it was', () => {
+  it('should apply a pass pinned inside its range and record that block’s version, so the wallet reports the version the chain runs', () => {
     const secretKey = DustSecretKey.fromSeed(Buffer.from(seedHex, 'hex'));
     const state = CoreWallet.initEmpty(dustParameters, secretKey, networkId);
     const range = ProtocolVersion.makeRange(ProtocolVersion.MinSupportedVersion, ProtocolVersion.ProtocolVersion(5n));
@@ -220,8 +220,26 @@ describe('V3 projections sync capability', () => {
     );
 
     expect(updatedState.progress.highestIndex).toBe(1n);
-    expect(updatedState.protocolVersion).toBe(state.protocolVersion);
-    expect(result.protocolVersion).toBe(Number(state.protocolVersion));
+    expect(updatedState.protocolVersion).toBe(4n);
+    // What the pass found was read from the chain as of that block.
+    expect(result.protocolVersion).toBe(4);
+  });
+
+  it('should keep a recorded version higher than that of the block a pass is pinned to, so an indexer answering from behind cannot move it back', () => {
+    const secretKey = DustSecretKey.fromSeed(Buffer.from(seedHex, 'hex'));
+    const state = CoreWallet.withProtocolVersion(
+      CoreWallet.initEmpty(dustParameters, secretKey, networkId),
+      ProtocolVersion.ProtocolVersion(4n),
+    );
+    const range = ProtocolVersion.makeRange(ProtocolVersion.MinSupportedVersion, ProtocolVersion.ProtocolVersion(5n));
+
+    const [updatedState] = makeEventLessSyncCapability().applyUpdate(
+      state,
+      projectionUpdate(new Date('2026-07-14T10:00:00.000Z'), '00', '00', 3),
+      range,
+    );
+
+    expect(updatedState.protocolVersion).toBe(4n);
   });
 
   it('does not mutate or advance the input state when root validation fails', () => {
