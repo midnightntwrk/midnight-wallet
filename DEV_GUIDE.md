@@ -168,10 +168,10 @@ Tests are split by **filename suffix** so each tier can run independently:
   and run via `turbo test-undeployed` (smoke subset on PRs, full suite nightly). The docs-snippets runner is also e2e
   and runs in that lane while staying in its own package.
 - **Fork crossing** — a fourth e2e sub-project, `fork` (`*.fork.test.ts`, `yarn turbo test-fork`): boots a chain from
-  the ledger-v8 node's spec, runs it on the ledger-v9 binary, and enacts the real ledger 8 → 9 runtime upgrade so a
-  wallet crosses an actual protocol boundary — something no other lane does, since every other stack is on ledger-v10
-  from block 1. It is in neither the PR smoke lane nor the nightly undeployed run; it has its own nightly/dispatch
-  workflow, `.github/workflows/e2e-hard-fork.yml`, and is documented in `packages/e2e-tests/README.md`.
+  the ledger-v8 node's spec, runs it on the ledger-v10 binary, and enacts the real ledger 8 → 9 and then 9 → 10 runtime
+  upgrades so a wallet crosses both actual protocol boundaries — something no other lane does, since every other stack
+  is on ledger-v10 from block 1. It is in neither the PR smoke lane nor the nightly undeployed run; it has its own
+  nightly/dispatch workflow, `.github/workflows/e2e-hard-fork.yml`, and is documented in `packages/e2e-tests/README.md`.
 
 In CI, unit tests run as a fast early gate. Integration tests run as a **matrix with one job per file** (own runner +
 own Docker stack), so no two files contend for infra and a failing file never cancels the rest. The file list is
