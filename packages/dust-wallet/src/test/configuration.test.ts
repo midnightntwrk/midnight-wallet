@@ -19,6 +19,7 @@ import {
   ProtocolVersion,
 } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
+import { type LedgerParametersCodec } from '@midnightntwrk/wallet-sdk-capabilities/codecs';
 import { type CanAssign, type Equal, type Expect } from '@midnightntwrk/wallet-sdk-utilities/types';
 import { type Duration, Effect, Option } from 'effect';
 import * as rx from 'rxjs';
@@ -165,6 +166,39 @@ describe('dustVariantConfigurations', () => {
     expect(ratesOf(v1.dustParameters)).toEqual(initial);
     expect(ratesOf(v2.dustParameters)).toEqual(initial);
     expect(ratesOf(v3.dustParameters)).toEqual(initial);
+  });
+
+  /** Whether a variant's codecs read the ledger parameters of a block reported at `version`. */
+  const claims = (codecs: LedgerParametersCodec.LedgerParametersCodecs<unknown> | undefined, version: bigint) =>
+    codecs !== undefined && Option.isSome(ProtocolVersion.select(codecs, ProtocolVersion.ProtocolVersion(version)));
+
+  it('should bound the V1 and V2 variants’ ledger-parameter codecs at the fork each hands over at, so neither reads a block a later ledger wrote', () => {
+    const forks: ProtocolVersion.ForkSchedule = {
+      v9: ProtocolVersion.ProtocolVersion(10n),
+      v10: ProtocolVersion.ProtocolVersion(20n),
+    };
+
+    const { v1, v2, v3 } = dustVariantConfigurations({ dustParameters: rates, forks });
+
+    expect(claims(v1.ledgerParametersCodecs, 0n)).toBe(true);
+    expect(claims(v1.ledgerParametersCodecs, 9n)).toBe(true);
+    expect(claims(v1.ledgerParametersCodecs, 10n)).toBe(false);
+    expect(claims(v2.ledgerParametersCodecs, 0n)).toBe(true);
+    expect(claims(v2.ledgerParametersCodecs, 19n)).toBe(true);
+    expect(claims(v2.ledgerParametersCodecs, 20n)).toBe(false);
+    // The V3 variant keeps its own open-ended codecs: it reads the parameters of the ledger-v9 blocks that recorded
+    // this wallet's spends before the v10 fork.
+    expect('ledgerParametersCodecs' in v3).toBe(false);
+  });
+
+  it('should leave every variant its own codecs when the configuration names no forks, because there is nothing to bound them at', () => {
+    const { v1, v2, v3 } = dustVariantConfigurations({ dustParameters: rates });
+
+    expect(['ledgerParametersCodecs' in v1, 'ledgerParametersCodecs' in v2, 'ledgerParametersCodecs' in v3]).toEqual([
+      false,
+      false,
+      false,
+    ]);
   });
 });
 

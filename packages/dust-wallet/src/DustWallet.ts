@@ -46,6 +46,7 @@ import {
   type ChainVersionProbe,
   makeIndexerChainVersionProbe,
 } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
+import { type LedgerParametersCodec } from '@midnightntwrk/wallet-sdk-capabilities/codecs';
 import * as Signatures from '@midnightntwrk/wallet-sdk-capabilities/signatures';
 import { type Runtime, WalletBuilder } from '@midnightntwrk/wallet-sdk-runtime';
 import {
@@ -413,10 +414,24 @@ export const asV10DustParameters = (parameters: DustGenerationRates): ledgerV10.
 
 /** What {@link dustVariantConfigurations} makes of a wallet configuration. */
 export type DustVariantConfigurations<TConfiguration> = Readonly<{
-  /** The V1 variant's configuration: the wallet's, with ledger-v8's parameters made from its rates. */
-  v1: Omit<TConfiguration, 'dustParameters'> & Readonly<{ dustParameters: ledgerV8.DustParameters }>;
-  /** The V2 variant's configuration: the wallet's, with ledger-v9's parameters made from its rates. */
-  v2: Omit<TConfiguration, 'dustParameters'> & Readonly<{ dustParameters: ledgerV9.DustParameters }>;
+  /**
+   * The V1 variant's configuration: the wallet's, with ledger-v8's parameters made from its rates, and its codecs
+   * bounded at `forks.v9` when the wallet's names its forks.
+   */
+  v1: Omit<TConfiguration, 'dustParameters'> &
+    Readonly<{
+      dustParameters: ledgerV8.DustParameters;
+      ledgerParametersCodecs?: LedgerParametersCodec.LedgerParametersCodecs<ledgerV8.LedgerParameters>;
+    }>;
+  /**
+   * The V2 variant's configuration: the wallet's, with ledger-v9's parameters made from its rates, and its codecs
+   * bounded at `forks.v10` when the wallet's names its forks.
+   */
+  v2: Omit<TConfiguration, 'dustParameters'> &
+    Readonly<{
+      dustParameters: ledgerV9.DustParameters;
+      ledgerParametersCodecs?: LedgerParametersCodec.LedgerParametersCodecs<ledgerV9.LedgerParameters>;
+    }>;
   /** The V3 variant's configuration: the wallet's, with ledger-v10's parameters made from its rates. */
   v3: Omit<TConfiguration, 'dustParameters'> & Readonly<{ dustParameters: ledgerV10.DustParameters }>;
   /** The V2 variant's cross-ledger migration, valued against the same ledger-v9 parameters. */
