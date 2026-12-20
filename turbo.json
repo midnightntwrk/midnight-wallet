@@ -80,11 +80,14 @@
         "NETWORK",
         "APP_INFRA_SECRET",
         "FORK_FROM_NODE_TAG",
+        "V9_RUNTIME_NODE_TAG",
         "NODE_TAG",
-        "TOOLKIT_TAG",
+        "TOOLKIT_V9_TAG",
+        "TOOLKIT_V10_TAG",
         "INDEXER_TAG",
-        "PROOF_SERVER_TAG",
-        "PROOF_SERVER_V8_TAG"
+        "PROOF_SERVER_V8_TAG",
+        "PROOF_SERVER_V9_TAG",
+        "PROOF_SERVER_V10_TAG"
       ]
     },
     "test-remote": {

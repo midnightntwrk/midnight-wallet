@@ -1,11 +1,11 @@
 # Hard-fork e2e — the only lane in which a wallet crosses a real protocol boundary.
 #
 # Every other live-infra lane (PR smoke in ci.yml, the nightly undeployed run in e2e-tests-local.yml, the integration
-# matrix) boots the current node on its own genesis, so the chain is on ledger-v9 from block 1 and no wallet ever crosses
-# anything. This lane instead builds a genesis from the ledger-v8 node's spec, runs it on the ledger-v9 node binary with an
-# indexer and a proof server, syncs a facade wallet on ledger-v8, enacts the ledger 8 -> 9 upgrade through the node
-# toolkit's governance `runtime-upgrade`, and asserts the wallet crosses, settles, keeps its balances and restores from
-# its V2 snapshot. Three bugs found by running this scenario by hand (#699, #701, #702) were invisible to every fork test in
+# matrix) boots the current node on its own genesis, so the chain is on ledger-v10 from block 1 and no wallet ever
+# crosses anything. This lane instead builds a genesis from the ledger-v8 node's spec, runs it on the ledger-v10 node
+# binary with an indexer and a proof server per ledger, syncs a facade wallet on ledger-v8, enacts the ledger 8 -> 9
+# upgrade through the node toolkit's governance `runtime-upgrade`, and asserts the wallet crosses, settles, keeps its
+# balances and restores from its V2 snapshot. Three bugs found by running this scenario by hand (#699, #701, #702) were invisible to every fork test in
 # CI; this is what makes them visible.
 #
 # Why it is NOT part of the required `Tests` gate in ci.yml:
@@ -28,31 +28,46 @@ on:
         description: Node image whose spec the chain starts from (the ledger-v8 runtime)
         required: false
         default: '1.0.1'
+      v9_runtime_node_tag:
+        type: string
+        description: Node image whose runtime the v9 fork enacts (ledger-v9)
+        required: false
+        default: '2.1.101'
       node_tag:
         type: string
-        description: Node image the chain actually runs on, and whose runtime is upgraded into (ledger-v9)
+        description: Node image the chain runs on, and whose runtime the v10 fork enacts (ledger-v10)
         required: false
-        default: '2.1.101'
-      toolkit_tag:
+        default: '3.0.0-beta.1'
+      toolkit_v9_tag:
         type: string
-        description: midnight-node-toolkit image that submits the governance runtime-upgrade
+        description: midnight-node-toolkit image that submits the v9 fork's governance runtime-upgrade
         required: false
         default: '2.1.101'
+      toolkit_v10_tag:
+        type: string
+        description: midnight-node-toolkit image that submits the v10 fork's governance runtime-upgrade
+        required: false
+        default: '3.0.0-beta.1'
       indexer_tag:
         type: string
-        description: indexer-standalone image
+        description: midnight-indexer image
         required: false
-        default: '4.4.101'
-      proof_server_tag:
-        type: string
-        description: proof-server image (ledger-v9)
-        required: false
-        default: '9.0.2'
+        default: '4.5.0-rc.0'
       proof_server_v8_tag:
         type: string
-        description: proof-server image the ledger-v8 half proves at
+        description: proof-server image that proves below forks.v9 (ledger-v8)
         required: false
         default: '8.1.0'
+      proof_server_v9_tag:
+        type: string
+        description: proof-server image that proves from forks.v9 (ledger-v9)
+        required: false
+        default: '9.0.2'
+      proof_server_v10_tag:
+        type: string
+        description: proof-server image that proves from forks.v10 (ledger-v10)
+        required: false
+        default: '10.0.0-rc.1'
   pull_request:
     # Exactly the lane's own files. Everything about the lane lives in these six paths, so a PR that does not
     # touch them cannot change what it does.
@@ -95,11 +110,14 @@ jobs:
       # `inputs` is empty on `schedule` and `pull_request`, so these fall back to the same defaults the compose file
       # declares as `${VAR:-default}` — the two must be kept in step.
       FORK_FROM_NODE_TAG: ${{ inputs.fork_from_node_tag || '1.0.1' }}
-      NODE_TAG: ${{ inputs.node_tag || '2.1.101' }}
-      TOOLKIT_TAG: ${{ inputs.toolkit_tag || '2.1.101' }}
-      INDEXER_TAG: ${{ inputs.indexer_tag || '4.4.101' }}
-      PROOF_SERVER_TAG: ${{ inputs.proof_server_tag || '9.0.2' }}
+      V9_RUNTIME_NODE_TAG: ${{ inputs.v9_runtime_node_tag || '2.1.101' }}
+      NODE_TAG: ${{ inputs.node_tag || '3.0.0-beta.1' }}
+      TOOLKIT_V9_TAG: ${{ inputs.toolkit_v9_tag || '2.1.101' }}
+      TOOLKIT_V10_TAG: ${{ inputs.toolkit_v10_tag || '3.0.0-beta.1' }}
+      INDEXER_TAG: ${{ inputs.indexer_tag || '4.5.0-rc.0' }}
       PROOF_SERVER_V8_TAG: ${{ inputs.proof_server_v8_tag || '8.1.0' }}
+      PROOF_SERVER_V9_TAG: ${{ inputs.proof_server_v9_tag || '9.0.2' }}
+      PROOF_SERVER_V10_TAG: ${{ inputs.proof_server_v10_tag || '10.0.0-rc.1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

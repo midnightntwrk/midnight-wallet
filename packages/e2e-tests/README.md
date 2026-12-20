@@ -51,10 +51,10 @@ yarn test-e2e src/tests/emptyWallet.universal.test.ts
 The hard-fork e2e is a further sub-project, `fork` (`src/tests/*.fork.test.ts`), and the only lane in which a wallet
 crosses a real protocol boundary. The `undeployed` and `remote` stacks boot the current node on its own genesis, so
 their chain is on ledger-v10 from block 1. This lane instead builds a genesis from the ledger-v8 node's spec, runs it on
-the ledger-v9 node binary alongside an indexer and a proof server, syncs a facade wallet on ledger-v8, enacts the ledger
-8 → 9 upgrade through the node toolkit's governance `runtime-upgrade`, and then asserts that the wallet crosses, settles
-on the new protocol version with its balances intact, and restores from its V2 snapshot. Its compose file is
-`infra/compose/docker-compose-fork-dynamic.yml`.
+the ledger-v10 node binary alongside an indexer and a proof server per ledger, syncs a facade wallet on ledger-v8,
+enacts the ledger 8 → 9 upgrade through the node toolkit's governance `runtime-upgrade`, and then asserts that the
+wallet crosses, settles on the new protocol version with its balances intact, and restores from its V2 snapshot. Its
+compose file is `infra/compose/docker-compose-fork-dynamic.yml`.
 
 It then spends what it carried. The chain-side dust replay covers cNIGHT holders only, so a wallet holding native NIGHT
 arrives on the far side with no dust and has to re-register its Night for dust generation before it can pay a fee at
@@ -77,16 +77,20 @@ published to.
 Every image tag is an environment variable with a default, so a run can be pointed at a different pairing without
 editing the compose file:
 
-| Variable             | Default   | Image                                                |
-| -------------------- | --------- | ---------------------------------------------------- |
-| `FORK_FROM_NODE_TAG` | `1.0.1`   | node whose spec the chain starts from (ledger-v8)    |
-| `NODE_TAG`           | `2.1.101` | node binary the chain runs on, and upgrades into     |
-| `TOOLKIT_TAG`        | `2.1.101` | `midnight-node-toolkit`, submits the runtime upgrade |
-| `INDEXER_TAG`        | `4.4.101` | `indexer-standalone`                                 |
-| `PROOF_SERVER_TAG`   | `9.0.2`   | `proof-server`                                       |
+| Variable               | Default        | Image                                                                             |
+| ---------------------- | -------------- | --------------------------------------------------------------------------------- |
+| `FORK_FROM_NODE_TAG`   | `1.0.1`        | node whose spec the chain starts from (ledger-v8)                                 |
+| `V9_RUNTIME_NODE_TAG`  | `2.1.101`      | node whose runtime the v9 fork enacts (ledger-v9)                                 |
+| `NODE_TAG`             | `3.0.0-beta.1` | node binary the chain runs on, and whose runtime the v10 fork enacts (ledger-v10) |
+| `TOOLKIT_V9_TAG`       | `2.1.101`      | `midnight-node-toolkit` that submits the v9 fork's runtime upgrade                |
+| `TOOLKIT_V10_TAG`      | `3.0.0-beta.1` | `midnight-node-toolkit` that submits the v10 fork's runtime upgrade               |
+| `INDEXER_TAG`          | `4.5.0-rc.0`   | `midnight-indexer`                                                                |
+| `PROOF_SERVER_V8_TAG`  | `8.1.0`        | `proof-server` below `forks.v9`                                                   |
+| `PROOF_SERVER_V9_TAG`  | `9.0.2`        | `proof-server` from `forks.v9`                                                    |
+| `PROOF_SERVER_V10_TAG` | `10.0.0-rc.1`  | `proof-server` from `forks.v10`                                                   |
 
 ```shell
-NETWORK=undeployed NODE_TAG=2.1.0-rc.1 yarn turbo test-fork
+NETWORK=undeployed NODE_TAG=3.0.0-rc.0 yarn turbo test-fork
 ```
 
 Container logs are streamed to `packages/e2e-tests/reports/fork-logs/<service>.log` while the stack runs, and the junit
@@ -95,8 +99,8 @@ fixture rather than collected afterwards because testcontainers tears the compos
 ends, leaving nothing for a `docker compose logs` to read.
 
 In CI the lane has its own workflow, `.github/workflows/e2e-hard-fork.yml`: nightly at 02:00 UTC, on demand via
-`workflow_dispatch` (which exposes the five image tags as inputs), and on pull requests that touch the lane's own files.
-It is deliberately not part of the required `Tests` gate — see the comment at the top of that workflow.
+`workflow_dispatch` (which exposes the image tags as inputs), and on pull requests that touch the lane's own files. It
+is deliberately not part of the required `Tests` gate — see the comment at the top of that workflow.
 
 ## Tests Guide
 

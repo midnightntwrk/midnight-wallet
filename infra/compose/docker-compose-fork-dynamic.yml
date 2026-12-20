@@ -1,13 +1,61 @@
-# The hard-fork e2e stack: a chain whose genesis carries the ledger-v8 runtime, running
-# on the ledger-v9 binary, with the ledger-v9 line's indexer and proof server, plus the node toolkit on
-# hand to enact the fork through governance. The other stacks run the ledger-v10 line; this one
-# stays on the v9 fork's images, which are what it crosses.
+# The hard-fork e2e stack: one chain that crosses both forks the live networks cross. Its genesis carries the
+# ledger-v8 runtime, it runs on the ledger-v10 node binary from the first block, and the node toolkit enacts the
+# ledger-v9 runtime and then the ledger-v10 runtime through governance. A proof server per ledger, and the ledger-v10
+# line's indexer, which follows the chain through both forks.
+#
+# Each runtime blob is lifted out of the node image of the release it belongs to, and each upgrade is submitted by
+# that release's toolkit.
 #
 # Driven by `packages/e2e-tests/src/tests/fork-fixture.ts` (vitest project `fork`). Every image tag is
 # overridable so the lane can follow node release candidates without an edit here. Ports bind to
 # `127.0.0.1::<port>` (ephemeral host port) so a hand-run stack on the fixed ports can coexist.
+
+# One-shot. Lifts a runtime blob out of a node image into a volume the toolkit can read, in place of a
+# `docker create` + `docker cp` on the host. `$$` escapes compose interpolation, so the shell sees `$`. The image
+# ships one `/artifacts-<arch>` directory, named for the architecture of the image that was pulled.
+x-runtime-blob: &runtime-blob
+  user: '0:0'
+  entrypoint: ['/bin/bash', '-c']
+  command:
+    - >
+      set -eu; wasm=midnight_node_runtime.compact.compressed.wasm; case "$$(uname -m)" in x86_64) arch=amd64 ;;
+      aarch64|arm64) arch=arm64 ;; *) echo "unsupported architecture $$(uname -m)" >&2; exit 1 ;; esac; mkdir -p
+      "$$RUNTIME_DIR"; test -s "$$RUNTIME_DIR/$$wasm" || cp "/artifacts-$$arch/$$wasm" "$$RUNTIME_DIR/$$wasm"; chmod 644
+      "$$RUNTIME_DIR/$$wasm"; ls -l "$$RUNTIME_DIR/$$wasm"
+  volumes:
+    - runtime:/runtime
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+# The proof servers are the only images here from the legacy `midnight-ntwrk` registry: it is the one ghcr registry
+# the ledger team publishes them to. One per ledger, all running from the start: no image serves more than one ledger
+# version, and this lane is the one place a wallet proves on each in turn. No healthcheck: there is no curl in the
+# image, so the fixture waits on the listening port, exactly as the smoke fixture does.
+x-proof-server: &proof-server
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  ports:
+    - '127.0.0.1::6300'
+  environment:
+    RUST_BACKTRACE: 'full'
+    EXTRA_ARGS: -v
+
+# Never started by `up` — the fixture drives one per fork with
+# `docker compose … --profile tools run --rm toolkit-<fork> runtime-upgrade …`, which joins the project network so
+# `ws://node:9944` resolves. No `container_name`: `compose run` names its own container.
+x-toolkit: &toolkit
+  profiles: ['tools']
+  volumes:
+    - runtime:/runtime:ro
+  environment:
+    RUST_BACKTRACE: '1'
+
 services:
-  # One-shot. The OLD release writes the genesis, so the chain starts on the runtime the fork moves
+  # One-shot. The ledger-v8 release writes the genesis, so the chain starts on the runtime the first fork moves
   # off. Runs as root purely to write into the shared volume, and only re-builds if the spec is absent.
   chainspec:
     image: 'ghcr.io/midnightntwrk/midnight-node:${FORK_FROM_NODE_TAG:-1.0.1}'
@@ -31,37 +79,34 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # One-shot. Lifts the new runtime blob out of the new node image into a volume the toolkit can read,
-  # in place of a `docker create` + `docker cp` on the host.
-  runtime-blob:
-    image: 'ghcr.io/midnightntwrk/midnight-node:${NODE_TAG:-2.1.101}'
-    container_name: runtime-blob_$TESTCONTAINERS_UID
-    user: '0:0'
-    entrypoint: ['/bin/bash', '-c']
-    command:
-      # `$$` escapes compose interpolation, so the shell sees `$`. The image ships one
-      # `/artifacts-<arch>` directory, named for the architecture of the image that was pulled.
-      - >
-        set -eu; wasm=midnight_node_runtime.compact.compressed.wasm; case "$$(uname -m)" in x86_64) arch=amd64 ;;
-        aarch64|arm64) arch=arm64 ;; *) echo "unsupported architecture $$(uname -m)" >&2; exit 1 ;; esac; test -s
-        "/runtime/$$wasm" || cp "/artifacts-$$arch/$$wasm" "/runtime/$$wasm"; chmod 644 "/runtime/$$wasm"; ls -l
-        "/runtime/$$wasm"
-    volumes:
-      - runtime:/runtime
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+  # The runtime the v9 fork enacts, from the ledger-v9 release.
+  runtime-blob-v9:
+    <<: *runtime-blob
+    image: 'ghcr.io/midnightntwrk/midnight-node:${V9_RUNTIME_NODE_TAG:-2.1.101}'
+    container_name: runtime-blob-v9_$TESTCONTAINERS_UID
+    environment:
+      RUNTIME_DIR: '/runtime/v9'
 
-  # New binary, old chain. `restart: "no"` on purpose: if the boundary breaks the node, the test
-  # should show that rather than paper over it with a restart.
+  # The runtime the v10 fork enacts, from the release the chain runs on.
+  runtime-blob-v10:
+    <<: *runtime-blob
+    image: 'ghcr.io/midnightntwrk/midnight-node:${NODE_TAG:-3.0.0-beta.1}'
+    container_name: runtime-blob-v10_$TESTCONTAINERS_UID
+    environment:
+      RUNTIME_DIR: '/runtime/v10'
+
+  # The ledger-v10 binary on a ledger-v8 chain, as a node that syncs a live network from genesis runs: it keeps every
+  # earlier ledger's host functions and both state translations. `restart: "no"` on purpose: if a boundary breaks
+  # the node, the test should show that rather than paper over it with a restart.
   node:
-    image: 'ghcr.io/midnightntwrk/midnight-node:${NODE_TAG:-2.1.101}'
+    image: 'ghcr.io/midnightntwrk/midnight-node:${NODE_TAG:-3.0.0-beta.1}'
     container_name: node_$TESTCONTAINERS_UID
     depends_on:
       chainspec:
         condition: service_completed_successfully
-      runtime-blob:
+      runtime-blob-v9:
+        condition: service_completed_successfully
+      runtime-blob-v10:
         condition: service_completed_successfully
     restart: 'no'
     cap_drop:
@@ -94,7 +139,7 @@ services:
       start_period: 10s
 
   indexer:
-    image: 'ghcr.io/midnightntwrk/indexer-standalone:${INDEXER_TAG:-4.4.101}'
+    image: 'ghcr.io/midnightntwrk/midnight-indexer:${INDEXER_TAG:-4.5.0-rc.0}'
     container_name: indexer_$TESTCONTAINERS_UID
     cap_drop:
       - ALL
@@ -103,62 +148,42 @@ services:
     ports:
       - '127.0.0.1::8088'
     environment:
-      RUST_LOG: 'indexer=debug,chain_indexer=debug,indexer_api=debug,wallet_indexer=debug,indexer_common=debug,fastrace_opentelemetry=off,info'
+      RUST_LOG: 'midnight_indexer=debug,chain_indexer=debug,indexer_api=debug,wallet_indexer=debug,spo_indexer=debug,indexer_common=debug,fastrace_opentelemetry=off,info'
       APP__INFRA__NODE__URL: 'ws://node:9944'
       APP__APPLICATION__NETWORK_ID: 'undeployed'
       APP__INFRA__SECRET: '${APP_INFRA_SECRET}'
       APP__INFRA__SPO_NODE__URL: 'ws://node:9944'
       APP__INFRA__SPO_NODE__BLOCKFROST_ID: 'e2e-test-dummy'
-    # No healthcheck: this image ships no curl, so the probe the smoke compose carries can never pass
-    # and only leaves the container permanently `unhealthy`. Nothing here waits on it — the fixture
-    # polls `/ready` from the host over the mapped port instead, which is a truer readiness check anyway.
+    # No healthcheck: nothing here waits on one. The fixture polls `/ready` from the host over the mapped port, which
+    # is a truer readiness check than the marker file the smoke compose probes.
     depends_on:
       node:
         condition: service_healthy
 
-  # The proof servers are the only images here from the legacy `midnight-ntwrk` registry: it is the one ghcr registry
-  # the ledger team publishes them to.
-  proof-server:
-    image: 'ghcr.io/midnight-ntwrk/proof-server:${PROOF_SERVER_TAG:-9.0.2}'
-    container_name: proof-server_$TESTCONTAINERS_UID
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - '127.0.0.1::6300'
-    environment:
-      RUST_BACKTRACE: 'full'
-      EXTRA_ARGS: -v
-    # No healthcheck, for the same reason as the indexer: no curl in the image. The fixture waits on
-    # the listening port, exactly as the smoke fixture does.
-
-  # The proof server of the epoch before the boundary. A second service rather than a second tag on the
-  # first: no image serves both sides, and this lane is the one place a wallet has to prove on each in
-  # turn. It runs from the start, because the ledger-v8 transfer happens before the v9 fork is enacted.
   proof-server-v8:
+    <<: *proof-server
     image: 'ghcr.io/midnight-ntwrk/proof-server:${PROOF_SERVER_V8_TAG:-8.1.0}'
     container_name: proof-server-v8_$TESTCONTAINERS_UID
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - '127.0.0.1::6300'
-    environment:
-      RUST_BACKTRACE: 'full'
-      EXTRA_ARGS: -v
 
-  # Never started by `up` — the fixture drives it with
-  # `docker compose … --profile tools run --rm toolkit runtime-upgrade …`, which joins the project
-  # network so `ws://node:9944` resolves. No `container_name`: `compose run` names its own container.
-  toolkit:
-    profiles: ['tools']
-    image: 'ghcr.io/midnightntwrk/midnight-node-toolkit:${TOOLKIT_TAG:-2.1.101}'
-    volumes:
-      - runtime:/runtime:ro
-    environment:
-      RUST_BACKTRACE: '1'
+  proof-server-v9:
+    <<: *proof-server
+    image: 'ghcr.io/midnight-ntwrk/proof-server:${PROOF_SERVER_V9_TAG:-9.0.2}'
+    container_name: proof-server-v9_$TESTCONTAINERS_UID
+
+  proof-server-v10:
+    <<: *proof-server
+    image: 'ghcr.io/midnight-ntwrk/proof-server:${PROOF_SERVER_V10_TAG:-10.0.0-rc.1}'
+    container_name: proof-server-v10_$TESTCONTAINERS_UID
+
+  # Submits the v9 fork's upgrade: the ledger-v9 release's toolkit.
+  toolkit-v9:
+    <<: *toolkit
+    image: 'ghcr.io/midnightntwrk/midnight-node-toolkit:${TOOLKIT_V9_TAG:-2.1.101}'
+
+  # Submits the v10 fork's upgrade: the ledger-v10 release's toolkit.
+  toolkit-v10:
+    <<: *toolkit
+    image: 'ghcr.io/midnightntwrk/midnight-node-toolkit:${TOOLKIT_V10_TAG:-3.0.0-beta.1}'
 
 volumes:
   chainspec:

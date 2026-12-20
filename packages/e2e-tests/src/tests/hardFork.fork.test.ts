@@ -400,7 +400,7 @@ describe.sequential('Hard fork crossing @fork', () => {
     // rather than asking for a third proof server.
     provers: {
       v8: { kind: 'server', url: new URL(fixture.getV8ProverUri()) },
-      v9: { kind: 'server', url: new URL(fixture.getProverUri()) },
+      v9: { kind: 'server', url: new URL(fixture.getV9ProverUri()) },
       v10: { kind: 'wasm' },
     } satisfies DefaultConfiguration['provers'],
   });
@@ -652,7 +652,7 @@ describe.sequential('Hard fork crossing @fork', () => {
   );
 
   test('enacts the ledger 8 to 9 hard fork through governance', async () => {
-    enactment = await fixture.enactFork();
+    enactment = await fixture.enactFork('v9');
     logger.info(`FORK ENACTED ${JSON.stringify(enactment)}`);
 
     expect(enactment.newSpecVersion).toBeGreaterThan(enactment.oldSpecVersion);
