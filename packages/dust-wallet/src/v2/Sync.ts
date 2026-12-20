@@ -1428,12 +1428,14 @@ export const makeDefaultSyncCapability = (): SyncCapability<CoreWallet, WalletSy
  *
  * @remarks
  *   A projections update is a folded snapshot of dust state — Merkle tree updates, new and spent UTXOs — pinned to one
- *   block, `latestBlock`, and served in the encoding of that block's ledger version. So the fork boundary is a property
- *   of the whole update rather than of items in it: a pass pinned at or beyond the end of `activeRange` was written by
- *   a ledger version this variant does not read, and is left unapplied. Its block's version is recorded instead, which
- *   is what makes the runtime hand over; the variant that reads that version runs the next pass from the same trees,
- *   and nothing between them is lost — the V3 variant reads the one piece of ledger-v9's history it needs, the wallet's
- *   own dust spends, with ledger-v9.
+ *   block, `latestBlock`, and served in the encoding of that block's ledger version. A pass inside `activeRange` is
+ *   applied and records that block's version, as event replay records each event's, so the wallet reports the version
+ *   the chain runs even across an upgrade that keeps the ledger. The fork boundary is therefore a property of the whole
+ *   update rather than of items in it: a pass pinned at or beyond the end of `activeRange` was written by a ledger
+ *   version this variant does not read, and is left unapplied. Its block's version is recorded instead, which is what
+ *   makes the runtime hand over; the variant that reads that version runs the next pass from the same trees, and
+ *   nothing between them is lost — the V3 variant reads the one piece of ledger-v9's history it needs, the wallet's own
+ *   dust spends, with ledger-v9.
  *
  *   A pass whose newest block the variant's codecs do not claim ends with a `VersionSignal` instead, recorded the same
  *   way when the version is past the range. Inside the range it is raised as a synchronization error, because it means
@@ -1570,11 +1572,15 @@ export const makeEventLessSyncCapability = (): SyncCapability<CoreWallet, DustPr
       }
 
       const updatedWallet = CoreWallet.updateProgress(
-        { ...walletAtLatestBlock, syncKind: 'projections' },
-        { highestIndex: BigInt(update.latestBlock.height) },
+        annotateVersion(
+          { ...walletAtLatestBlock, syncKind: 'projections' },
+          Option.some(ProtocolVersion.ProtocolVersion(BigInt(latestBlock.protocolVersion))),
+        ),
+        { highestIndex: BigInt(latestBlock.height) },
       );
 
-      return [updatedWallet, { changes, protocolVersion: Number(state.protocolVersion) }];
+      // Everything the pass found was read from the chain as of `latestBlock`.
+      return [updatedWallet, { changes, protocolVersion: latestBlock.protocolVersion }];
     },
   };
 };
