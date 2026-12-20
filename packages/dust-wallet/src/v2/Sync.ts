@@ -1241,20 +1241,27 @@ export const makeIndexerSyncService = (config: DefaultSyncConfiguration): Indexe
           if (!result.block) {
             return Effect.fail(new OtherWalletError({ message: 'Unable to fetch block data' }));
           }
+          const { block } = result;
           const codecs = config.ledgerParametersCodecs ?? defaultLedgerParametersCodecs;
-          const version = ProtocolVersion.ProtocolVersion(BigInt(result.block.protocolVersion));
-          // Asked before decoding, so that a block of a ledger version this variant does not read fails with the one
-          // error `unclaimedVersionOf` recognises, rather than with whatever the schema makes of it.
-          if (Option.isNone(ProtocolVersion.select(codecs, version))) {
-            const unclaimed = new LedgerParametersCodec.UnsupportedProtocolVersionError({
-              message: `No ledger parameters codec is registered for protocol version ${version}.`,
-              protocolVersion: version,
-            });
-            return Effect.fail(new SyncWalletError({ message: unclaimed.message, cause: unclaimed }));
-          }
           return pipe(
-            Schema.decodeUnknownEither(makeBlockDataSchema(codecs))(result.block),
+            Schema.decodeUnknownEither(Schema.Int)(block.protocolVersion),
             Either.mapLeft((err) => new SyncWalletError(err)),
+            Either.flatMap((wholeVersion) => {
+              const version = ProtocolVersion.ProtocolVersion(BigInt(wholeVersion));
+              // Asked before decoding, so that a block of a ledger version this variant does not read fails with the
+              // one error `unclaimedVersionOf` recognises, rather than with whatever the schema makes of it.
+              if (Option.isNone(ProtocolVersion.select(codecs, version))) {
+                const unclaimed = new LedgerParametersCodec.UnsupportedProtocolVersionError({
+                  message: `No ledger parameters codec is registered for protocol version ${version}.`,
+                  protocolVersion: version,
+                });
+                return Either.left(new SyncWalletError({ message: unclaimed.message, cause: unclaimed }));
+              }
+              return pipe(
+                Schema.decodeUnknownEither(makeBlockDataSchema(codecs))(block),
+                Either.mapLeft((err) => new SyncWalletError(err)),
+              );
+            }),
             EitherOps.toEffect,
           );
         }),
