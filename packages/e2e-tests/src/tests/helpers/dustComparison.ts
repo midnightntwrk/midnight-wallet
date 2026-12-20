@@ -113,10 +113,19 @@ export const dustCoinIdentity = (
   ctime: utxo.ctime,
 });
 
-/** Two wallets hold the same dust coins, whatever route each took to them. */
-export const sameDustCoins = (state1: SyncedDustState, state2: SyncedDustState): boolean =>
+/**
+ * Two wallets hold the same dust coins at `at`, whatever route each took to them.
+ *
+ * @remarks
+ *   Both states are first put through the ledger's own expiry pass at `at`, because a wallet drops a coin that has
+ *   decayed to nothing only when it runs that pass, and wallets run it at different moments: a wallet that syncs by
+ *   events runs it when events arrive, one that syncs by projections on every pass. Without it, a coin worth nothing
+ *   that one wallet has already dropped and the other still lists reads as a difference between them. Every coin with
+ *   any value left at `at` still has to be held by both.
+ */
+export const sameDustCoins = (state1: SyncedDustState, state2: SyncedDustState, at: Date): boolean =>
   sameItems(
-    state1.utxos,
-    state2.utxos,
+    state1.processTtls(at).utxos,
+    state2.processTtls(at).utxos,
     (utxo1, utxo2) => stringifyWithBigInts(dustCoinIdentity(utxo1)) === stringifyWithBigInts(dustCoinIdentity(utxo2)),
   );

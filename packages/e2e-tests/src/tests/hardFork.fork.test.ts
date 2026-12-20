@@ -539,8 +539,13 @@ describe.sequential('Hard fork crossing @fork', () => {
     return await stateWhere(
       `the wallet to settle on the Night transfer ${label}`,
       wallet,
+      // Settled means every wallet has applied it: the unshielded balance moves first, while the dust wallet still holds
+      // the coin the fee was paid from as booked until it reads the same block.
       (state) =>
-        state.isSynced && !state.lifecycle.some(isAwaiting) && state.unshielded.balances[NIGHT] !== nightBefore,
+        state.isSynced &&
+        !state.lifecycle.some(isAwaiting) &&
+        state.unshielded.balances[NIGHT] !== nightBefore &&
+        state.dust.pendingCoins.length === 0,
     );
   };
 
@@ -635,7 +640,9 @@ describe.sequential('Hard fork crossing @fork', () => {
       );
 
       expect(twinState.protocolVersion.dust).toBeLessThan(ProtocolVersion.V9NativeForkVersion);
-      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
+      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust), new Date())).toBe(
+        true,
+      );
       expect(rootsEqual(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
     },
     CROSSING_TIMEOUT_MS,
@@ -774,7 +781,9 @@ describe.sequential('Hard fork crossing @fork', () => {
       expect(twinState.isSynced).toBe(true);
       // The twin's V2 variant has exactly one synchronization — the projections one — so a settled ledger-v9
       // state is itself the proof that the projections path ran, and ran on a state produced by the migration.
-      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
+      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust), new Date())).toBe(
+        true,
+      );
     },
     CROSSING_TIMEOUT_MS + 60_000,
   );
@@ -901,7 +910,7 @@ describe.sequential('Hard fork crossing @fork', () => {
       );
 
       expect(dustLocalStateOf(eventsState.dust).utxos.length).toBeGreaterThan(0);
-      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
+      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust), now)).toBe(true);
       expect(rootsEqual(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
       expect(twinState.dust.balance(now)).toBe(eventsState.dust.balance(now));
     },
@@ -1089,7 +1098,7 @@ describe.sequential('Hard fork crossing @fork', () => {
       );
 
       expect(dustLocalStateOf(eventsState.dust).utxos.length).toBeGreaterThan(0);
-      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
+      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust), now)).toBe(true);
       expect(rootsEqual(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
       expect(twinState.dust.balance(now)).toBe(eventsState.dust.balance(now));
     },
@@ -1145,7 +1154,7 @@ describe.sequential('Hard fork crossing @fork', () => {
       const now = new Date();
 
       expect(dustLocalStateOf(eventsState.dust).utxos.length).toBeGreaterThan(0);
-      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(synced))).toBe(true);
+      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(synced), now)).toBe(true);
       expect(rootsEqual(dustLocalStateOf(eventsState.dust), dustLocalStateOf(synced))).toBe(true);
       expect(synced.balance(now)).toBe(eventsState.dust.balance(now));
     },
@@ -1304,7 +1313,9 @@ describe.sequential('Hard fork crossing @fork', () => {
       // Nothing was spent since the twin last matched the wallet that syncs by events, so the hand-over lost nothing
       // only if it still holds the same coins.
       expect(dustLocalStateOf(eventsState.dust).utxos.length).toBeGreaterThan(0);
-      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
+      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust), new Date())).toBe(
+        true,
+      );
     },
     CROSSING_TIMEOUT_MS + 60_000,
   );
@@ -1320,7 +1331,7 @@ describe.sequential('Hard fork crossing @fork', () => {
     expect(v10State.unshielded.balances).toEqual(preV10State.unshielded.balances);
     expect(v10State.shielded.balances).toEqual(preV10State.shielded.balances);
     expect(dustLocalStateOf(v10State.dust).utxos.length).toBeGreaterThan(0);
-    expect(sameDustCoins(dustLocalStateOf(preV10State.dust), dustLocalStateOf(v10State.dust))).toBe(true);
+    expect(sameDustCoins(dustLocalStateOf(preV10State.dust), dustLocalStateOf(v10State.dust), now)).toBe(true);
     // At least one NIGHT UTxO registered on ledger-v9, so the comparison is about a registration and not two empty or
     // all-unregistered records.
     expect(Object.values(nightRegistrationsOf(preV10State))).toContain(true);
@@ -1532,7 +1543,7 @@ describe.sequential('Hard fork crossing @fork', () => {
       const now = new Date();
       expect(twinState.activeProtocolVersion).toBeGreaterThanOrEqual(ProtocolVersion.V10NativeForkVersion);
       expect(dustLocalStateOf(eventsState.dust).utxos.length).toBeGreaterThan(0);
-      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
+      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust), now)).toBe(true);
       expect(rootsEqual(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
       expect(twinState.dust.balance(now)).toBe(eventsState.dust.balance(now));
     },
@@ -1649,7 +1660,7 @@ describe.sequential('Hard fork crossing @fork', () => {
       expect(synced.shielded.balances).toEqual(live.shielded.balances);
       expect(nightRegistrationsOf(synced)).toEqual(nightRegistrationsOf(live));
       expect(dustLocalStateOf(live.dust).utxos.length).toBeGreaterThan(0);
-      expect(sameDustCoins(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
+      expect(sameDustCoins(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust), now)).toBe(true);
       expect(rootsEqual(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
       expect(synced.dust.balance(now)).toBe(live.dust.balance(now));
     },
@@ -1677,7 +1688,7 @@ describe.sequential('Hard fork crossing @fork', () => {
       logDustCounts('G fresh projections', live, synced);
 
       expect(dustLocalStateOf(live.dust).utxos.length).toBeGreaterThan(0);
-      expect(sameDustCoins(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
+      expect(sameDustCoins(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust), now)).toBe(true);
       expect(rootsEqual(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
       expect(synced.dust.balance(now)).toBe(live.dust.balance(now));
     },
