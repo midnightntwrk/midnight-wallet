@@ -93,7 +93,7 @@ import {
   isProgressUpdate,
   readEvent,
   readNullifierBlockParameters,
-  tryReadEvent,
+  tryReadDustSpend,
 } from './SyncSchema.js';
 // The update the projections service emits and its capability applies, exported beside them so an application can name
 // the wallet it composes from them — `ForkingDustWallet<V2 WalletSyncUpdate, DustProjectionsUpdate>`.
@@ -1581,8 +1581,8 @@ export type MatchedDustSpend = Readonly<{
  * @remarks
  *   Separate from resolving them, because this is the step that touches bytes. The lookup matches on a nullifier _prefix_
  *   and searches from block zero, so it deliberately over-delivers: most of what it returns belongs to other parties,
- *   and on a chain that has forked some of it belongs to the previous ledger version. An event this ledger version
- *   cannot read is therefore by construction not one of this wallet's spends, and is skipped rather than failing the
+ *   and on a chain that has crossed forks it carries events every ledger version wrote. Each is read with the ledger
+ *   version that wrote it, as far as {@link tryReadDustSpend} reaches; anything else is skipped rather than failing the
  *   whole lookup — which would take every dust spend this wallet ever made down with it.
  * @param nullifierTransactions The transactions the lookup matched.
  * @returns The dust spends among them, in source order.
@@ -1598,14 +1598,7 @@ export const matchedDustSpends = (
     Arr.dedupeAdjacentWith((a, b) => a.id === b.id),
     Arr.flatMap((transaction) =>
       Arr.filterMap(transaction.dustLedgerEvents, (event) =>
-        pipe(
-          tryReadEvent(event),
-          Option.flatMap((decoded) =>
-            decoded.content.tag === 'dustSpendProcessed'
-              ? Option.some({ transaction, dustSpend: decoded.content as DustSpendProcessedEvent })
-              : Option.none(),
-          ),
-        ),
+        Option.map(tryReadDustSpend(event), (dustSpend) => ({ transaction, dustSpend })),
       ),
     ),
   );

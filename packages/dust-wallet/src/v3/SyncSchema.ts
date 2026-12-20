@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { Buffer } from 'buffer';
-import { Data, Effect, Either, HashMap, type Option, ParseResult, pipe, Schema } from 'effect';
+import { Data, Effect, Either, HashMap, Option, ParseResult, pipe, Schema } from 'effect';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { LedgerParametersCodec } from '@midnightntwrk/wallet-sdk-capabilities/codecs';
 import {
@@ -27,6 +27,9 @@ import {
   type TransactionHash,
   LedgerParameters,
 } from '@midnightntwrk/ledger-v10';
+// The one ledger-v9 import in this tree: dust survives the v10 fork, so this wallet's own dust history includes spends
+// only ledger-v9 can read. See `tryReadDustSpend`.
+import { Event as V9Event } from '@midnightntwrk/ledger-v9';
 import { Uint8ArraySchema } from './Serialization.js';
 import { type DustGenerationInfo } from './types/index.js';
 import { type PublicKey } from './CoreWallet.js';
@@ -523,16 +526,47 @@ export const readEvent = (event: { readonly raw: string }): LedgerEvent => Schem
  * Reads an event this variant only might be interested in.
  *
  * @remarks
- *   For sources that over-deliver by design rather than by accident — the nullifier lookup matches on a nullifier
- *   _prefix_ and searches from block zero, so it returns other parties' transactions and, on a chain that has forked,
- *   the previous ledger version's. An event this version cannot read is by construction not one of this wallet's own
- *   spends, so it is skipped rather than raised. Use {@link readEvent} wherever the variant has already claimed the
- *   event.
+ *   For sources that over-deliver by design rather than by accident, where bytes this ledger version cannot read are
+ *   skipped rather than raised. Use {@link readEvent} wherever the variant has already claimed the event, and
+ *   {@link tryReadDustSpend} for a dust spend, which may be ledger-v9's.
  * @param event The event-carrying item to read.
  * @returns The event, or `Option.none()` when these bytes are not an event this ledger version reads.
  */
 export const tryReadEvent = (event: { readonly raw: string }): Option.Option<LedgerEvent> =>
   Schema.decodeOption(HexedEvent)(event.raw);
+
+/** Whether an event's content is a dust spend: ledger-v10 and ledger-v9 record one with the same fields. */
+const isDustSpend = (content: { readonly tag: string }): content is DustSpendProcessedEvent =>
+  content.tag === 'dustSpendProcessed';
+
+/** Reads an event ledger-v9 wrote, or `Option.none()` when these bytes are not one. */
+const tryReadV9Event = (raw: string): Option.Option<V9Event> =>
+  pipe(
+    Schema.decodeOption(Schema.Uint8ArrayFromHex)(raw),
+    Option.flatMap(Option.liftThrowable((bytes: Uint8Array) => V9Event.deserialize(bytes))),
+  );
+
+/**
+ * Reads the dust spend an event records, with the ledger version that wrote it.
+ *
+ * @remarks
+ *   For the nullifier lookup, which matches on a nullifier _prefix_ and searches from block zero: it returns other
+ *   parties' transactions, and on a chain that has crossed forks, events every ledger version wrote. Dust survives the
+ *   v10 fork, so a spend of this wallet's own dust may be a ledger-v9 event, and is read with ledger-v9 — skipping it
+ *   would leave the spent coin counted as held. Each ledger version's serialization names it, so at most one of the two
+ *   reads succeeds. Ledger-v8 events are read by neither: dust did not survive the v9 fork, so none of them spends dust
+ *   this wallet can hold.
+ * @param event The event-carrying item to read.
+ * @returns The dust spend, or `Option.none()` when the event is not a dust spend, or not one either ledger version
+ *   reads.
+ */
+export const tryReadDustSpend = (event: { readonly raw: string }): Option.Option<DustSpendProcessedEvent> =>
+  pipe(
+    tryReadEvent(event),
+    Option.map(({ content }): { readonly tag: string } => content),
+    Option.orElse(() => Option.map(tryReadV9Event(event.raw), ({ content }): { readonly tag: string } => content)),
+    Option.filter(isDustSpend),
+  );
 
 /** The ordinary arm of {@link WalletSyncUpdate}: a batch of the indexer's dust event timeline, still encoded. */
 export type EventsWalletSyncUpdate = {

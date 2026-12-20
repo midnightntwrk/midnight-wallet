@@ -525,9 +525,9 @@ export const readEvent = (event: { readonly raw: string }): LedgerEvent => Schem
  * @remarks
  *   For sources that over-deliver by design rather than by accident — the nullifier lookup matches on a nullifier
  *   _prefix_ and searches from block zero, so it returns other parties' transactions and, on a chain that has forked,
- *   the previous ledger version's. An event this version cannot read is by construction not one of this wallet's own
- *   spends, so it is skipped rather than raised. Use {@link readEvent} wherever the variant has already claimed the
- *   event.
+ *   the previous ledger version's. An event this version cannot read is not one of this wallet's own spends — the v9
+ *   fork wiped dust state, so no ledger-v8 event spends dust this wallet can hold — and is skipped rather than raised.
+ *   Use {@link readEvent} wherever the variant has already claimed the event.
  * @param event The event-carrying item to read.
  * @returns The event, or `Option.none()` when these bytes are not an event this ledger version reads.
  */

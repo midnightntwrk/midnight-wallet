@@ -1581,8 +1581,9 @@ export type MatchedDustSpend = Readonly<{
  *   Separate from resolving them, because this is the step that touches bytes. The lookup matches on a nullifier _prefix_
  *   and searches from block zero, so it deliberately over-delivers: most of what it returns belongs to other parties,
  *   and on a chain that has forked some of it belongs to the previous ledger version. An event this ledger version
- *   cannot read is therefore by construction not one of this wallet's spends, and is skipped rather than failing the
- *   whole lookup — which would take every dust spend this wallet ever made down with it.
+ *   cannot read is skipped rather than failing the whole lookup — which would take every dust spend this wallet ever
+ *   made down with it. Skipping is safe here, unlike in the V3 variant, which reads ledger-v9 spends: the v9 fork wiped
+ *   dust state, so no ledger-v8 event spends dust this wallet can hold.
  * @param nullifierTransactions The transactions the lookup matched.
  * @returns The dust spends among them, in source order.
  */
