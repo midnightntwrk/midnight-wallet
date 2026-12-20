@@ -1429,6 +1429,10 @@ export const makeDefaultSyncCapability = (): SyncCapability<CoreWallet, WalletSy
  *   and nothing between them is lost — {@link tryReadDustSpend} is how this variant still reads the one piece of
  *   ledger-v9's history it needs, the wallet's own dust spends.
  *
+ *   A pass whose newest block the variant's codecs do not claim ends with a `VersionSignal` instead, recorded the same
+ *   way when the version is past the range. Inside the range it is raised as a synchronization error, because it means
+ *   the codecs stop short of where the variant hands over, and no later pass would read that block either.
+ *
  *   The version watcher {@link makeDefaultSyncService} carries is deliberately not fitted to
  *   {@link makeEventLessSyncService}: the watcher's gate is "the wallet is level with the source's dust event ids", and
  *   this path keeps no such cursor — its `appliedIndex` counts Merkle indices and nullifier scans, not events. A pass
@@ -1458,16 +1462,26 @@ export const makeEventLessSyncCapability = (): SyncCapability<CoreWallet, DustPr
         ];
       }
 
+      const [, end] = activeRange;
+
       if (isVersionSignal(update)) {
-        return [
-          annotateVersion(state, Option.some(ProtocolVersion.ProtocolVersion(BigInt(update.version)))),
-          noChanges(state),
-        ];
+        const signalled = ProtocolVersion.ProtocolVersion(BigInt(update.version));
+        if (signalled >= end || state.protocolVersion >= end) {
+          // Past the range, the version is what hands over. A lower one, once the wallet is already leaving, changes
+          // nothing — `annotateVersion` keeps the higher.
+          return [annotateVersion(state, Option.some(signalled)), noChanges(state)];
+        }
+        // Inside the range, the variant's codecs stop short of where it hands over: no later pass reads that block
+        // either, so the wallet would stand still while reporting no error.
+        throw new SyncWalletError({
+          message:
+            `The chain's newest block is at protocol version ${signalled}, which this variant runs, but no ledger` +
+            ` parameters codec is registered for it.`,
+        });
       }
 
       const { dustGenerations, spentUtxos, collapsedCommitments, latestBlock } = update;
 
-      const [, end] = activeRange;
       if (BigInt(latestBlock.protocolVersion) >= end) {
         return [
           annotateVersion(state, Option.some(ProtocolVersion.ProtocolVersion(BigInt(latestBlock.protocolVersion)))),
