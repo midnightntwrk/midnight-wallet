@@ -18,6 +18,7 @@ import {
   LedgerParameters,
 } from '@midnightntwrk/ledger-v10';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { LedgerParametersCodec } from '@midnightntwrk/wallet-sdk-capabilities/codecs';
 import { DustAddress } from '@midnightntwrk/wallet-sdk-address-format';
 import { BlockHash, DustLedgerEvents, DustNullifierTransactions } from '@midnightntwrk/wallet-sdk-indexer-client';
 import type {
@@ -53,6 +54,7 @@ import {
   DustUtxoMap,
   ProgressUpdate,
   StateUpdate,
+  VersionSignal,
 } from '../SyncSchema.js';
 import { leBigintToHex } from '../Utils.js';
 import { makeDefaultV3SerializationCapability } from '../Serialization.js';
@@ -1468,5 +1470,116 @@ describe('V3 projections sync of a restored wallet', () => {
     expect(synced.progress.appliedIndex).toBe(3n);
     expect(synced.syncKind).toBe('projections');
     expect(laterFieldIn(serialization.serialize(synced))).toStrictEqual(LATER_FIELD);
+  });
+});
+
+describe('V3 projections sync on a chain past what the variant reads', () => {
+  const secretKey = DustSecretKey.fromSeed(Buffer.from(seedHex, 'hex'));
+  /** The first version the variant's codecs do not claim: where a variant with a later one beside it stops. */
+  const unclaimed = 5;
+  const range = ProtocolVersion.makeRange(
+    ProtocolVersion.MinSupportedVersion,
+    ProtocolVersion.ProtocolVersion(BigInt(unclaimed)),
+  );
+  const boundedCodecs = Either.getOrThrow(
+    ProtocolVersion.makeRegistry([
+      {
+        range,
+        value: LedgerParametersCodec.fromDeserializer((bytes: Uint8Array) => LedgerParameters.deserialize(bytes)),
+      },
+    ]),
+  );
+  const newestBlock: BlockHashQuery = {
+    block: {
+      height: 100,
+      hash: 'ab'.repeat(32),
+      protocolVersion: unclaimed,
+      ledgerParameters: Buffer.from(LedgerParameters.initialParameters().serialize()).toString('hex'),
+      timestamp: 3_000_000,
+      zswapEndIndex: 0,
+      dustCommitmentEndIndex: 4,
+      dustGenerationEndIndex: 4,
+      dustCommitmentMerkleTreeRoot: '',
+      dustGenerationMerkleTreeRoot: '',
+    },
+  };
+  const notCalled = (name: string) => (): never => {
+    throw new Error(`${name} must not be called`);
+  };
+
+  it('should signal the newest block’s version and ask the indexer for nothing else when its codecs do not claim it, so it never reads a later ledger’s data', async () => {
+    const indexer = makeIndexerSyncService({
+      indexerClientConnection: {
+        indexerHttpUrl: 'http://localhost:8088/api/v4/graphql',
+        indexerWsUrl: 'ws://localhost:8088/api/v4/graphql/ws',
+      },
+      networkId,
+      ledgerParametersCodecs: boundedCodecs,
+    });
+    const asked: string[] = [];
+    const recording: IndexerSyncService = {
+      ...indexer,
+      subscribeDustGenerations: () => {
+        asked.push('generations');
+        return Stream.empty;
+      },
+      subscribeDustNullifierTransactions: () => {
+        asked.push('nullifiers');
+        return Stream.empty;
+      },
+      dustCommitmentMerkleTreeUpdate: (startIndex, endIndex) => {
+        asked.push('commitments');
+        return Effect.succeed({ startIndex, endIndex, update: '', protocolVersion: unclaimed });
+      },
+    };
+
+    const updates = await doEventlessSync(
+      CoreWallet.initEmpty(dustParameters, secretKey, networkId),
+      secretKey,
+      7,
+      recording,
+      boundedCodecs,
+    ).pipe(
+      Stream.runCollect,
+      Effect.map(Chunk.toArray),
+      Effect.provideService(BlockHash.tag, (_variables: BlockHashQueryVariables) => Effect.succeed(newestBlock)),
+      Effect.provideService(QueryClient, { query: notCalled('QueryClient.query') }),
+      Effect.provideService(SubscriptionClient, {
+        subscribe: notCalled('SubscriptionClient.subscribe'),
+        subscribeWithBackpressure: notCalled('SubscriptionClient.subscribeWithBackpressure'),
+      }),
+      Effect.scoped,
+      Effect.runPromise,
+    );
+
+    expect(updates).toEqual([VersionSignal({ version: unclaimed })]);
+    expect(asked).toEqual([]);
+  });
+
+  it('should record the version a pass signals, so the runtime hands over to the variant that reads it', () => {
+    const state = CoreWallet.initEmpty(dustParameters, secretKey, networkId);
+    const serializedInput = state.state.serialize();
+
+    const [updatedState, result] = makeEventLessSyncCapability().applyUpdate(
+      state,
+      VersionSignal({ version: unclaimed }),
+      range,
+    );
+
+    expect(updatedState.protocolVersion).toBe(BigInt(unclaimed));
+    expect(updatedState.state.serialize()).toEqual(serializedInput);
+    expect(updatedState.progress).toEqual(state.progress);
+    expect(result).toEqual({ changes: [], protocolVersion: Number(state.protocolVersion) });
+  });
+
+  it('should keep a recorded version higher than the one a pass signals, so an indexer answering from behind cannot move it back', () => {
+    const state = CoreWallet.withProtocolVersion(
+      CoreWallet.initEmpty(dustParameters, secretKey, networkId),
+      ProtocolVersion.ProtocolVersion(9n),
+    );
+
+    const [updatedState] = makeEventLessSyncCapability().applyUpdate(state, VersionSignal({ version: 4 }), range);
+
+    expect(updatedState.protocolVersion).toBe(9n);
   });
 });

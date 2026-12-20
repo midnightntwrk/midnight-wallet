@@ -91,6 +91,7 @@ import {
   ProgressUpdate,
   StateUpdate,
   isProgressUpdate,
+  isVersionSignal,
   readEvent,
   readNullifierBlockParameters,
   tryReadDustSpend,
@@ -1424,6 +1425,10 @@ export const makeEventLessSyncCapability = (): SyncCapability<CoreWallet, DustPr
           ),
           { changes: [], protocolVersion: Number(state.protocolVersion) },
         ];
+      }
+
+      if (isVersionSignal(update)) {
+        return [state, noChanges(state)];
       }
 
       const { dustGenerations, spentUtxos, collapsedCommitments, latestBlock } = update;

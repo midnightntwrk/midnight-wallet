@@ -628,6 +628,8 @@ export const DustUtxoMap = {
 
 export type DustProjectionsUpdate = Data.TaggedEnum<{
   ProgressUpdate: { readonly appliedIndex?: number; readonly highestRelevantIndex?: number };
+  /** The version of the chain's newest block, when it is one this variant's ledger-parameter codecs do not claim. */
+  VersionSignal: { readonly version: number };
   StateUpdate: {
     readonly dustGenerations: DustGenerationsSyncUpdate;
     readonly newUtxos: DustUtxoMap;
@@ -638,7 +640,8 @@ export type DustProjectionsUpdate = Data.TaggedEnum<{
 }>;
 const DustProjectionsUpdate = Data.taggedEnum<DustProjectionsUpdate>();
 export const isProgressUpdate = DustProjectionsUpdate.$is('ProgressUpdate');
-export const { $match: match, StateUpdate, ProgressUpdate } = DustProjectionsUpdate;
+export const isVersionSignal = DustProjectionsUpdate.$is('VersionSignal');
+export const { $match: match, StateUpdate, ProgressUpdate, VersionSignal } = DustProjectionsUpdate;
 
 /**
  * The block as the indexer sends it: `ledgerParameters` is still hex, and `protocolVersion` says which ledger version
