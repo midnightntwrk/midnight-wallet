@@ -155,6 +155,12 @@ The variants do not all offer the same synchronisation options, and this is not 
 through the projections-based **eventless fast sync** (`SyncService.makeEventLessSyncService` /
 `SyncService.makeEventLessSyncCapability`).
 
+Both cross the forks. A projections pass reads the chain at one block, in that block's ledger version, so once the
+chain's newest block is past the variant's range the pass applies nothing, records that block's version, and the wallet
+hands over to the next variant, which reads on from the same trees. `dustVariantConfigurations` bounds each variant's
+ledger-parameter codecs at the fork it hands over at, so the pass stops before fetching anything; a composition that
+builds its variants' configurations another way should bound them the same.
+
 `./v1` (ledger-v8) offers **event replay only** — the same mechanism the shipped 1.x wallet uses in production today. It
 does not export the projection schema types, the `DustProjectionsUpdate` union, or the eventless sync service and
 capability. The reason is the ledger, not the wallet: the eventless path is built on four `DustLocalState` members that

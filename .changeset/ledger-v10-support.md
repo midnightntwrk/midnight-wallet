@@ -40,7 +40,10 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
   fork keeps dust state. Dust booked by ledger-v9 transactions still in flight is released at the crossing, since none
   of them can land from `forks.v10`. Adds `asV10DustParameters`, and `dustVariantConfigurations` gives
   the V3 variant's configuration as `v3`. A V2 or V3 variant now refuses a migrated position its sync cannot resume
-  from, as it refuses a restored one.
+  from, as it refuses a restored one. Projections sync crosses the forks too: a pass that meets a block past its
+  variant's range applies nothing, records that block's version and hands over, and V3 reads the dust spends ledger-v9
+  recorded. Given `forks`, `dustVariantConfigurations` bounds the V1 and V2 variants' ledger-parameter codecs at
+  `forks.v9` and `forks.v10`, so they fail with a named error on a later ledger's block rather than misread it.
 - `@midnightntwrk/wallet-sdk-testkit`: `eventLessDustWallet` syncs from projections on the V3 variant too.
 - `@midnightntwrk/wallet-sdk-utilities`: the `TestContainers` helpers in `/testing` start the ledger-v10 line: node and
   node toolkit 3.0.0-beta.1, from `ghcr.io/midnightntwrk`, and proof server 10.0.0-rc.1. A dev chain they start runs
@@ -74,3 +77,5 @@ sync updates, `{ v1, v2, v3 }`, rather than one type parameter per variant. `Shi
 `forks.v9.block`.
 `advanceToFork` takes the fork to advance to, `'v9'` or `'v10'`, and the simulator exposes `forks` instead of `forkBlock`
 and `forkVersion`.
+The dust wallet's `DustProjectionsUpdate` (V2 and V3) gains a `VersionSignal` member: an exhaustive match over it needs
+that case.
