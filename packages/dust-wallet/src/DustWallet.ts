@@ -73,7 +73,10 @@ import {
   type BlockData as PricedBlockData,
 } from '@midnightntwrk/wallet-sdk-capabilities/validation';
 import { CoreWallet as V1CoreWallet, V1Builder, V1Tag, type V1Variant } from './v1/index.js';
-import { type WalletSyncUpdate as V1SyncUpdate } from './v1/Sync.js';
+import {
+  defaultLedgerParametersCodecs as v1LedgerParametersCodecs,
+  type WalletSyncUpdate as V1SyncUpdate,
+} from './v1/Sync.js';
 import { CoreWallet, Migration, V2Builder, V2Tag, type V2Variant } from './v2/index.js';
 import {
   type DustTimelineStart,
@@ -81,7 +84,10 @@ import {
   type UtxoWithMeta,
 } from './types/DustWalletTypes.js';
 import { findDustTimelineStart } from './v2/Sync.js';
-import { type WalletSyncUpdate as V2SyncUpdate } from './v2/SyncSchema.js';
+import {
+  defaultLedgerParametersCodecs as v2LedgerParametersCodecs,
+  type WalletSyncUpdate as V2SyncUpdate,
+} from './v2/SyncSchema.js';
 import { type AnyTransaction as V1AnyTransaction } from './v1/types/ledger.js';
 import { type AnyTransaction } from './v2/types/ledger.js';
 import { type WalletError as V1WalletError } from './v1/WalletError.js';
@@ -412,6 +418,26 @@ export const asV10DustParameters = (parameters: DustGenerationRates): ledgerV10.
     parameters.dustGracePeriodSeconds,
   );
 
+/**
+ * A variant's ledger-parameter codecs, cut off at the fork it hands over at.
+ *
+ * @param codecs The variant's codecs.
+ * @param end The first version they must not claim.
+ * @returns The same codecs, claiming nothing from `end` on.
+ */
+const boundedAt = <TParameters>(
+  codecs: LedgerParametersCodec.LedgerParametersCodecs<TParameters>,
+  end: ProtocolVersion.ProtocolVersion,
+): LedgerParametersCodec.LedgerParametersCodecs<TParameters> => ({
+  // Still a registry, so built without `makeRegistry`'s check: a prefix of ordered entries with only the last shortened.
+  entries: codecs.entries
+    .filter(({ range: [start] }) => start < end)
+    .map(({ range: [start, rangeEnd], value }) => ({
+      range: ProtocolVersion.makeRange(start, rangeEnd < end ? rangeEnd : end),
+      value,
+    })),
+});
+
 /** What {@link dustVariantConfigurations} makes of a wallet configuration. */
 export type DustVariantConfigurations<TConfiguration> = Readonly<{
   /**
@@ -449,6 +475,12 @@ export type DustVariantConfigurations<TConfiguration> = Readonly<{
  *   valued against. With no rates configured, all of them use ledger-v9's initial ones. Every composition of the
  *   variants needs exactly this, and making it in one place keeps a composition from valuing one epoch against rates
  *   another never saw.
+ *
+ *   When the configuration names its `forks`, the V1 variant's ledger-parameter codecs are bounded at `forks.v9` and the
+ *   V2 variant's at `forks.v10`, so neither reads a block a later ledger wrote: a projections pass that meets one
+ *   signals its version and the wallet hands over, where reading it would misread it. The V3 variant's codecs stay
+ *   open-ended, because it reads the parameters of the ledger-v9 blocks that recorded the wallet's spends before the
+ *   v10 fork.
  * @example
  *   ```typescript
  *   const { v1, v2, v3, migration } = dustVariantConfigurations(configuration);
@@ -465,14 +497,25 @@ export type DustVariantConfigurations<TConfiguration> = Readonly<{
  * @param configuration The wallet's configuration, with its rates as plain numbers.
  * @returns The V1, V2 and V3 variants' configurations, and the V2 variant's cross-ledger migration.
  */
-export const dustVariantConfigurations = <TConfiguration extends Readonly<{ dustParameters?: DustGenerationRates }>>(
+export const dustVariantConfigurations = <
+  TConfiguration extends Readonly<{ dustParameters?: DustGenerationRates; forks?: ProtocolVersion.ForkSchedule }>,
+>(
   configuration: TConfiguration,
 ): DustVariantConfigurations<TConfiguration> => {
   const rates = configuration.dustParameters ?? ledgerV9.LedgerParameters.initialParameters().dust;
   const v9DustParameters = asV9DustParameters(rates);
+  const { forks } = configuration;
   return {
-    v1: { ...configuration, dustParameters: asV8DustParameters(rates) },
-    v2: { ...configuration, dustParameters: v9DustParameters },
+    v1: {
+      ...configuration,
+      dustParameters: asV8DustParameters(rates),
+      ...(forks === undefined ? {} : { ledgerParametersCodecs: boundedAt(v1LedgerParametersCodecs, forks.v9) }),
+    },
+    v2: {
+      ...configuration,
+      dustParameters: v9DustParameters,
+      ...(forks === undefined ? {} : { ledgerParametersCodecs: boundedAt(v2LedgerParametersCodecs, forks.v10) }),
+    },
     v3: { ...configuration, dustParameters: asV10DustParameters(rates) },
     migration: () => Migration.makeCrossLedgerMigration({ dustParameters: v9DustParameters }),
   };
