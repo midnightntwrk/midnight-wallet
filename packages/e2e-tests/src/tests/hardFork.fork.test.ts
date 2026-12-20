@@ -307,9 +307,9 @@ const trackPhases = (facade: WalletFacade): rx.Observable<Tracked> =>
  *   `makeEventLessSyncService` — which means a synced ledger-v9 state _is_ the proof that the projections path ran on a
  *   migrated state.
  *
- *   It is stopped before the v10 fork. The projections path does not implement a fork boundary
- *   (`makeEventLessSyncCapability`): a projections update carries no protocol version, so the V2 variant would never
- *   hand over to the V3 one, and would go on reading ledger-v10 projections as ledger-v9 ones.
+ *   It crosses the v10 fork the same way, by projections on both sides. `dustVariantConfigurations` bounds the V2
+ *   variant's ledger-parameter codecs at `forks.v10`, so its first pass that meets a ledger-v10 block fetches nothing,
+ *   signals that block's version, and the wallet hands over; the V3 variant's pass reads on from the same trees.
  *
  *   No `chainVersionProbe` is configured, deliberately: this chain's genesis carries the ledger-v8 runtime, so the probe
  *   the shipped wallet defaults to would answer "ledger-v8" and choose exactly the variant a wallet with no probe
@@ -404,10 +404,10 @@ describe.sequential('Hard fork crossing @fork', () => {
   let v10Receiver: utils.WalletInit | undefined;
   let fromGenesis: utils.WalletInit | undefined;
   let restoredOnV10: WalletFacade | undefined;
+  let freshProjections: utils.WalletInit | undefined;
   let twin: utils.WalletInit;
   let twinTracked: rx.Observable<Tracked>;
   let twinSubscription: rx.Subscription;
-  let twinStopped = false;
   let withoutV8History: DustWalletAPI<DustKeysByEpoch> | undefined;
 
   /**
@@ -587,15 +587,14 @@ describe.sequential('Hard fork crossing @fork', () => {
     twinSubscription?.unsubscribe();
     await wallet?.stop();
     await restored?.stop();
-    if (!twinStopped) {
-      await twin?.wallet.stop();
-    }
+    await twin?.wallet.stop();
     await receiver?.wallet.stop();
     await v8Receiver?.wallet.stop();
     await v10Receiver?.wallet.stop();
     await fromGenesis?.wallet.stop();
     await restoredOnV10?.stop();
     await withoutV8History?.stop();
+    await freshProjections?.wallet.stop();
   }, 60_000);
 
   test('syncs to the ledger-v8 tip on ledger-v8', async () => {
@@ -1237,11 +1236,6 @@ describe.sequential('Hard fork crossing @fork', () => {
   test(
     'enacts the ledger 9 to 10 hard fork through governance',
     async () => {
-      // The projections twin cannot cross this fork (see `projectionsTwinDustWallet`), so it stops here.
-      twinSubscription.unsubscribe();
-      await twin.wallet.stop();
-      twinStopped = true;
-
       // What the wallet holds the moment before, which is what it has to arrive on ledger-v10 holding: nothing it
       // does between here and settling on the far side moves any of it.
       preV10State = await wallet.waitForSyncedState();
@@ -1285,6 +1279,32 @@ describe.sequential('Hard fork crossing @fork', () => {
       expect(settledOnV9).toBeGreaterThanOrEqual(0);
       expect(sinceV9.some((phase) => phase.startsWith('Crossing'))).toBe(true);
       expect(sinceV9.at(-1)).toBe(phaseOf(v10State));
+    },
+    CROSSING_TIMEOUT_MS + 60_000,
+  );
+
+  test(
+    'the projections twin crosses the v10 fork onto the V3 projections sync',
+    async () => {
+      const observed = await rx.firstValueFrom(
+        twinTracked.pipe(
+          rx.filter(({ state }) => hasCrossedV10Fork(state)),
+          rx.take(1),
+          rx.timeout({ first: CROSSING_TIMEOUT_MS }),
+        ),
+      );
+      const twinState = observed.state!;
+      const eventsState = await wallet.waitForSyncedState();
+      logger.info(`TWIN V10 SETTLED ${summarize(twinState)}`);
+      logDustCounts('E ledger-v10', eventsState, twinState);
+
+      expect(twinState.protocol._tag).toBe('Settled');
+      expect(twinState.activeProtocolVersion).toBeGreaterThanOrEqual(ProtocolVersion.V10NativeForkVersion);
+      expect(twinState.isSynced).toBe(true);
+      // Nothing was spent since the twin last matched the wallet that syncs by events, so the hand-over lost nothing
+      // only if it still holds the same coins.
+      expect(dustLocalStateOf(eventsState.dust).utxos.length).toBeGreaterThan(0);
+      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
     },
     CROSSING_TIMEOUT_MS + 60_000,
   );
@@ -1503,6 +1523,23 @@ describe.sequential('Hard fork crossing @fork', () => {
   );
 
   test(
+    'the projections twin sees the dust the ledger-v10 spends paid with',
+    async () => {
+      const eventsState = await wallet.waitForSyncedState();
+      const twinState = await within('the projections twin to re-sync', DUST_TIMEOUT_MS, resyncTwin());
+      logDustCounts('E after the ledger-v10 spends', eventsState, twinState);
+
+      const now = new Date();
+      expect(twinState.activeProtocolVersion).toBeGreaterThanOrEqual(ProtocolVersion.V10NativeForkVersion);
+      expect(dustLocalStateOf(eventsState.dust).utxos.length).toBeGreaterThan(0);
+      expect(sameDustCoins(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
+      expect(rootsEqual(dustLocalStateOf(eventsState.dust), dustLocalStateOf(twinState.dust))).toBe(true);
+      expect(twinState.dust.balance(now)).toBe(eventsState.dust.balance(now));
+    },
+    DUST_TIMEOUT_MS + 60_000,
+  );
+
+  test(
     'follows the chain across the v10 fork from the snapshot it was restored from on ledger-v9',
     async () => {
       // The wallet restored from a V2 snapshot after the v9 fork has been following the chain since; it has to hand over
@@ -1611,6 +1648,34 @@ describe.sequential('Hard fork crossing @fork', () => {
       expect(synced.unshielded.balances).toEqual(live.unshielded.balances);
       expect(synced.shielded.balances).toEqual(live.shielded.balances);
       expect(nightRegistrationsOf(synced)).toEqual(nightRegistrationsOf(live));
+      expect(dustLocalStateOf(live.dust).utxos.length).toBeGreaterThan(0);
+      expect(sameDustCoins(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
+      expect(rootsEqual(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
+      expect(synced.dust.balance(now)).toBe(live.dust.balance(now));
+    },
+    CROSSING_TIMEOUT_MS + 60_000,
+  );
+
+  test(
+    'starts a new projections wallet after the v10 fork and holds the dust the wallet that crossed holds, spends ledger-v9 recorded included',
+    async () => {
+      // The ledger-v9 spends paid their fees with dust registered on ledger-v9. A wallet first syncing by projections
+      // on ledger-v10 finds those coins in the generation tree and learns they are spent only from the spend events
+      // ledger-v9 recorded, so it holds what the wallet that crossed holds only if it reads them.
+      freshProjections = await utils.initWalletWithSeed(FUNDED_SEED, fixture, 'schnorr', {
+        dustWallet: projectionsTwinDustWallet,
+      });
+      const synced = await stateWhere(
+        'a new projections wallet to sync across both forks',
+        freshProjections.wallet,
+        hasCrossedV10Fork,
+        CROSSING_TIMEOUT_MS,
+      );
+      const live = await wallet.waitForSyncedState();
+      const now = new Date();
+      logger.info(`FRESH PROJECTIONS ${summarize(synced)}`);
+      logDustCounts('G fresh projections', live, synced);
+
       expect(dustLocalStateOf(live.dust).utxos.length).toBeGreaterThan(0);
       expect(sameDustCoins(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
       expect(rootsEqual(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
