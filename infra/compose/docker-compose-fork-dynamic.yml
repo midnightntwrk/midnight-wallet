@@ -10,7 +10,7 @@ services:
   # One-shot. The OLD release writes the genesis, so the chain starts on the runtime the fork moves
   # off. Runs as root purely to write into the shared volume, and only re-builds if the spec is absent.
   chainspec:
-    image: 'ghcr.io/midnight-ntwrk/midnight-node:${FORK_FROM_NODE_TAG:-1.0.1}'
+    image: 'ghcr.io/midnightntwrk/midnight-node:${FORK_FROM_NODE_TAG:-1.0.1}'
     container_name: chainspec_$TESTCONTAINERS_UID
     user: '0:0'
     entrypoint: ['/bin/bash', '-c']
@@ -34,7 +34,7 @@ services:
   # One-shot. Lifts the new runtime blob out of the new node image into a volume the toolkit can read,
   # in place of a `docker create` + `docker cp` on the host.
   runtime-blob:
-    image: 'ghcr.io/midnight-ntwrk/midnight-node:${NODE_TAG:-2.1.101}'
+    image: 'ghcr.io/midnightntwrk/midnight-node:${NODE_TAG:-2.1.101}'
     container_name: runtime-blob_$TESTCONTAINERS_UID
     user: '0:0'
     entrypoint: ['/bin/bash', '-c']
@@ -56,7 +56,7 @@ services:
   # New binary, old chain. `restart: "no"` on purpose: if the boundary breaks the node, the test
   # should show that rather than paper over it with a restart.
   node:
-    image: 'ghcr.io/midnight-ntwrk/midnight-node:${NODE_TAG:-2.1.101}'
+    image: 'ghcr.io/midnightntwrk/midnight-node:${NODE_TAG:-2.1.101}'
     container_name: node_$TESTCONTAINERS_UID
     depends_on:
       chainspec:
@@ -94,7 +94,7 @@ services:
       start_period: 10s
 
   indexer:
-    image: 'ghcr.io/midnight-ntwrk/indexer-standalone:${INDEXER_TAG:-4.4.101}'
+    image: 'ghcr.io/midnightntwrk/indexer-standalone:${INDEXER_TAG:-4.4.101}'
     container_name: indexer_$TESTCONTAINERS_UID
     cap_drop:
       - ALL
@@ -116,6 +116,8 @@ services:
       node:
         condition: service_healthy
 
+  # The proof servers are the only images here from the legacy `midnight-ntwrk` registry: it is the one ghcr registry
+  # the ledger team publishes them to.
   proof-server:
     image: 'ghcr.io/midnight-ntwrk/proof-server:${PROOF_SERVER_TAG:-9.0.2}'
     container_name: proof-server_$TESTCONTAINERS_UID
@@ -150,10 +152,9 @@ services:
   # Never started by `up` — the fixture drives it with
   # `docker compose … --profile tools run --rm toolkit runtime-upgrade …`, which joins the project
   # network so `ws://node:9944` resolves. No `container_name`: `compose run` names its own container.
-  # Only on Docker Hub at the pinned tag; ghcr carries the toolkit but not this version.
   toolkit:
     profiles: ['tools']
-    image: 'midnightntwrk/midnight-node-toolkit:${TOOLKIT_TAG:-2.1.101}'
+    image: 'ghcr.io/midnightntwrk/midnight-node-toolkit:${TOOLKIT_TAG:-2.1.101}'
     volumes:
       - runtime:/runtime:ro
     environment:

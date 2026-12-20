@@ -70,9 +70,9 @@ NETWORK=undeployed yarn turbo test-fork
 ```
 
 Expect roughly eight minutes of wall-clock: spec build and node boot, indexer catch-up, the ledger-v8 sync, governance
-plus finality, and the crossing itself. Note that the node toolkit image is pulled from Docker Hub
-(`midnightntwrk/midnight-node-toolkit`) rather than ghcr, which has no matching tag — an anonymous pull, so it is
-subject to Docker Hub's rate limits. The node, indexer and proof server images come from ghcr as usual.
+plus finality, and the crossing itself. Every image comes from ghcr: the node, toolkit and indexer from
+`ghcr.io/midnightntwrk`, and the proof servers from the legacy `ghcr.io/midnight-ntwrk`, the one ghcr registry they are
+published to.
 
 Every image tag is an environment variable with a default, so a run can be pointed at a different pairing without
 editing the compose file:

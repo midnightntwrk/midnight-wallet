@@ -10,11 +10,8 @@
 #
 # Why it is NOT part of the required `Tests` gate in ci.yml:
 #   * wall-clock is ~6-10 min of Docker on an 8-core runner, on top of a PR's existing test tiers;
-#   * it depends on Docker Hub for one image — the node toolkit is published as `midnightntwrk/midnight-node-toolkit`
-#     and ghcr has no `2.1.0-beta.1` tag of it. Anonymous Docker Hub pulls from GitHub runners are rate-limited per
-#     runner IP, so a busy hour can fail the pull for reasons that have nothing to do with the change under test. A
-#     rate-limit flake must not be able to block a merge. Move this into the gate once the toolkit is mirrored to ghcr
-#     and the lane has run green nightly for a couple of weeks.
+#   * it has yet to show a track record. Every image now comes from ghcr, so the Docker Hub rate limits that kept it
+#     out of the gate no longer apply; move it in once it has run green nightly for a couple of weeks.
 #
 # So: nightly, on demand (with image tags as inputs, to follow node release candidates), and on PRs that touch the
 # lane's own files — editing the lane exercises the lane.
@@ -38,7 +35,7 @@ on:
         default: '2.1.101'
       toolkit_tag:
         type: string
-        description: midnight-node-toolkit image that submits the governance runtime-upgrade (Docker Hub)
+        description: midnight-node-toolkit image that submits the governance runtime-upgrade
         required: false
         default: '2.1.101'
       indexer_tag:
@@ -124,8 +121,8 @@ jobs:
           yarn --version
           docker compose version
 
-      # Covers the node, indexer-standalone and proof-server images. The toolkit image is Docker Hub
-      # (`midnightntwrk/midnight-node-toolkit`) and is pulled anonymously — see the header note on rate limits.
+      # Covers every image: the node, toolkit and indexer from `ghcr.io/midnightntwrk`, and the proof servers from the
+      # legacy `ghcr.io/midnight-ntwrk`, the one ghcr registry the ledger team publishes them to.
       - name: Log in to GitHub Container registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
