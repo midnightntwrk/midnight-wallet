@@ -29,7 +29,7 @@
  * 5. persisting and restoring (`serializeState` / `tryRestore`)
  *
  * The same configuration does the right thing on any chain: on one still below `forks.v9` it runs on ledger-v8, on one
- * already past it (like the chain this runs against) it starts directly on ledger-v9, on one past `forks.v10` directly
+ * already past it it starts directly on ledger-v9, on one past `forks.v10` (like the chain this runs against) directly
  * on ledger-v10, and across a fork it hands over by itself. The crossing involves no application code and so cannot appear here — the
  * executable proof of it lives in each wallet package's `src/test/forkSimulation.test.ts` and
  * `src/test/forkStart.test.ts`.
@@ -55,13 +55,14 @@ import { Either } from 'effect';
 
 const INDEXER_PORT = Number.parseInt(process.env['INDEXER_PORT'] ?? '8088', 10);
 const NODE_PORT = Number.parseInt(process.env['NODE_PORT'] ?? '9944', 10);
+// The chain's own proof server, built against ledger-v10: the version the chain runs from genesis.
 const PROOF_SERVER_PORT = Number.parseInt(process.env['PROOF_SERVER_PORT'] ?? '6300', 10);
-// The proof server built against ledger-v8. A separate deployment from the one above — see the `provers`
-// comment below — and never contacted on a chain that has been on ledger-v9 since genesis.
+// The proof server built against ledger-v8, for the chain's history below `forks.v9`. Never contacted on a chain
+// that has been on ledger-v10 since genesis, like the one this runs against.
 const V8_PROOF_SERVER_PORT = Number.parseInt(process.env['V8_PROOF_SERVER_PORT'] ?? '6301', 10);
-// The proof server built against ledger-v10, for the chain from `forks.v10`. Never contacted on a chain still below
-// `forks.v10`, like the one this runs against.
-const V10_PROOF_SERVER_PORT = Number.parseInt(process.env['V10_PROOF_SERVER_PORT'] ?? '6302', 10);
+// The proof server built against ledger-v9, for the chain from `forks.v9` up to `forks.v10`. Never contacted on a chain
+// that has been on ledger-v10 since genesis, like the one this runs against.
+const V9_PROOF_SERVER_PORT = Number.parseInt(process.env['V9_PROOF_SERVER_PORT'] ?? '6302', 10);
 const INDEXER_HTTP_URL = `http://localhost:${INDEXER_PORT}/api/v4/graphql`;
 const INDEXER_WS_URL = `ws://localhost:${INDEXER_PORT}/api/v4/graphql/ws`;
 
@@ -87,17 +88,17 @@ const configuration = WalletFacade.resolveConfiguration({
   //
   // Three entries, because a proof server is built against one ledger version and no published image serves more than
   // one: the ledger-v8 part of a chain that has history below `forks.v9` needs its own deployment, and so does the
-  // ledger-v10 part from `forks.v10`. On a chain that has been on ledger-v9 since genesis and is still below
-  // `forks.v10` — like the one this runs against — the `v8` and `v10` entries are never reached. `v10` is the one entry
-  // that is required: it proves every transaction authored from `forks.v10`.
+  // ledger-v9 part from `forks.v9` up to `forks.v10`. On a chain that has been on ledger-v10 since genesis — like the
+  // one this runs against — the `v8` and `v9` entries are never reached. `v10` is the one entry that is required: it
+  // proves every transaction authored from `forks.v10`.
   //
   // `provingServerUrl: url` is the shortest form and means one server under every key; the SDK drives it with each
   // ledger version in its own epoch, which makes it correct but rarely what an operator wants, since the one URL then
   // has to answer for every ledger version.
   provers: {
     v8: { kind: 'server', url: new URL(`http://localhost:${V8_PROOF_SERVER_PORT}`) },
-    v9: { kind: 'server', url: new URL(`http://localhost:${PROOF_SERVER_PORT}`) },
-    v10: { kind: 'server', url: new URL(`http://localhost:${V10_PROOF_SERVER_PORT}`) },
+    v9: { kind: 'server', url: new URL(`http://localhost:${V9_PROOF_SERVER_PORT}`) },
+    v10: { kind: 'server', url: new URL(`http://localhost:${PROOF_SERVER_PORT}`) },
   },
   indexerClientConnection: {
     indexerHttpUrl: INDEXER_HTTP_URL,
@@ -120,9 +121,9 @@ const unshieldedKeystore = createKeystore({ kind: 'schnorr', secret: seeds.unshi
 
 // The starts are asynchronous because choosing where to begin means asking the chain: each wallet probes the indexer
 // for the protocol version the chain's timeline *starts* under and begins at the variant that owns it — where its
-// unread history begins, which is what decides which ledger version can read it. A chain that has been on ledger-v9 since
-// its genesis therefore starts these wallets on V2 directly; one that forked over existing history starts them
-// on V1, and they cross with what they read there. Without an answer a wallet begins on V1 — where a wallet with
+// unread history begins, which is what decides which ledger version can read it. A chain that has been on ledger-v10
+// since its genesis, like this one, therefore starts these wallets on V3 directly, and one on ledger-v9 since its genesis
+// on V2; one that forked over existing history starts them on V1, and they cross with what they read there. Without an answer a wallet begins on V1 — where a wallet with
 // no history belongs — and is handed over on the first batch that reports a ledger-v9 version. Nothing about the probe
 // can make a start fail.
 const wallet: WalletFacade = await WalletFacade.init({
@@ -135,8 +136,8 @@ await wallet.start(seeds);
 const state = await wallet.waitForSyncedState();
 
 // A caller that will not part with a seed starts from key objects instead — `facade.start(keysByEpoch)` or, per
-// wallet, `startWithKeys({ v8, v9 })`. Both sides are required: key objects belong to one ledger version's runtime,
-// so only a seed can cross a boundary on its own.
+// wallet, `startWithKeys({ v8, v9, v10 })`. Every epoch's keys are required: key objects belong to one ledger version's
+// runtime, so only a seed can cross a boundary on its own.
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 3. Which side of the boundary the wallets are on

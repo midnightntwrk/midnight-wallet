@@ -34,13 +34,14 @@ import { pick } from 'lodash-es';
 
 const INDEXER_PORT = Number.parseInt(process.env['INDEXER_PORT'] ?? '8088', 10);
 const NODE_PORT = Number.parseInt(process.env['NODE_PORT'] ?? '9944', 10);
+// The chain's own proof server, built against ledger-v10: the version the chain runs from genesis.
 const PROOF_SERVER_PORT = Number.parseInt(process.env['PROOF_SERVER_PORT'] ?? '6300', 10);
 // The proof server built against ledger-v8, for the chain's history below `forks.v9`. Never contacted on a chain
-// that has been on ledger-v9 since genesis, like the one this runs against.
+// that has been on ledger-v10 since genesis, like the one this runs against.
 const V8_PROOF_SERVER_PORT = Number.parseInt(process.env['V8_PROOF_SERVER_PORT'] ?? '6301', 10);
-// The proof server built against ledger-v10, for the chain from `forks.v10`. Never contacted on a chain still below
-// `forks.v10`, like the one this runs against.
-const V10_PROOF_SERVER_PORT = Number.parseInt(process.env['V10_PROOF_SERVER_PORT'] ?? '6302', 10);
+// The proof server built against ledger-v9, for the chain from `forks.v9` up to `forks.v10`. Never contacted on a chain
+// that has been on ledger-v10 since genesis, like the one this runs against.
+const V9_PROOF_SERVER_PORT = Number.parseInt(process.env['V9_PROOF_SERVER_PORT'] ?? '6302', 10);
 const INDEXER_HTTP_URL = `http://localhost:${INDEXER_PORT}/api/v4/graphql`;
 const INDEXER_WS_URL = `ws://localhost:${INDEXER_PORT}/api/v4/graphql/ws`;
 
@@ -55,8 +56,8 @@ const configuration: DefaultConfiguration = {
   // its bytes, so the wallet proves in every epoch and across each fork. `hard-fork-support.ts` explains the shape in full.
   provers: {
     v8: { kind: 'server', url: new URL(`http://localhost:${V8_PROOF_SERVER_PORT}`) },
-    v9: { kind: 'server', url: new URL(`http://localhost:${PROOF_SERVER_PORT}`) },
-    v10: { kind: 'server', url: new URL(`http://localhost:${V10_PROOF_SERVER_PORT}`) },
+    v9: { kind: 'server', url: new URL(`http://localhost:${V9_PROOF_SERVER_PORT}`) },
+    v10: { kind: 'server', url: new URL(`http://localhost:${PROOF_SERVER_PORT}`) },
   },
   indexerClientConnection: {
     indexerHttpUrl: INDEXER_HTTP_URL,
@@ -80,8 +81,8 @@ const configuration: DefaultConfiguration = {
 // replay variant below `forks.v9`, exactly as shipped, and from it a ledger-v9 variant, then from `forks.v10` a
 // ledger-v10 one, each syncing from projections. On a chain still below `forks.v9` it replays events; at each fork it
 // hands its state over (`makeCrossLedgerMigration`) and every pass after that reads projections; on a chain past
-// `forks.v9` since genesis — like the one this runs against — the probe starts it on the projections side from the
-// first block.
+// `forks.v10` since genesis — like the one this runs against — the probe starts it on the ledger-v10 projections side
+// from the first block.
 const fastSyncDustWallet = (config: DefaultDustConfiguration) => {
   // The configured `dustParameters` are plain rates, and each variant is handed its own ledger version's parameters
   // made from them, since a ledger object belongs to the WASM module that made it; the migration is valued against
