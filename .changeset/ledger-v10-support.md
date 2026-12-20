@@ -6,6 +6,7 @@
 '@midnightntwrk/wallet-sdk-dust-wallet': major
 '@midnightntwrk/wallet-sdk-capabilities': major
 '@midnightntwrk/wallet-sdk-prover-client': major
+'@midnightntwrk/wallet-sdk-node-client': major
 '@midnightntwrk/wallet-sdk-testkit': patch
 '@midnightntwrk/wallet-sdk-utilities': patch
 '@midnightntwrk/wallet-sdk': major
@@ -50,6 +51,8 @@ feat!: add the ledger-v10 fork version and require `forks.v10`
   ledger-v10 from genesis, and the proof server proves only ledger-v10 transactions.
 - `@midnightntwrk/wallet-sdk`: adds `./ledger/v10` for authoring ledger-v10 transactions, and `./shielded/v3`,
   `./unshielded/v3` and `./dust/v3` for each wallet's V3 variant; the root re-exports every change above.
+- `@midnightntwrk/wallet-sdk-node-client`: `TestTransactions` in `/testing` builds, proves and reads its transactions
+  with ledger-v10, to match the node and proof server the test containers start.
 - `@midnightntwrk/wallet-sdk-prover-client`: `asV10ProvingProvider()` frames proof server requests with ledger-v10, whose
   preimages ledger-v9 refuses. `WasmProver.makeV10KeyMaterialProvider()` reads ledger-v10's key material (circuit
   generation 11), and `WasmProver` proves its ZKIR v4 circuits in process.
@@ -78,4 +81,5 @@ sync updates, `{ v1, v2, v3 }`, rather than one type parameter per variant. `Shi
 `advanceToFork` takes the fork to advance to, `'v9'` or `'v10'`, and the simulator exposes `forks` instead of `forkBlock`
 and `forkVersion`.
 The dust wallet's `DustProjectionsUpdate` (V2 and V3) gains a `VersionSignal` member: an exhaustive match over it needs
-that case.
+that case. node-client's `TestTransactions` types are ledger-v10's, and its optional peer dependency is
+`@midnightntwrk/ledger-v10` instead of `@midnightntwrk/ledger-v9`.

@@ -84,7 +84,7 @@ import { ... } from '@midnightntwrk/wallet-sdk-node-client/testing';
 ```
 
 The entry also exports `TestTransactions`, which needs the optional peer dependencies `@effect/platform`,
-`@midnightntwrk/ledger-v9`, `@midnightntwrk/wallet-sdk-prover-client`, `tar-stream` and `testcontainers`. Importing
+`@midnightntwrk/ledger-v10`, `@midnightntwrk/wallet-sdk-prover-client`, `tar-stream` and `testcontainers`. Importing
 anything from `/testing` loads it, so install those even to use only `FakePolkadotNode`.
 
 `FakePolkadotNode` stands in for `@polkadot/api` in unit tests, so a `PolkadotNodeClient`, or anything built on one,
