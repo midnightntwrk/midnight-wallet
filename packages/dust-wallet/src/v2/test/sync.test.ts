@@ -1572,6 +1572,14 @@ describe('V2 projections sync on a chain past what the variant reads', () => {
     expect(result).toEqual({ changes: [], protocolVersion: Number(state.protocolVersion) });
   });
 
+  it('should fail on a signalled version inside its range, so codecs that stop short of the fork surface as a sync error rather than a pass that repeats without progress', () => {
+    const state = CoreWallet.initEmpty(dustParameters, secretKey, networkId);
+
+    expect(() =>
+      makeEventLessSyncCapability().applyUpdate(state, VersionSignal({ version: unclaimed - 2 }), range),
+    ).toThrow(/protocol version 3/);
+  });
+
   it('should keep a recorded version higher than the one a pass signals, so an indexer answering from behind cannot move it back', () => {
     const state = CoreWallet.withProtocolVersion(
       CoreWallet.initEmpty(dustParameters, secretKey, networkId),
