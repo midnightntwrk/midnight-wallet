@@ -1388,28 +1388,25 @@ export const makeDefaultSyncCapability = (): SyncCapability<CoreWallet, WalletSy
  * The projections-based fast-sync capability.
  *
  * @remarks
- *   **This path does not implement the fork boundary, and cannot yet.** It takes `activeRange` for signature parity with
- *   the other capabilities and deliberately ignores it: a projections update is a folded snapshot of dust state —
- *   Merkle tree updates, new and spent UTXOs, a block header — not a sequence of version-tagged timeline items, so
- *   there is nothing in it to split and nothing that reports the protocol version a piece of it belongs to. `BlockData`
- *   carries height, hash, timestamp and ledger parameters, but no version.
+ *   A projections update is a folded snapshot of dust state — Merkle tree updates, new and spent UTXOs — pinned to one
+ *   block, `latestBlock`, and served in the encoding of that block's ledger version. So the fork boundary is a property
+ *   of the whole update rather than of items in it: a pass pinned at or beyond the end of `activeRange` was written by
+ *   a ledger version this variant does not read, and is left unapplied. Its block's version is recorded instead, which
+ *   is what makes the runtime hand over; the variant that reads that version runs the next pass from the same trees,
+ *   and nothing between them is lost — the V3 variant reads the one piece of ledger-v9's history it needs, the wallet's
+ *   own dust spends, with ledger-v9.
  *
- *   A wallet syncing through this path therefore never annotates a version and never hands over. Closing that needs a
- *   version on the projections wire format, which is the same deferred indexer question as the one on
- *   `SyncEventsUpdateSchema` — recorded here rather than papered over with a boundary check that would silently do
- *   nothing.
- *
- *   The version watcher {@link makeDefaultSyncService} carries does not close it either, and is deliberately not fitted to
+ *   The version watcher {@link makeDefaultSyncService} carries is deliberately not fitted to
  *   {@link makeEventLessSyncService}: the watcher's gate is "the wallet is level with the source's dust event ids", and
- *   this path keeps no such cursor — its `appliedIndex` counts Merkle indices and nullifier scans, not events — so
- *   there is nothing here for the gate to compare against.
+ *   this path keeps no such cursor — its `appliedIndex` counts Merkle indices and nullifier scans, not events. A pass
+ *   reads the chain's newest block first anyway, which is the same question the watcher asks.
  */
 export const makeEventLessSyncCapability = (): SyncCapability<CoreWallet, DustProjectionsUpdate, ChangesResult> => {
   return {
     applyUpdate(
       state: CoreWallet,
       update: DustProjectionsUpdate,
-      _activeRange: ProtocolVersion.ProtocolVersion.Range,
+      activeRange: ProtocolVersion.ProtocolVersion.Range,
     ): [CoreWallet, ChangesResult] {
       if (isProgressUpdate(update)) {
         return [
@@ -1429,6 +1426,14 @@ export const makeEventLessSyncCapability = (): SyncCapability<CoreWallet, DustPr
       }
 
       const { dustGenerations, spentUtxos, collapsedCommitments, latestBlock } = update;
+
+      const [, end] = activeRange;
+      if (BigInt(latestBlock.protocolVersion) >= end) {
+        return [
+          annotateVersion(state, Option.some(ProtocolVersion.ProtocolVersion(BigInt(latestBlock.protocolVersion)))),
+          noChanges(state),
+        ];
+      }
 
       // The commitment tree's first free index is how far this wallet has applied the chain, so a coin whose commitment
       // sits behind it is taken to be one already accounted for — still held, or since spent. That is an assumption:

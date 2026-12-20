@@ -60,15 +60,11 @@ import { LATER_FIELD, laterFieldIn, storedByLaterRelease } from '../../test/late
 
 const networkId = NetworkId.NetworkId.Undeployed;
 
-/**
- * The projections capability takes an activation range like every other sync capability, but has nothing to apply it to
- * — see the note on `makeEventLessSyncCapability`. A full span is passed here so these tests keep asserting what they
- * always asserted.
- */
+/** A range every block these tests pin a projections pass to falls inside, so the pass is applied. */
 const fullSpan = ProtocolVersion.makeRange(ProtocolVersion.MinSupportedVersion, ProtocolVersion.MaxSupportedVersion);
 /**
- * The version a ledger-v9 block reports itself at. Nothing on the projections path reads it, but `BlockData` carries
- * it.
+ * The version a ledger-v9 block reports itself at. Inside `fullSpan`, so a projections pass pinned to such a block is
+ * applied.
  */
 const V9_NATIVE = 2_000_000;
 const dustParameters = LedgerParameters.initialParameters().dust;
