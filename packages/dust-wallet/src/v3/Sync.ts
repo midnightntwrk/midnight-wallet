@@ -29,7 +29,7 @@ import {
   identity,
 } from 'effect';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { type LedgerParametersCodec } from '@midnightntwrk/wallet-sdk-capabilities/codecs';
+import { LedgerParametersCodec } from '@midnightntwrk/wallet-sdk-capabilities/codecs';
 import {
   dustNullifier,
   successorDustUtxo,
@@ -90,6 +90,7 @@ import {
   type NullifierRegularTransaction,
   ProgressUpdate,
   StateUpdate,
+  VersionSignal,
   isProgressUpdate,
   isVersionSignal,
   readEvent,
@@ -867,7 +868,17 @@ export const doEventlessSync = (
   return Stream.asyncEffect(
     (emit) =>
       Effect.gen(function* () {
-        const latestBlock = yield* indexerSyncService.blockData();
+        const newest = yield* Effect.either(indexerSyncService.blockData());
+        // The chain's newest block is one this variant's codecs do not claim: it was written by a ledger version this
+        // variant does not read, so nothing of it is fetched. The version alone is passed on, for the variant that
+        // reads it to take over from — see `makeEventLessSyncCapability`.
+        const unclaimed = Either.isLeft(newest) ? unclaimedVersionOf(newest.left) : Option.none();
+        if (Option.isSome(unclaimed)) {
+          yield* Effect.promise(() => emit.single(VersionSignal({ version: unclaimed.value })));
+          yield* Effect.promise(() => emit.end());
+          return;
+        }
+        const latestBlock = yield* newest;
         const maxCommitmentTreeIndex = latestBlock.dustCommitmentEndIndex - 1;
         const maxGeneratingTreeIndex = latestBlock.dustGenerationEndIndex - 1;
         const lastSyncedCommitmentIndex = state.state.commitmentTreeFirstFree - 1n;
@@ -1231,10 +1242,19 @@ export const makeIndexerSyncService = (config: DefaultSyncConfiguration): Indexe
           if (!result.block) {
             return Effect.fail(new OtherWalletError({ message: 'Unable to fetch block data' }));
           }
+          const codecs = config.ledgerParametersCodecs ?? defaultLedgerParametersCodecs;
+          const version = ProtocolVersion.ProtocolVersion(BigInt(result.block.protocolVersion));
+          // Asked before decoding, so that a block of a ledger version this variant does not read fails with the one
+          // error `unclaimedVersionOf` recognises, rather than with whatever the schema makes of it.
+          if (Option.isNone(ProtocolVersion.select(codecs, version))) {
+            const unclaimed = new LedgerParametersCodec.UnsupportedProtocolVersionError({
+              message: `No ledger parameters codec is registered for protocol version ${version}.`,
+              protocolVersion: version,
+            });
+            return Effect.fail(new SyncWalletError({ message: unclaimed.message, cause: unclaimed }));
+          }
           return pipe(
-            Schema.decodeUnknownEither(
-              makeBlockDataSchema(config.ledgerParametersCodecs ?? defaultLedgerParametersCodecs),
-            )(result.block),
+            Schema.decodeUnknownEither(makeBlockDataSchema(codecs))(result.block),
             Either.mapLeft((err) => new SyncWalletError(err)),
             EitherOps.toEffect,
           );
@@ -1243,6 +1263,17 @@ export const makeIndexerSyncService = (config: DefaultSyncConfiguration): Indexe
     },
   };
 };
+
+/**
+ * The version of a block this variant's ledger-parameter codecs do not claim, when that is why reading it failed.
+ *
+ * @param error What reading the block failed with.
+ * @returns The block's version, or `Option.none()` for any other failure.
+ */
+const unclaimedVersionOf = (error: WalletError): Option.Option<number> =>
+  error instanceof SyncWalletError && error.cause instanceof LedgerParametersCodec.UnsupportedProtocolVersionError
+    ? Option.some(Number(error.cause.protocolVersion))
+    : Option.none();
 
 /** The result of an update that observed nothing of the chain. */
 const noChanges = (state: CoreWallet): ChangesResult => ({
@@ -1428,7 +1459,10 @@ export const makeEventLessSyncCapability = (): SyncCapability<CoreWallet, DustPr
       }
 
       if (isVersionSignal(update)) {
-        return [state, noChanges(state)];
+        return [
+          annotateVersion(state, Option.some(ProtocolVersion.ProtocolVersion(BigInt(update.version)))),
+          noChanges(state),
+        ];
       }
 
       const { dustGenerations, spentUtxos, collapsedCommitments, latestBlock } = update;
