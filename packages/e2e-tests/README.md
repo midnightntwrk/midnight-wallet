@@ -62,6 +62,12 @@ all; the test does that, then sends both an unshielded and a shielded transfer t
 forked chain. The shielded one is the sharp end: those coins crossed the boundary as bytes in a translated local state,
 and the spend only succeeds if their Merkle paths still resolve against the ledger-v9 tree.
 
+Then it does it again one ledger on, as the live networks will: the 9 → 10 upgrade is enacted on the same chain, and the
+wallet has to cross to its V3 variants holding the same balances and dust, agree with the indexer on the translated dust
+trees, spend carried coins at the ledger-v10 proof server, and follow the chain from a snapshot restored on ledger-v9. A
+wallet started from its seed afterwards replays all three ledgers' history and must end up holding what the wallet that
+crossed holds.
+
 To run it locally (from the repository root):
 
 ```shell
@@ -69,10 +75,10 @@ yarn dist
 NETWORK=undeployed yarn turbo test-fork
 ```
 
-Expect roughly eight minutes of wall-clock: spec build and node boot, indexer catch-up, the ledger-v8 sync, governance
-plus finality, and the crossing itself. Every image comes from ghcr: the node, toolkit and indexer from
-`ghcr.io/midnightntwrk`, and the proof servers from the legacy `ghcr.io/midnight-ntwrk`, the one ghcr registry they are
-published to.
+Expect it to take a while: crossing the v9 fork alone took about eight minutes of wall-clock (spec build and node boot,
+indexer catch-up, the ledger-v8 sync, governance plus finality, and the crossing itself), and the v10 fork repeats most
+of that. Every image comes from ghcr: the node, toolkit and indexer from `ghcr.io/midnightntwrk`, and the proof servers
+from the legacy `ghcr.io/midnight-ntwrk`, the one ghcr registry they are published to.
 
 Every image tag is an environment variable with a default, so a run can be pointed at a different pairing without
 editing the compose file:

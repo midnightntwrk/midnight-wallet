@@ -11,9 +11,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// The hard-fork crossing, as a test. One facade wallet syncs a chain whose genesis carries the
-// ledger-v8 (ledger 8) runtime, the fork is enacted through governance while it watches, and the
-// wallet has to cross to its V2 variants with the same money it had before.
+// The hard-fork crossings, as a test. One facade wallet syncs a chain whose genesis carries the
+// ledger-v8 (ledger 8) runtime, and both forks the live networks cross are enacted through governance
+// while it watches: the wallet has to cross to its V2 variants at the v9 fork and on to its V3
+// variants at the v10 fork, with the same money it had before each.
 //
 // It is the automated form of the scenario first run by hand: the wallet half, plus the chain-level
 // checks that run's `hardfork.sh verify` step made. It is its own vitest project (`fork`) rather than
@@ -24,11 +25,13 @@ import { Buffer } from 'node:buffer';
 import { inspect } from 'node:util';
 import { Cause, Either, Option, Runtime } from 'effect';
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
-// Both ledgers, because this file is the one that authors on both sides of the boundary: the spend before the v9 fork is
-// ledger-v8's transaction and everything from `re-registers its NIGHT` onwards is ledger-v9's.
+// All three ledgers, because this file authors on each side of both boundaries: the spend before the v9 fork is
+// ledger-v8's transaction, everything from `re-registers its NIGHT` up to the v10 fork is ledger-v9's, and everything
+// after it is ledger-v10's.
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
-import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { type AnyTx, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type WalletSeeds as WalletSeedsType, WalletSeeds } from '@midnightntwrk/wallet-sdk-hd';
 import { ShieldedWallet } from '@midnightntwrk/wallet-sdk-shielded';
 import {
@@ -82,6 +85,9 @@ const RECEIVER_SEED = 'b7d32a5094ec502af45aa913b196530e155f17ef05bbf5d75e743c17c
 
 /** A second empty account, for the spend made before the boundary: the ledger-v9 receiver must still start at zero. */
 const V8_RECEIVER_SEED = '4c1d1e0e9a2a4a3f8b5c6d7e8f90112233445566778899aabbccddeeff001122';
+
+/** A third empty account, for the spends after the v10 fork, so their arrival assertions are exact too. */
+const V10_RECEIVER_SEED = '8e3c5f0f850a0b8543e3d188beac74e652a0ef48839515f1e025bb345672b8b0';
 
 /**
  * Native NIGHT. Written out rather than read from a ledger binding on purpose: the wallet holds this balance on both
@@ -178,12 +184,43 @@ const summarize = (state: FacadeState): string =>
 const utxoKey = (utxo: Readonly<{ intentHash: string; outputNo: number }>): string =>
   `${utxo.intentHash}#${utxo.outputNo}`;
 
+/** An unshielded input as both ledger-v9 and ledger-v10 spell it. */
+type UnshieldedInput = Readonly<{ intentHash: string; outputNo: number; value: bigint; type: string }>;
+
+type UnshieldedInputs = Readonly<{ inputs: readonly UnshieldedInput[] }> | undefined;
+
 /** Every unshielded input a finalized transaction spends, across all its intents and both offers. */
-const unshieldedInputsOf = (transaction: ledgerV9.FinalizedTransaction): readonly ledgerV9.UtxoSpend[] =>
+const unshieldedInputsOf = (
+  transaction: Readonly<{
+    intents?:
+      | ReadonlyMap<
+          number,
+          Readonly<{ guaranteedUnshieldedOffer?: UnshieldedInputs; fallibleUnshieldedOffer?: UnshieldedInputs }>
+        >
+      | undefined;
+  }>,
+): readonly UnshieldedInput[] =>
   Array.from(transaction.intents?.values() ?? []).flatMap((intent) => [
     ...(intent.guaranteedUnshieldedOffer?.inputs ?? []),
     ...(intent.fallibleUnshieldedOffer?.inputs ?? []),
   ]);
+
+/**
+ * The hash of a finalized transaction, read by the ledger that built it: ledger-v9's below `forks.v10`, ledger-v10's
+ * from it. Every transaction this file hashes is built after the v9 fork.
+ */
+const transactionHashOf = (handle: AnyTx): string =>
+  handle.protocolVersion >= ProtocolVersion.V10NativeForkVersion
+    ? carried<ledgerV10.FinalizedTransaction>(handle).transactionHash()
+    : carried<ledgerV9.FinalizedTransaction>(handle).transactionHash();
+
+/** Whether each of a wallet's NIGHT UTxOs is registered for dust generation, as the wallet records it, by UTxO. */
+const nightRegistrationsOf = (state: FacadeState): Readonly<Record<string, boolean>> =>
+  Object.fromEntries(
+    state.unshielded.availableCoins
+      .filter(({ utxo }) => utxo.type === NIGHT)
+      .map(({ utxo, meta }) => [utxoKey(utxo), meta.registeredForDustGeneration]),
+  );
 
 /**
  * A failure as the record needs it. Inspected rather than stringified: what a submission refusal is worth reading is
@@ -270,6 +307,10 @@ const trackPhases = (facade: WalletFacade): rx.Observable<Tracked> =>
  *   `makeEventLessSyncService` — which means a synced ledger-v9 state _is_ the proof that the projections path ran on a
  *   migrated state.
  *
+ *   It is stopped before the v10 fork. The projections path does not implement a fork boundary
+ *   (`makeEventLessSyncCapability`): a projections update carries no protocol version, so the V2 variant would never
+ *   hand over to the V3 one, and would go on reading ledger-v10 projections as ledger-v9 ones.
+ *
  *   No `chainVersionProbe` is configured, deliberately: this chain's genesis carries the ledger-v8 runtime, so the probe
  *   the shipped wallet defaults to would answer "ledger-v8" and choose exactly the variant a wallet with no probe
  *   starts on. Leaving it out keeps the crossing this test is about the only thing being tested.
@@ -277,7 +318,6 @@ const trackPhases = (facade: WalletFacade): rx.Observable<Tracked> =>
 const projectionsTwinDustWallet = (configuration: DefaultDustConfiguration) => {
   // Each variant's own ledger version's dust parameters, made from the configured rates as the shipped composition makes
   // them.
-  // This lane crosses forks.v9 only, so the V3 variant is registered for completeness and never reached here.
   const { v1, v2, v3, migration } = dustVariantConfigurations(configuration);
   return CustomForkingDustWallet(configuration, {
     v1: { builder: new V1Builder().withDefaults(), configuration: v1 },
@@ -330,11 +370,18 @@ const everyWalletAt = (specVersion: number) => {
   return { shielded: version, unshielded: version, dust: version };
 };
 
-const hasCrossed = (state: FacadeState | undefined): boolean =>
-  state !== undefined &&
-  state.protocol._tag === 'Settled' &&
-  state.activeProtocolVersion >= ProtocolVersion.V9NativeForkVersion &&
-  state.isSynced;
+/** Whether a wallet has settled, synchronized, at or past a fork's version. */
+const hasSettledFrom =
+  (forkVersion: ProtocolVersion.ProtocolVersion) =>
+  (state: FacadeState | undefined): boolean =>
+    state !== undefined &&
+    state.protocol._tag === 'Settled' &&
+    state.activeProtocolVersion >= forkVersion &&
+    state.isSynced;
+
+const hasCrossedV9Fork = hasSettledFrom(ProtocolVersion.V9NativeForkVersion);
+
+const hasCrossedV10Fork = hasSettledFrom(ProtocolVersion.V10NativeForkVersion);
 
 describe.sequential('Hard fork crossing @fork', () => {
   const getFixture = useForkFixture();
@@ -349,11 +396,17 @@ describe.sequential('Hard fork crossing @fork', () => {
   let v8State: FacadeState;
   let enactment: Awaited<ReturnType<ForkFixture['enactFork']>>;
   let v9State: FacadeState;
+  let preV10State: FacadeState;
+  let v10Enactment: Awaited<ReturnType<ForkFixture['enactFork']>>;
+  let v10State: FacadeState;
   let receiver: utils.WalletInit | undefined;
   let v8Receiver: utils.WalletInit | undefined;
+  let v10Receiver: utils.WalletInit | undefined;
+  let fromGenesis: utils.WalletInit | undefined;
   let twin: utils.WalletInit;
   let twinTracked: rx.Observable<Tracked>;
   let twinSubscription: rx.Subscription;
+  let twinStopped = false;
   let withoutV8History: DustWalletAPI<DustKeysByEpoch> | undefined;
 
   /**
@@ -387,21 +440,62 @@ describe.sequential('Hard fork crossing @fork', () => {
   };
 
   /**
+   * The dust tree roots the indexer reports for its newest block, next to the ones the wallet holds once synced.
+   *
+   * @remarks
+   *   One reading: the indexer's newest block, then the wallet's state once it reports itself synced. Read in that order
+   *   so the wallet has had the chance to apply everything up to the block; the two can still be a block apart when the
+   *   chain moves between the reads, which is why a disagreeing reading is retried rather than failed.
+   * @param label The ledger the reading is taken on, which names it in the log.
+   * @returns The first agreeing reading, or the last one taken before the deadline, so a failure shows both sides'
+   *   roots.
+   */
+  const dustRootsReading = async (label: string) => {
+    const readRoots = async () => {
+      const { block } = await QueryRunner.runPromise(BlockHash, { offset: null }, { url: fixture.getIndexerUri() });
+      if (block === null) throw new Error('the indexer reported no block');
+      const state = await wallet.waitForSyncedState();
+      return {
+        height: block.height,
+        protocolVersion: block.protocolVersion,
+        walletDustVersion: state.protocolVersion.dust,
+        wallet: encodedDustTreeRoots(dustLocalStateOf(state.dust)),
+        indexer: {
+          commitment: block.dustCommitmentMerkleTreeRoot ?? '',
+          generation: block.dustGenerationMerkleTreeRoot ?? '',
+        } satisfies EncodedDustTreeRoots,
+      };
+    };
+    type Reading = Awaited<ReturnType<typeof readRoots>>;
+    const agree = (reading: Reading): boolean =>
+      reading.wallet.commitment === reading.indexer.commitment &&
+      reading.wallet.generation === reading.indexer.generation;
+
+    return await rx.firstValueFrom(
+      rx.timer(0, DUST_POLL_MS).pipe(
+        rx.concatMap(() => rx.defer(readRoots)),
+        rx.tap((each) => logger.info(`${label} dust roots at block ${each.height}: ${asJson(each)}`)),
+        rx.takeUntil(rx.timer(RESYNC_TIMEOUT_MS)),
+        rx.takeWhile((each) => !agree(each), true),
+        rx.last(),
+      ),
+    );
+  };
+
+  /**
    * The facade configuration this file's wallets are built with — afresh each call, so each facade gets its own
    * transaction history rather than sharing one with the wallet it is being compared against.
    */
   const makeConfiguration = () => ({
     ...fixture.getWalletConfig(),
     ...fixture.getDustWalletConfig(),
-    // A backend per ledger version wins over the fixture's single `provingServerUrl`, and names one for each side of
-    // the v9 fork, because that is what an application crossing it actually has to configure: no proof server serves
-    // more than one ledger version, so a wallet that spends on each side of the boundary needs one per side. The
-    // required `v10` backend is never reached on this chain, which stays below `forks.v10`, so it proves in process
-    // rather than asking for a third proof server.
+    // A backend per ledger version wins over the fixture's single `provingServerUrl`, and names one for each epoch,
+    // because that is what an application crossing the forks actually has to configure: no proof server serves more
+    // than one ledger version, so a wallet that spends in each epoch needs one per epoch.
     provers: {
       v8: { kind: 'server', url: new URL(fixture.getV8ProverUri()) },
       v9: { kind: 'server', url: new URL(fixture.getV9ProverUri()) },
-      v10: { kind: 'wasm' },
+      v10: { kind: 'server', url: new URL(fixture.getV10ProverUri()) },
     } satisfies DefaultConfiguration['provers'],
   });
 
@@ -421,7 +515,7 @@ describe.sequential('Hard fork crossing @fork', () => {
           type: 'unshielded',
           outputs: [
             {
-              type: ledgerV9.nativeToken().raw,
+              type: NIGHT,
               amount: TRANSFER_AMOUNT,
               receiverAddress: await receiver!.wallet.unshielded.getAddress(),
             },
@@ -437,7 +531,7 @@ describe.sequential('Hard fork crossing @fork', () => {
     await within(
       `the Night transfer ${label} to be finalized`,
       SPEND_TIMEOUT_MS,
-      utils.waitForTxInHistory(carried<ledgerV9.FinalizedTransaction>(finalizedTx).transactionHash(), wallet, {
+      utils.waitForTxInHistory(transactionHashOf(finalizedTx), wallet, {
         ready: (entry: WalletEntry) => entry.unshielded !== undefined,
       }),
     );
@@ -492,9 +586,13 @@ describe.sequential('Hard fork crossing @fork', () => {
     twinSubscription?.unsubscribe();
     await wallet?.stop();
     await restored?.stop();
-    await twin?.wallet.stop();
+    if (!twinStopped) {
+      await twin?.wallet.stop();
+    }
     await receiver?.wallet.stop();
     await v8Receiver?.wallet.stop();
+    await v10Receiver?.wallet.stop();
+    await fromGenesis?.wallet.stop();
     await withoutV8History?.stop();
   }, 60_000);
 
@@ -606,39 +704,7 @@ describe.sequential('Hard fork crossing @fork', () => {
       // The dust wallet dates a fee spend only at a block whose roots it holds, matched in the encoding below. Were its
       // encoding of its own roots to differ from the indexer's, no ledger-v8 block would ever match and every
       // ledger-v8 fee would be refused.
-      // One reading: the indexer's newest block, then the wallet's state once it reports itself synced. Read in that
-      // order so the wallet has had the chance to apply everything up to the block; the two can still be a block apart
-      // when the chain moves between the reads, which is why a disagreeing reading is retried rather than failed.
-      const readRoots = async () => {
-        const { block } = await QueryRunner.runPromise(BlockHash, { offset: null }, { url: fixture.getIndexerUri() });
-        if (block === null) throw new Error('the indexer reported no block');
-        const state = await wallet.waitForSyncedState();
-        return {
-          height: block.height,
-          protocolVersion: block.protocolVersion,
-          walletDustVersion: state.protocolVersion.dust,
-          wallet: encodedDustTreeRoots(dustLocalStateOf(state.dust)),
-          indexer: {
-            commitment: block.dustCommitmentMerkleTreeRoot ?? '',
-            generation: block.dustGenerationMerkleTreeRoot ?? '',
-          } satisfies EncodedDustTreeRoots,
-        };
-      };
-      type Reading = Awaited<ReturnType<typeof readRoots>>;
-      const agree = (reading: Reading): boolean =>
-        reading.wallet.commitment === reading.indexer.commitment &&
-        reading.wallet.generation === reading.indexer.generation;
-
-      // The first agreeing reading, or the last one taken before the deadline, so a failure shows both sides' roots.
-      const reading = await rx.firstValueFrom(
-        rx.timer(0, DUST_POLL_MS).pipe(
-          rx.concatMap(() => rx.defer(readRoots)),
-          rx.tap((each) => logger.info(`ledger-v8 dust roots at block ${each.height}: ${asJson(each)}`)),
-          rx.takeUntil(rx.timer(RESYNC_TIMEOUT_MS)),
-          rx.takeWhile((each) => !agree(each), true),
-          rx.last(),
-        ),
-      );
+      const reading = await dustRootsReading('ledger-v8');
 
       // A ledger-v8 block, read by the V1 variant: this is the encoding ledger-v8 fees are dated against.
       expect(reading.protocolVersion).toBe(V8_SPEC_VERSION);
@@ -662,7 +728,7 @@ describe.sequential('Hard fork crossing @fork', () => {
   test('crosses the boundary and settles on the V2 variants', async () => {
     const observed = await rx.firstValueFrom(
       tracked.pipe(
-        rx.filter(({ state }) => hasCrossed(state)),
+        rx.filter(({ state }) => hasCrossedV9Fork(state)),
         rx.take(1),
         rx.timeout({ first: CROSSING_TIMEOUT_MS }),
       ),
@@ -691,7 +757,7 @@ describe.sequential('Hard fork crossing @fork', () => {
     async () => {
       const observed = await rx.firstValueFrom(
         twinTracked.pipe(
-          rx.filter(({ state }) => hasCrossed(state)),
+          rx.filter(({ state }) => hasCrossedV9Fork(state)),
           rx.take(1),
           rx.timeout({ first: CROSSING_TIMEOUT_MS }),
         ),
@@ -1122,12 +1188,12 @@ describe.sequential('Hard fork crossing @fork', () => {
       const resumed = await stateWhere(
         'the restored wallet to sync on ledger-v9',
         restored,
-        hasCrossed,
+        hasCrossedV9Fork,
         CROSSING_TIMEOUT_MS,
       );
       logger.info(`RESTORED ${summarize(resumed)}`);
 
-      // `hasCrossed` has already required it settled, synced and on ledger-v9; what is left is whether it caught up.
+      // `hasCrossedV9Fork` has already required it settled, synced and on ledger-v9; what is left is whether it caught up.
       expect(resumed.unshielded.balances).toEqual(live.unshielded.balances);
       expect(resumed.shielded.balances).toEqual(live.shielded.balances);
       expect(resumed.protocolVersion).toEqual(live.protocolVersion);
@@ -1161,6 +1227,354 @@ describe.sequential('Hard fork crossing @fork', () => {
 
       const nightBefore = afterQuiet.unshielded.balances[NIGHT];
       const afterTransfer = await sendNightToReceiver('after the quiet period');
+      expect(afterTransfer.unshielded.balances[NIGHT]).toBe(nightBefore - TRANSFER_AMOUNT);
+    },
+    QUIET_PERIOD_MS + RESYNC_TIMEOUT_MS + SPEND_TIMEOUT_MS,
+  );
+
+  test(
+    'enacts the ledger 9 to 10 hard fork through governance',
+    async () => {
+      // The projections twin cannot cross this fork (see `projectionsTwinDustWallet`), so it stops here.
+      twinSubscription.unsubscribe();
+      await twin.wallet.stop();
+      twinStopped = true;
+
+      // What the wallet holds the moment before, which is what it has to arrive on ledger-v10 holding: nothing it
+      // does between here and settling on the far side moves any of it.
+      preV10State = await wallet.waitForSyncedState();
+      logger.info(`PRE-V10 ${summarize(preV10State)}`);
+
+      v10Enactment = await fixture.enactFork('v10');
+      logger.info(`V10 FORK ENACTED ${JSON.stringify(v10Enactment)}`);
+
+      // Enacted from the runtime the v9 fork put in place, later on the same chain.
+      expect(v10Enactment.oldSpecVersion).toBe(enactment.newSpecVersion);
+      expect(v10Enactment.newSpecVersion).toBeGreaterThanOrEqual(Number(ProtocolVersion.V10NativeForkVersion));
+      expect(v10Enactment.appliedAt).toBeGreaterThan(enactment.appliedAt);
+    },
+    15 * 60 * 1000,
+  );
+
+  test(
+    'crosses the v10 fork and settles on the V3 variants',
+    async () => {
+      const observed = await rx.firstValueFrom(
+        tracked.pipe(
+          rx.filter(({ state }) => hasCrossedV10Fork(state)),
+          rx.take(1),
+          rx.timeout({ first: CROSSING_TIMEOUT_MS }),
+        ),
+      );
+      v10State = observed.state!;
+      const settledOnV9 = observed.phases.indexOf(phaseOf(v9State));
+      const sinceV9 = observed.phases.slice(settledOnV9 + 1);
+      logger.info(`V10 SETTLED ${summarize(v10State)}`);
+      logger.info(`phase transitions since settling on ledger-v9: ${sinceV9.join('  ->  ')}`);
+
+      expect(v10State.protocol._tag).toBe('Settled');
+      expect(v10State.activeProtocolVersion).toBeGreaterThanOrEqual(ProtocolVersion.V10NativeForkVersion);
+      // The version the new runtime reports, as at the v9 fork.
+      expect(v10State.protocolVersion).toEqual(everyWalletAt(v10Enactment.newSpecVersion));
+      expect(v10State.isSynced).toBe(true);
+
+      // As at the v9 fork, each wallet learns of the change through its own synchronization, so the facade reports a
+      // window in which they disagreed before it settles again.
+      expect(settledOnV9).toBeGreaterThanOrEqual(0);
+      expect(sinceV9.some((phase) => phase.startsWith('Crossing'))).toBe(true);
+      expect(sinceV9.at(-1)).toBe(phaseOf(v10State));
+    },
+    CROSSING_TIMEOUT_MS + 60_000,
+  );
+
+  test('carries its balances and its dust across the v10 fork', () => {
+    const now = new Date();
+    logger.info(
+      `INFO dust: pre coins=${preV10State.dust.totalCoins.length} balance=${preV10State.dust.balance(now)};` +
+        ` post coins=${v10State.dust.totalCoins.length} balance=${v10State.dust.balance(now)}`,
+    );
+
+    // Nothing left the wallet between the two readings, so everything it held on ledger-v9 is what it holds now.
+    expect(v10State.unshielded.balances).toEqual(preV10State.unshielded.balances);
+    expect(v10State.shielded.balances).toEqual(preV10State.shielded.balances);
+    expect(dustLocalStateOf(v10State.dust).utxos.length).toBeGreaterThan(0);
+    expect(sameDustCoins(dustLocalStateOf(preV10State.dust), dustLocalStateOf(v10State.dust))).toBe(true);
+    expect(nightRegistrationsOf(v10State)).toEqual(nightRegistrationsOf(preV10State));
+    expect(v10State.lifecycle.filter(isAwaiting)).toStrictEqual([]);
+  });
+
+  test(
+    'holds the dust tree roots the ledger-v10 indexer reports for a block it has synced to',
+    async () => {
+      // The dust the wallet carried across is the dust ledger-v10 dates fees against only if the chain's translated
+      // dust trees are the ones the wallet holds: the wallet carried its trees as bytes, the chain translated its own.
+      const reading = await dustRootsReading('ledger-v10');
+
+      expect(reading.protocolVersion).toBe(v10Enactment.newSpecVersion);
+      expect(reading.walletDustVersion).toBeGreaterThanOrEqual(ProtocolVersion.V10NativeForkVersion);
+      // The indexer must report roots for the comparison to say anything: two absent roots agree vacuously.
+      expect(reading.indexer.commitment).not.toBe('');
+      expect(reading.indexer.generation).not.toBe('');
+      expect(reading.wallet).toEqual(reading.indexer);
+    },
+    RESYNC_TIMEOUT_MS + 60_000,
+  );
+
+  test(
+    'spends a carried unshielded coin after the v10 fork, proving at the ledger-v10 proof server',
+    async () => {
+      // No registration happens between the fork and this spend, so its fee is paid from dust the wallet carried
+      // across and the chain translated.
+      v10Receiver = await utils.initWalletWithSeed(V10_RECEIVER_SEED, fixture);
+      const receiverBefore = await within(
+        'the ledger-v10 receiver to sync across both forks',
+        CROSSING_TIMEOUT_MS,
+        v10Receiver.wallet.waitForSyncedState(),
+      );
+      expect(receiverBefore.unshielded.balances[NIGHT] ?? 0n).toBe(0n);
+
+      const before = await wallet.waitForSyncedState();
+      const nightBefore = before.unshielded.balances[NIGHT];
+      const dustBefore = before.dust.balance(new Date());
+      const carriedUtxos = new Set(preV10State.unshielded.availableCoins.map(({ utxo }) => utxoKey(utxo)));
+
+      const recipe = await wallet.transferTransaction(
+        [
+          {
+            type: 'unshielded',
+            outputs: [
+              {
+                type: NIGHT,
+                amount: TRANSFER_AMOUNT,
+                receiverAddress: await v10Receiver.wallet.unshielded.getAddress(),
+              },
+            ],
+          },
+        ],
+        { ttl: new Date(Date.now() + TTL_MS) },
+      );
+      expect(recipe.protocolVersion).toBe(versionAt(v10Enactment.newSpecVersion));
+      const signed = await wallet.signRecipe(recipe, unshieldedKeystore.signDataAsync);
+      const finalizedTx = await wallet.finalizeRecipe(signed);
+
+      // The proof came back as ledger-v10's transaction, which is only true if the ledger-v10 backend produced it.
+      const transaction = carried<ledgerV10.FinalizedTransaction>(finalizedTx);
+      expect(transaction).toBeInstanceOf(ledgerV10.Transaction);
+      logger.info(
+        `V10 UNSHIELDED SPEND inputs: ${asJson(
+          unshieldedInputsOf(transaction).map((input) => ({
+            utxo: utxoKey(input),
+            value: input.value,
+            type: input.type,
+            carriedAcrossTheFork: carriedUtxos.has(utxoKey(input)),
+          })),
+        )}`,
+      );
+
+      const txId = await wallet.submitTransaction(finalizedTx);
+      logger.info(`ledger-v10 unshielded transfer submitted: ${txId}`);
+
+      const senderEntry = await within(
+        'the ledger-v10 unshielded spend to be finalized for the sender',
+        SPEND_TIMEOUT_MS,
+        utils.waitForTxInHistory(transaction.transactionHash(), wallet, {
+          ready: (entry: WalletEntry) => entry.unshielded !== undefined,
+        }),
+      );
+      utils.expectSenderUnshieldedTxHistory(senderEntry);
+
+      const afterUnshieldedSpend = await stateWhere(
+        'the sender to settle after the ledger-v10 unshielded spend',
+        wallet,
+        (state) =>
+          state.isSynced &&
+          state.unshielded.pendingCoins.length === 0 &&
+          !state.lifecycle.some(isAwaiting) &&
+          state.unshielded.balances[NIGHT] !== nightBefore,
+      );
+      logger.info(`AFTER V10 UNSHIELDED SPEND ${summarize(afterUnshieldedSpend)}`);
+      logger.info(`dust fees paid: ${dustBefore - afterUnshieldedSpend.dust.balance(new Date())}`);
+
+      expect(afterUnshieldedSpend.unshielded.balances[NIGHT]).toBe(nightBefore - TRANSFER_AMOUNT);
+      expect(afterUnshieldedSpend.lifecycle.filter(isAwaiting)).toStrictEqual([]);
+
+      const receiverAfter = await stateWhere(
+        'the ledger-v10 receiver to see the transferred Night',
+        v10Receiver.wallet,
+        (state) => state.isSynced && (state.unshielded.balances[NIGHT] ?? 0n) > 0n,
+      );
+      expect(receiverAfter.unshielded.balances[NIGHT]).toBe(TRANSFER_AMOUNT);
+    },
+    CROSSING_TIMEOUT_MS + 20 * 60 * 1000,
+  );
+
+  test(
+    'spends a carried shielded coin after the v10 fork',
+    async () => {
+      // Coins that crossed both boundaries as bytes in a migrated local state: the spend only succeeds if their Merkle
+      // paths still resolve against the tree ledger-v10 translated.
+      const shieldedToken = ledgerV10.shieldedToken().raw;
+      const before = await wallet.waitForSyncedState();
+      const shieldedBefore = before.shielded.balances[shieldedToken];
+      const carriedNonces = new Set(preV10State.shielded.availableCoins.map(({ coin }) => coin.nonce));
+      expect(shieldedBefore).toBeGreaterThan(TRANSFER_AMOUNT);
+
+      const receiverWallet = v10Receiver!.wallet;
+      const receiverBefore = await receiverWallet.waitForSyncedState();
+      expect(receiverBefore.shielded.balances[shieldedToken] ?? 0n).toBe(0n);
+
+      const recipe = await wallet.transferTransaction(
+        [
+          {
+            type: 'shielded',
+            outputs: [
+              {
+                type: shieldedToken,
+                amount: TRANSFER_AMOUNT,
+                receiverAddress: await receiverWallet.shielded.getAddress(),
+              },
+            ],
+          },
+        ],
+        { ttl: new Date(Date.now() + TTL_MS) },
+      );
+      const signed = await wallet.signRecipe(recipe, unshieldedKeystore.signDataAsync);
+      const finalizedTx = await wallet.finalizeRecipe(signed);
+      const transaction = carried<ledgerV10.FinalizedTransaction>(finalizedTx);
+      expect(transaction).toBeInstanceOf(ledgerV10.Transaction);
+
+      const txId = await wallet.submitTransaction(finalizedTx);
+      logger.info(`ledger-v10 shielded transfer submitted: ${txId}`);
+
+      const senderEntry = await within(
+        'the ledger-v10 shielded spend to be finalized for the sender',
+        SPEND_TIMEOUT_MS,
+        utils.waitForTxInHistory(transaction.transactionHash(), wallet, {
+          ready: (entry: WalletEntry) => entry.shielded !== undefined,
+        }),
+      );
+      utils.expectSenderShieldedTxHistory(senderEntry);
+      logger.info(
+        `V10 SHIELDED SPEND inputs: ${asJson(
+          senderEntry.shielded!.spentCoins.map((coin) => ({
+            nonce: coin.nonce,
+            value: coin.value,
+            type: coin.type,
+            carriedAcrossTheFork: carriedNonces.has(coin.nonce),
+          })),
+        )}`,
+      );
+
+      const afterShieldedSpend = await stateWhere(
+        'the sender to settle after the ledger-v10 shielded spend',
+        wallet,
+        (state) =>
+          state.isSynced &&
+          state.shielded.pendingCoins.length === 0 &&
+          !state.lifecycle.some(isAwaiting) &&
+          state.shielded.balances[shieldedToken] !== shieldedBefore,
+      );
+      logger.info(`AFTER V10 SHIELDED SPEND ${summarize(afterShieldedSpend)}`);
+
+      expect(afterShieldedSpend.shielded.balances[shieldedToken]).toBe(shieldedBefore - TRANSFER_AMOUNT);
+      expect(afterShieldedSpend.lifecycle.filter(isAwaiting)).toStrictEqual([]);
+
+      const receiverAfter = await stateWhere(
+        'the ledger-v10 receiver to see the transferred shielded token',
+        receiverWallet,
+        (state) => state.isSynced && (state.shielded.balances[shieldedToken] ?? 0n) > 0n,
+      );
+      expect(receiverAfter.shielded.balances[shieldedToken]).toBe(TRANSFER_AMOUNT);
+    },
+    20 * 60 * 1000,
+  );
+
+  test(
+    'follows the chain across the v10 fork from the snapshot it was restored from on ledger-v9',
+    async () => {
+      // The wallet restored from a V2 snapshot after the v9 fork has been following the chain since; it has to hand over
+      // to the V3 variants itself and end up holding what the wallet that never stopped holds.
+      const live = await wallet.waitForSyncedState();
+      const followed = await stateWhere(
+        'the restored wallet to cross the v10 fork',
+        restored!,
+        hasCrossedV10Fork,
+        CROSSING_TIMEOUT_MS,
+      );
+      logger.info(`RESTORED ON V10 ${summarize(followed)}`);
+
+      expect(followed.protocolVersion).toEqual(live.protocolVersion);
+      expect(followed.unshielded.balances).toEqual(live.unshielded.balances);
+      expect(followed.shielded.balances).toEqual(live.shielded.balances);
+    },
+    CROSSING_TIMEOUT_MS + 60_000,
+  );
+
+  test('restores a V3 snapshot on the version it declares', async () => {
+    const snapshot = await wallet.shielded.serializeState();
+    const restoredV3 = ShieldedWallet(fixture.getWalletConfig()).tryRestore(snapshot);
+
+    expect(Either.isRight(restoredV3)).toBe(true);
+    if (Either.isRight(restoredV3)) {
+      const first = await rx.firstValueFrom(restoredV3.right.state);
+      await restoredV3.right.stop();
+      expect(first.protocolVersion).toBe(v10State.protocolVersion.shielded);
+    }
+  });
+
+  test(
+    'starts a new wallet that replays ledger-v8, ledger-v9 and ledger-v10 history and holds what the wallet that crossed holds',
+    async () => {
+      // How a wallet is restored from its seed on a live network that has crossed both forks: from genesis, handing
+      // over twice on the way. Everything it ends up holding comes from the indexer's account of the whole chain,
+      // not from a migrated state.
+      fromGenesis = await utils.initWalletWithSeed(FUNDED_SEED, fixture);
+      const synced = await stateWhere(
+        'a wallet started from genesis to sync across both forks',
+        fromGenesis.wallet,
+        hasCrossedV10Fork,
+        CROSSING_TIMEOUT_MS,
+      );
+      const live = await wallet.waitForSyncedState();
+      const now = new Date();
+      logger.info(`FROM GENESIS ${summarize(synced)}`);
+      logDustCounts('F from genesis', live, synced);
+
+      expect(synced.protocolVersion).toEqual(live.protocolVersion);
+      expect(synced.unshielded.balances).toEqual(live.unshielded.balances);
+      expect(synced.shielded.balances).toEqual(live.shielded.balances);
+      expect(nightRegistrationsOf(synced)).toEqual(nightRegistrationsOf(live));
+      expect(dustLocalStateOf(live.dust).utxos.length).toBeGreaterThan(0);
+      expect(sameDustCoins(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
+      expect(rootsEqual(dustLocalStateOf(live.dust), dustLocalStateOf(synced.dust))).toBe(true);
+      expect(synced.dust.balance(now)).toBe(live.dust.balance(now));
+    },
+    CROSSING_TIMEOUT_MS + 60_000,
+  );
+
+  test(
+    'stays synced on ledger-v10 while the chain moves on, and sees what arrives afterwards',
+    async () => {
+      await rx.firstValueFrom(rx.timer(QUIET_PERIOD_MS));
+
+      const afterQuiet = await within(
+        'the wallet to report itself synced after the quiet period on ledger-v10',
+        RESYNC_TIMEOUT_MS,
+        wallet.waitForSyncedState(),
+      );
+      const { phases } = await rx.firstValueFrom(tracked);
+      const settledOnV10 = phases.indexOf(phaseOf(v10State));
+      logger.info(
+        `AFTER V10 QUIET PERIOD ${summarize(afterQuiet)}; phases since the crossing: ${phases.slice(settledOnV10).join('  ->  ')}`,
+      );
+
+      expect(afterQuiet.protocol._tag).toBe('Settled');
+      expect(afterQuiet.activeProtocolVersion).toBeGreaterThanOrEqual(ProtocolVersion.V10NativeForkVersion);
+      expect(settledOnV10).toBeGreaterThanOrEqual(0);
+      expect(phases.slice(settledOnV10 + 1).filter((phase) => phase.startsWith('Crossing'))).toEqual([]);
+
+      const nightBefore = afterQuiet.unshielded.balances[NIGHT];
+      const afterTransfer = await sendNightToReceiver('after the quiet period on ledger-v10');
       expect(afterTransfer.unshielded.balances[NIGHT]).toBe(nightBefore - TRANSFER_AMOUNT);
     },
     QUIET_PERIOD_MS + RESYNC_TIMEOUT_MS + SPEND_TIMEOUT_MS,

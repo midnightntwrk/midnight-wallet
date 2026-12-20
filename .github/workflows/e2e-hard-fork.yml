@@ -5,7 +5,8 @@
 # crosses anything. This lane instead builds a genesis from the ledger-v8 node's spec, runs it on the ledger-v10 node
 # binary with an indexer and a proof server per ledger, syncs a facade wallet on ledger-v8, enacts the ledger 8 -> 9
 # upgrade through the node toolkit's governance `runtime-upgrade`, and asserts the wallet crosses, settles, keeps its
-# balances and restores from its V2 snapshot. Three bugs found by running this scenario by hand (#699, #701, #702) were invisible to every fork test in
+# balances and restores from its V2 snapshot. It then enacts the ledger 9 -> 10 upgrade on the same chain and asks the
+# same of the V3 variants, which is the path a live network with ledger-v8 and ledger-v9 history takes. Three bugs found by running this scenario by hand (#699, #701, #702) were invisible to every fork test in
 # CI; this is what makes them visible.
 #
 # Why it is NOT part of the required `Tests` gate in ci.yml:
@@ -98,10 +99,11 @@ jobs:
   hard-fork:
     name: Hard fork
     runs-on: ubuntu-latest-8-core-x64
-    # The run is ~6-10 min end to end (spec build + boot ~1 min, indexer ready ~1 min, ledger-v8 sync ~1 min,
-    # governance + finality ~2 min, crossing ~1-2 min). 30 leaves room for a cold image pull without letting a hung
-    # Docker stack sit on a runner for the default six hours.
-    timeout-minutes: 30
+    # Crossing the v9 fork alone took ~6-10 min end to end (spec build + boot ~1 min, indexer ready ~1 min, ledger-v8
+    # sync ~1 min, governance + finality ~2 min, crossing ~1-2 min); the v10 fork repeats most of that, plus a sync from
+    # genesis. 45 leaves room for a cold image pull without letting a hung Docker stack sit on a runner for the default
+    # six hours.
+    timeout-minutes: 45
     # checks: write is what dorny/test-reporter needs to publish the junit check-run; contents: read is for checkout.
     permissions:
       contents: read
