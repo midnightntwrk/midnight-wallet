@@ -25,5 +25,26 @@
     "@midnightntwrk/wallet-sdk": "2.0.1",
     "@midnightntwrk/wallet-sdk-testkit": "1.0.1"
   },
-  "changesets": []
+  "changesets": [
+    "address-format-drop-gpl-scale-codec",
+    "balancing-snippet-wait-for-spend",
+    "changeset-version-reresolve-internal",
+    "combined-dep-updates-20261119",
+    "combined-dep-updates-20261209",
+    "combined-dep-updates-20261216",
+    "docs-2-0-1-release-notes",
+    "dust-healthcheck-no-overlap",
+    "dust-sync-silent-subscription",
+    "e2e-html-reporter-bigint",
+    "ledger-v10-support",
+    "node-client-submission-status-tags",
+    "pin-2-0-1-qa-evidence-link",
+    "private-network-tests-gitops",
+    "qa-evidence-2-0-1",
+    "retire-midnight-ntwrk-alias",
+    "shielded-history-whole-transaction",
+    "stop-waits-until-stopped",
+    "tx-history-never-lost",
+    "unknown-fields-survive-state-steps"
+  ]
 }
