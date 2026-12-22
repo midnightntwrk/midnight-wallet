@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { ShieldedWallet } from '@midnightntwrk/wallet-sdk-shielded';
-import * as ledger from '@midnightntwrk/ledger-v9';
+import * as ledger from '@midnightntwrk/ledger-v10';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { DockerComposeEnvironment, type StartedDockerComposeEnvironment, Wait } from 'testcontainers';
@@ -27,7 +27,7 @@ import {
 } from '@midnightntwrk/wallet-sdk-facade';
 import { InMemoryTransactionHistoryStorage, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { DustWallet } from '@midnightntwrk/wallet-sdk-dust-wallet';
-import { makeV9WasmProvingService } from '@midnightntwrk/wallet-sdk-capabilities';
+import { makeV10WasmProvingService } from '@midnightntwrk/wallet-sdk-capabilities';
 import { pipe } from 'effect';
 import { carried, sealed } from './helpers/transactions.js';
 
@@ -99,8 +99,8 @@ describe('Optional Balancing', () => {
         `ws://127.0.0.1:${startedEnvironment.getContainer(`node_${environmentId}`).getMappedPort(9944)}`,
       ),
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: ProtocolVersion.V9NativeForkSchedule,
-      provers: { v9: { kind: 'wasm' } },
+      forks: ProtocolVersion.NativeForkSchedule,
+      provers: { v9: { kind: 'wasm' }, v10: { kind: 'wasm' } },
       costParameters: {
         feeBlocksMargin: 5,
       },
@@ -264,7 +264,7 @@ describe('Optional Balancing', () => {
 
   describe('balanceUnboundTransaction', () => {
     it('only balances shielded when tokenKindsToBalance is ["shielded"]', async () => {
-      const provingService = makeV9WasmProvingService();
+      const provingService = makeV10WasmProvingService();
       await facade.waitForSyncedState();
 
       const arbitraryTx = createArbitraryTx(configuration.networkId);
@@ -323,7 +323,7 @@ describe('Optional Balancing', () => {
     });
 
     it('only balances unshielded when tokenKindsToBalance is ["unshielded"]', async () => {
-      const provingService = makeV9WasmProvingService();
+      const provingService = makeV10WasmProvingService();
       await facade.waitForSyncedState();
 
       const arbitraryTx = createArbitraryTx(configuration.networkId);
@@ -344,7 +344,7 @@ describe('Optional Balancing', () => {
     });
 
     it('only adds dust fees when tokenKindsToBalance is ["dust"]', async () => {
-      const provingService = makeV9WasmProvingService();
+      const provingService = makeV10WasmProvingService();
       await facade.waitForSyncedState();
 
       const arbitraryTx = createArbitraryTx(configuration.networkId);
@@ -376,7 +376,7 @@ describe('Optional Balancing', () => {
     });
 
     it('balances all when tokenKindsToBalance is "all" (default)', async () => {
-      const provingService = makeV9WasmProvingService();
+      const provingService = makeV10WasmProvingService();
       await facade.waitForSyncedState();
 
       const arbitraryTx = createArbitraryTx(configuration.networkId);
@@ -409,7 +409,7 @@ describe('Optional Balancing', () => {
     let finalizedTx: ledger.FinalizedTransaction;
 
     beforeAll(async () => {
-      const provingService = makeV9WasmProvingService();
+      const provingService = makeV10WasmProvingService();
 
       const arbitraryTx = createArbitraryTx(configuration.networkId);
       const unboundTx = await provingService.prove(arbitraryTx);

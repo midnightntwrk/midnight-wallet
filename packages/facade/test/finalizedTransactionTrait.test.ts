@@ -14,6 +14,7 @@
  */
 
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion, WalletTransaction } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type TransactionTraits } from '@midnightntwrk/wallet-sdk-capabilities';
@@ -23,19 +24,21 @@ import {
   finalizedTransactionTraits,
   v8FinalizedTransactionTrait,
   v9FinalizedTransactionTrait,
+  v10FinalizedTransactionTrait,
 } from '../src/transaction.js';
 
 /**
- * Both ledger versions' traits read a transaction the same way — identifiers, a TTL, offers, dust spends — against
- * different ledger classes. `ttl` touches none of those classes, so one structural stub exercises both, and running
- * every case against each is what stops a fix landing on one and not the other.
+ * Every ledger version's trait reads a transaction the same way — identifiers, a TTL, offers, dust spends — against
+ * different ledger classes. `ttl` touches none of those classes, so one structural stub exercises all of them, and
+ * running every case against each is what stops a fix landing on one and not the others.
  *
  * Each trait reads the dust grace period off its own ledger's initial parameters, so the period is paired with the
- * trait here rather than read once: if the two ledgers ever disagree, the boundary each case probes must move with it.
+ * trait here rather than read once: if the ledgers ever disagree, the boundary each case probes must move with it.
  */
 const traits = [
   ['v8', v8FinalizedTransactionTrait, ledgerV8.LedgerParameters.initialParameters().dust.dustGracePeriodSeconds],
   ['v9', v9FinalizedTransactionTrait, ledgerV9.LedgerParameters.initialParameters().dust.dustGracePeriodSeconds],
+  ['v10', v10FinalizedTransactionTrait, ledgerV10.LedgerParameters.initialParameters().dust.dustGracePeriodSeconds],
 ] as const;
 
 const creationTime = DateTime.unsafeMake('2026-01-01T00:00:00.000Z');
@@ -62,7 +65,7 @@ const boundariesFor = (dustGracePeriodSeconds: bigint) => {
  */
 const hasTTLExpired = (trait: (typeof traits)[number][1], tx: unknown, now: DateTime.Utc): boolean =>
   DateTime.toEpochMillis(now) >
-  // Type cast required because: the two traits' parameter types are distinct nominal classes, so indexing the tuple
+  // Type cast required because: the traits' parameter types are distinct nominal classes, so indexing the tuple
   // yields a union whose call signature demands their intersection — a type no value can have. `ttl` reads only
   // `intents`, `guaranteedOffer` and `fallibleOffer`, which are identical across both.
   (trait.ttl as (tx: unknown, createdAt: DateTime.Utc) => Date)(tx, creationTime).getTime();
@@ -354,8 +357,8 @@ describe.each(traits)('%s finalizedTransactionTrait, the facts a lifecycle recor
 });
 
 describe('finalizedTransactionTraits, the facts a lifecycle record keeps', () => {
-  const FORK = ProtocolVersion.V9NativeForkVersion;
-  const registry = finalizedTransactionTraits(FORK);
+  const FORKS = ProtocolVersion.NativeForkSchedule;
+  const registry = finalizedTransactionTraits(FORKS);
   const ttl = new Date(DateTime.toEpochMillis(creationTime) + 1000);
   const stub = factsTransaction({
     intents: [{ segment: 1, ttl, guaranteedSpends: [{ intentHash: 'h-a', outputNo: 0 }] }],
@@ -364,7 +367,8 @@ describe('finalizedTransactionTraits, the facts a lifecycle record keeps', () =>
 
   it.each([
     ['ledger-v8', ProtocolVersion.MinSupportedVersion],
-    ['ledger-v9', FORK],
+    ['ledger-v9', FORKS.v9],
+    ['ledger-v10', FORKS.v10],
   ] as const)(
     'should read them through the handle the facade carries, with the %s trait its stamp selects',
     (_ledger, stamp) => {
@@ -378,4 +382,65 @@ describe('finalizedTransactionTraits, the facts a lifecycle record keeps', () =>
       expect(trait.ttl(handle, creationTime)).toStrictEqual(ttl);
     },
   );
+});
+
+describe('finalizedTransactionTraits, which handles each reads', () => {
+  const FORKS = ProtocolVersion.NativeForkSchedule;
+  const NETWORK_ID = 'undeployed';
+  const stamps = [ProtocolVersion.MinSupportedVersion, FORKS.v9, FORKS.v10] as const;
+  const handles = [
+    WalletTransaction.adopt('Finalized', ledgerV8.Transaction.fromParts(NETWORK_ID), stamps[0]),
+    WalletTransaction.adopt('Finalized', ledgerV9.Transaction.fromParts(NETWORK_ID), stamps[1]),
+    WalletTransaction.adopt('Finalized', ledgerV10.Transaction.fromParts(NETWORK_ID), stamps[2]),
+  ];
+
+  it('should recognise only a handle of its own epoch, carrying its own ledger’s transaction', () => {
+    const registry = finalizedTransactionTraits(FORKS);
+    const traitAt = (stamp: ProtocolVersion.ProtocolVersion) =>
+      Option.getOrThrow(ProtocolVersion.select(registry, stamp));
+
+    expect(stamps.map((stamp) => handles.map((handle) => traitAt(stamp).isTx(handle)))).toStrictEqual([
+      [true, false, false],
+      [false, true, false],
+      [false, false, true],
+    ]);
+  });
+
+  it('should read ledger-v9 from the minimum on a schedule whose forks.v9 is the minimum, and ledger-v10 from forks.v10', () => {
+    const registry = finalizedTransactionTraits({ v9: ProtocolVersion.MinSupportedVersion, v10: FORKS.v10 });
+    const traitAt = (stamp: ProtocolVersion.ProtocolVersion) =>
+      Option.getOrThrow(ProtocolVersion.select(registry, stamp));
+    const v9FromGenesis = WalletTransaction.adopt(
+      'Finalized',
+      ledgerV9.Transaction.fromParts(NETWORK_ID),
+      ProtocolVersion.MinSupportedVersion,
+    );
+
+    expect(traitAt(ProtocolVersion.MinSupportedVersion).isTx(v9FromGenesis)).toBe(true);
+    expect(traitAt(FORKS.v10).isTx(handles[2])).toBe(true);
+  });
+
+  // A ledger version whose epoch begins where the next one's does reads nothing of the chain, so it gets no entry, and
+  // a handle of its ledger is refused everywhere rather than read at the boundary.
+  it.each([
+    ['above the minimum', ProtocolVersion.ProtocolVersion(5_000n)],
+    ['at the minimum', ProtocolVersion.MinSupportedVersion],
+  ] as const)('should give ledger-v9 no epoch on a schedule whose forks.v9 and forks.v10 coincide %s', (_where, at) => {
+    const registry = finalizedTransactionTraits({ v9: at, v10: at });
+    const traitAt = (stamp: ProtocolVersion.ProtocolVersion) =>
+      Option.getOrThrow(ProtocolVersion.select(registry, stamp));
+    const stampedAt = (transaction: { serialize: () => Uint8Array }) =>
+      WalletTransaction.adopt('Finalized', transaction, at);
+
+    expect(registry.entries.map((entry) => entry.range)).toStrictEqual(
+      at > ProtocolVersion.MinSupportedVersion
+        ? [
+            [ProtocolVersion.MinSupportedVersion, at],
+            [at, ProtocolVersion.MaxSupportedVersion],
+          ]
+        : [[ProtocolVersion.MinSupportedVersion, ProtocolVersion.MaxSupportedVersion]],
+    );
+    expect(traitAt(at).isTx(stampedAt(ledgerV10.Transaction.fromParts(NETWORK_ID)))).toBe(true);
+    expect(traitAt(at).isTx(stampedAt(ledgerV9.Transaction.fromParts(NETWORK_ID)))).toBe(false);
+  });
 });

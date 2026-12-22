@@ -32,7 +32,7 @@ import {
   IndexerLiveness,
   NetworkId,
   type ProtocolState,
-  type ProtocolVersion,
+  ProtocolVersion,
   type VariantState,
 } from '@midnightntwrk/wallet-sdk-abstractions';
 import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
@@ -61,6 +61,13 @@ import * as V2Sync from '../v2/Sync.js';
 import { type IndexerLivenessUpdate, type SyncUpdate as V2Update } from '../v2/SyncSchema.js';
 import { type TransactionHistoryService as V2History } from '../v2/TransactionHistory.js';
 import { V2Builder } from '../v2/V2Builder.js';
+import { type CoreWallet as V3CoreWallet } from '../v3/CoreWallet.js';
+import { coreStateOf as v3CoreStateOf } from '../v3/RunningV3Variant.js';
+import * as V3Migration from '../v3/Migration.js';
+import * as V3Sync from '../v3/Sync.js';
+import { type SyncUpdate as V3Update } from '../v3/SyncSchema.js';
+import { type TransactionHistoryService as V3History } from '../v3/TransactionHistory.js';
+import { V3Builder } from '../v3/V3Builder.js';
 import { type TimelineItem } from './forkTimeline.js';
 
 // =============================================================================
@@ -79,7 +86,7 @@ export type CapturedMigration = {
   readonly to: MigrationSide;
 };
 
-/** The version-agnostic view of a wallet either side of the boundary. */
+/** The version-agnostic view of a wallet on either side of a fork. */
 export type MigrationSide = {
   readonly utxos: readonly CarriedUtxo[];
   readonly appliedId: bigint;
@@ -90,7 +97,7 @@ export type MigrationSide = {
   readonly owedHashes: readonly string[];
 };
 
-/** A UTXO as plain data, comparable across the two ledger versions. */
+/** A UTXO as plain data, comparable across ledger versions. */
 export type CarriedUtxo = {
   readonly value: bigint;
   readonly owner: string;
@@ -98,9 +105,14 @@ export type CarriedUtxo = {
   readonly intentHash: string;
   readonly outputNo: number;
   readonly ctime: number;
+  /** Whether the wallet holds it as registered for Dust generation. */
+  readonly registeredForDustGeneration: boolean;
 };
 
-const sideOf = (wallet: V1CoreWallet | V2CoreWallet): MigrationSide => ({
+/** A core state, whichever variant holds it. */
+type AnyCoreWallet = V1CoreWallet | V2CoreWallet | V3CoreWallet;
+
+const sideOf = (wallet: AnyCoreWallet): MigrationSide => ({
   utxos: utxosOf(wallet),
   appliedId: wallet.progress.appliedId,
   protocolVersion: wallet.protocolVersion,
@@ -114,7 +126,7 @@ const owedHashesOf = <TEntry extends { readonly transaction: { readonly hash: st
 ): readonly string[] =>
   HistoryBacklog.entries(backlog ?? HistoryBacklog.empty<TEntry>()).map((owed) => owed.transaction.hash);
 
-/** A held UTXO reduced to plain data, comparable across the two ledger versions. */
+/** A held UTXO reduced to plain data, comparable across ledger versions. */
 const plainUtxo = (held: {
   readonly utxo: {
     readonly value: bigint;
@@ -123,7 +135,7 @@ const plainUtxo = (held: {
     readonly intentHash: string;
     readonly outputNo: number;
   };
-  readonly meta: { readonly ctime: Date };
+  readonly meta: { readonly ctime: Date; readonly registeredForDustGeneration: boolean };
 }): CarriedUtxo => ({
   value: held.utxo.value,
   owner: held.utxo.owner,
@@ -131,13 +143,14 @@ const plainUtxo = (held: {
   intentHash: held.utxo.intentHash,
   outputNo: held.utxo.outputNo,
   ctime: held.meta.ctime.getTime(),
+  registeredForDustGeneration: held.meta.registeredForDustGeneration,
 });
 
 const sortedCarried = (utxos: readonly CarriedUtxo[]): readonly CarriedUtxo[] =>
   [...utxos].sort((a, b) => (a.value === b.value ? a.outputNo - b.outputNo : Number(a.value - b.value)));
 
 /** Every available UTXO, as plain data, in a stable order so two sides can be compared directly. */
-export const utxosOf = (wallet: V1CoreWallet | V2CoreWallet): readonly CarriedUtxo[] =>
+export const utxosOf = (wallet: AnyCoreWallet): readonly CarriedUtxo[] =>
   sortedCarried(Array.from(HashMap.values(wallet.state.availableUtxos), plainUtxo));
 
 /**
@@ -148,18 +161,23 @@ export const utxosOf = (wallet: V1CoreWallet | V2CoreWallet): readonly CarriedUt
  *   spent is still held by the wallet and would pass any assertion made only about totals. Only reading the booked map
  *   separately distinguishes "returned to the available set" from "still reserved for a transaction that cannot land".
  */
-export const bookedUtxosOf = (wallet: V1CoreWallet | V2CoreWallet): readonly CarriedUtxo[] =>
+export const bookedUtxosOf = (wallet: AnyCoreWallet): readonly CarriedUtxo[] =>
   sortedCarried(Array.from(HashMap.values(wallet.state.pendingUtxos), ({ utxo }) => plainUtxo(utxo)));
 
 /** The core state an unshielded wallet state carries, read back by whichever variant produced it. */
-export const eitherCoreStateOf = (walletState: Readonly<{ state: VariantState }>): V1CoreWallet | V2CoreWallet =>
-  Variants.eitherCoreStateOf(walletState, v2CoreStateOf, v1CoreStateOf);
+export const eitherCoreStateOf = (walletState: Readonly<{ state: VariantState }>): AnyCoreWallet =>
+  Option.getOrElse(v3CoreStateOf(walletState), () =>
+    Variants.eitherCoreStateOf(walletState, v2CoreStateOf, v1CoreStateOf),
+  );
 
-/** Wraps the real cross-ledger migration so the test can see exactly what crossed. */
-const capturingCrossLedgerMigration = (
+/** What a cross-ledger migration reads off the wallet it replaces, whichever variant's migration it is. */
+type PreviousWallet = V2Migration.PreviousLedgerWallet | V3Migration.PreviousLedgerWallet;
+
+/** Wraps a real cross-ledger migration so the test can see exactly what crossed. */
+const capturingCrossLedgerMigration = <TPrevious extends PreviousWallet, TMigrated extends AnyCoreWallet, TError>(
+  inner: { migrate: (previousState: TPrevious) => Effect.Effect<TMigrated, TError> },
   captured: Deferred.Deferred<CapturedMigration>,
-): V2Migration.StateMigration<V2Migration.PreviousLedgerWallet> => {
-  const inner = V2Migration.makeCrossLedgerMigration();
+): { migrate: (previousState: TPrevious) => Effect.Effect<TMigrated, TError> } => {
   return {
     migrate: (previousState) =>
       pipe(
@@ -195,6 +213,7 @@ const capturingCrossLedgerMigration = (
  */
 const noOpV1History: V1History = { put: () => Effect.void };
 const noOpV2History: V2History = { put: () => Effect.void };
+const noOpV3History: V3History = { put: () => Effect.void };
 
 /** What each variant is configured with, on top of what its builder already asks for. */
 type SourceConfiguration = Readonly<{
@@ -238,7 +257,7 @@ const timelineSyncService = <TUpdate>(
 ) => ({
   // A source that ends is one the variant treats as dropped: it clears `isConnected` and reconnects. Tests that need a
   // wallet to stay connected at the tip ask for the source to stay open, as a live indexer subscription does.
-  updates: (state: V1CoreWallet | V2CoreWallet) => {
+  updates: (state: AnyCoreWallet) => {
     const unread = configuration.timeline.filter((item) => BigInt(item.id) > state.progress.appliedId);
     const hold = configuration.holdFrom;
     const served =
@@ -258,7 +277,7 @@ const timelineSyncService = <TUpdate>(
   livenessUpdates: () => (configuration.liveness ?? Stream.make(noLivenessCheck)).pipe(Stream.map(toLivenessUpdate)),
 });
 
-/** A liveness verdict as the sync stream carries it, identical in shape for both ledger versions. */
+/** A liveness verdict as the sync stream carries it, identical in shape for every ledger version. */
 const livenessUpdate = (verdict: IndexerLiveness.IndexerLiveness): IndexerLivenessUpdate => ({
   type: 'IndexerLiveness',
   verdict,
@@ -289,6 +308,25 @@ const timelineV2Builder = (history: V2History = noOpV2History) =>
     .withKeysDefaults()
     .withCoinSelectionDefaults();
 
+/** The V3 variant's builder: the shipped one, reading the timeline instead of an indexer. */
+const timelineV3Builder = (history: V3History = noOpV3History) =>
+  new V3Builder()
+    .withSync(
+      (configuration: SourceConfiguration) =>
+        timelineSyncService<V3Update>(configuration, (item) => item.update as V3Update, livenessUpdate),
+      (_configuration: SourceConfiguration, getContext: () => { transactionHistoryService: V3History }) =>
+        V3Sync.makeDefaultSyncCapability({ indexerClientConnection: { indexerHttpUrl: 'http://unused' } }, () =>
+          getContext(),
+        ),
+    )
+    .withSerializationDefaults()
+    .withTransactingDefaults()
+    .withSigningDefaults()
+    .withCoinsAndBalancesDefaults()
+    .withTransactionHistory(() => history)
+    .withKeysDefaults()
+    .withCoinSelectionDefaults();
+
 // =============================================================================
 // The wallet
 // =============================================================================
@@ -304,6 +342,11 @@ export type ForkWalletConfig = {
    * which its sync stops applying. Deliberately not a production constant — the real fork version is not final.
    */
   readonly forkVersion: ProtocolVersion.ProtocolVersion;
+  /**
+   * The version at which the V3 variant is registered. Absent means the native one, which no timeline here reaches
+   * unless it says so.
+   */
+  readonly v10ForkVersion?: ProtocolVersion.ProtocolVersion;
   /** The identity the wallet is started with, in the shape an application holds it: ledger-v9's. */
   readonly publicKey: PublicKey;
   readonly networkId?: NetworkId.NetworkId;
@@ -342,12 +385,15 @@ export type ForkWalletConfig = {
 };
 
 /** A state emission, whichever variant produced it. */
-export type ForkedState = ProtocolState.ProtocolState<V1CoreWallet | V2CoreWallet>;
+export type ForkedState = ProtocolState.ProtocolState<AnyCoreWallet>;
+
+/** The sync update each variant of the harness's wallet reads its timeline as. */
+export type TimelineUpdates = Readonly<{ v1: V1Update; v2: V2Update; v3: V3Update }>;
 
 /** A running forking unshielded wallet, plus the channels a fork proof needs to observe it. */
 export type ForkWallet = {
   /** The wallet itself, exactly as an application would hold it. */
-  readonly unshielded: ForkingUnshieldedWallet<V1Update, V2Update>;
+  readonly unshielded: ForkingUnshieldedWallet<TimelineUpdates>;
   /**
    * The class the wallet was started from, so a snapshot can be restored through the same registration that wrote it.
    *
@@ -355,14 +401,18 @@ export type ForkWallet = {
    *   Restoring is a class-level entry point, not an instance one — it is how an application gets a wallet in the first
    *   place — so a proof about restoring needs the class and not merely the running wallet.
    */
-  readonly walletClass: ForkingUnshieldedWalletClass<V1Update, V2Update>;
+  readonly walletClass: ForkingUnshieldedWalletClass<TimelineUpdates>;
   /** Starts background synchronization through the wallet's own API. */
   readonly start: Effect.Effect<void>;
-  /** Resolves when the hand-over happens, with both ends of it. */
+  /** Resolves when the hand-over to the V2 variant happens, with both ends of it. */
   readonly awaitMigration: Effect.Effect<CapturedMigration>;
+  /** Resolves when the hand-over to the V3 variant happens, with both ends of it. */
+  readonly awaitV3Migration: Effect.Effect<CapturedMigration>;
+  /** Both ends of the hand-over to the V3 variant, or `None` if none has happened yet. */
+  readonly v3Migration: Effect.Effect<Option.Option<CapturedMigration>>;
   /** Both ends of the migration, or `None` if none has happened yet. */
   readonly migration: Effect.Effect<Option.Option<CapturedMigration>>;
-  /** The tag of the variant currently running — `V1Tag` before a migration, `V2Tag` after one. */
+  /** The tag of the variant currently running. */
   readonly activeTag: Effect.Effect<string | symbol>;
   /** The wallet's current state, whichever variant produced it. */
   readonly currentState: Effect.Effect<ForkedState, WalletRuntimeError>;
@@ -390,6 +440,7 @@ export type ForkWallet = {
 export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWallet> => {
   const networkId = config.networkId ?? NetworkId.NetworkId.Undeployed;
   const captured = Deferred.unsafeMake<CapturedMigration>(FiberId.none);
+  const capturedV3 = Deferred.unsafeMake<CapturedMigration>(FiberId.none);
   const variantConfiguration: SourceConfiguration = {
     networkId,
     timeline: config.timeline,
@@ -425,16 +476,24 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
       V1Migration.makeEmptyWalletMigration({ networkId: configuration.networkId }),
     );
 
-  const v2Builder = timelineV2Builder(config.v2History).withMigration(() => capturingCrossLedgerMigration(captured));
+  const v2Builder = timelineV2Builder(config.v2History).withMigration(() =>
+    capturingCrossLedgerMigration(V2Migration.makeCrossLedgerMigration(), captured),
+  );
+  const v3Builder = timelineV3Builder().withMigration(() =>
+    capturingCrossLedgerMigration(V3Migration.makeCrossLedgerMigration(), capturedV3),
+  );
 
   const WalletClass = CustomForkingUnshieldedWallet(
     {
       networkId,
-      forks: { v9: config.forkVersion },
+      forks: { v9: config.forkVersion, v10: config.v10ForkVersion ?? ProtocolVersion.V10NativeForkVersion },
       ...(config.chainVersionProbe !== undefined ? { chainVersionProbe: config.chainVersionProbe } : {}),
     },
-    { builder: v1Builder, configuration: variantConfiguration },
-    { builder: v2Builder, configuration: variantConfiguration },
+    {
+      v1: { builder: v1Builder, configuration: variantConfiguration },
+      v2: { builder: v2Builder, configuration: variantConfiguration },
+      v3: { builder: v3Builder, configuration: variantConfiguration },
+    },
   );
 
   return Effect.promise(() => WalletClass.startWithPublicKey(config.publicKey)).pipe(
@@ -449,6 +508,12 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
         start: Effect.promise(() => wallet.start()),
 
         awaitMigration: Deferred.await(captured),
+
+        awaitV3Migration: Deferred.await(capturedV3),
+
+        v3Migration: Deferred.poll(capturedV3).pipe(
+          Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: Effect.asSome })),
+        ),
 
         migration: Deferred.poll(captured).pipe(
           Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: Effect.asSome })),

@@ -12,7 +12,7 @@
 // limitations under the License.
 //
 // The fixture behind the hard-fork e2e (`hardFork.fork.test.ts`): a chain whose genesis carries
-// the ledger-v8 runtime, running on the ledger-v9 binary, and the means to enact the fork on it.
+// the ledger-v8 runtime, running on the ledger-v10 binary, and the means to enact both forks on it.
 //
 // It is deliberately a sibling of `useTestContainersFixture` rather than a mode of it: the stack is
 // a different compose file with one-shot services, and the lane is always `undeployed`, so the
@@ -25,7 +25,7 @@ import * as path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { DockerComposeEnvironment, type StartedDockerComposeEnvironment, Wait } from 'testcontainers';
-import { NetworkId } from '@midnightntwrk/wallet-sdk-abstractions';
+import { NetworkId, type ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { buildTestEnvironmentVariables, getComposeDirectory } from '@midnightntwrk/wallet-sdk-utilities/testing';
 import { sleep } from './helpers/network.js';
 import { TestContainersFixture } from './test-fixture.js';
@@ -35,8 +35,25 @@ const execFileAsync = promisify(execFile);
 
 const COMPOSE_FILE = 'docker-compose-fork-dynamic.yml';
 
-/** The runtime blob `runtime-blob` lifts out of the new node image, as the toolkit container sees it. */
-const RUNTIME_WASM_PATH = '/runtime/midnight_node_runtime.compact.compressed.wasm';
+/** A fork the lane enacts, named by the ledger version it introduces. */
+type Fork = keyof ProtocolVersion.ForkSchedule;
+
+/**
+ * What enacting each fork takes: the toolkit service that submits the upgrade, the runtime blob it enacts as that
+ * toolkit's container sees it, and the ledger the chain is on below the fork.
+ */
+const FORK_UPGRADES: { readonly [TFork in Fork]: Readonly<{ toolkit: string; runtimeWasm: string; below: string }> } = {
+  v9: {
+    toolkit: 'toolkit-v9',
+    runtimeWasm: '/runtime/v9/midnight_node_runtime.compact.compressed.wasm',
+    below: 'ledger-v8',
+  },
+  v10: {
+    toolkit: 'toolkit-v10',
+    runtimeWasm: '/runtime/v10/midnight_node_runtime.compact.compressed.wasm',
+    below: 'ledger-v9',
+  },
+};
 
 /**
  * Image tags the lane may be pointed at, so a workflow input reaches compose unchanged. Every one has a default in the
@@ -44,15 +61,18 @@ const RUNTIME_WASM_PATH = '/runtime/midnight_node_runtime.compact.compressed.was
  */
 const IMAGE_TAG_VARIABLES = [
   'FORK_FROM_NODE_TAG',
+  'V9_RUNTIME_NODE_TAG',
   'NODE_TAG',
-  'TOOLKIT_TAG',
+  'TOOLKIT_V9_TAG',
+  'TOOLKIT_V10_TAG',
   'INDEXER_TAG',
-  'PROOF_SERVER_TAG',
   'PROOF_SERVER_V8_TAG',
+  'PROOF_SERVER_V9_TAG',
+  'PROOF_SERVER_V10_TAG',
 ] as const;
 
 /** Services whose logs are streamed to disk, so a teardown does not take the evidence with it. */
-const LOGGED_SERVICES = ['node', 'indexer', 'proof-server', 'proof-server-v8'] as const;
+const LOGGED_SERVICES = ['node', 'indexer', 'proof-server-v8', 'proof-server-v9', 'proof-server-v10'] as const;
 
 /**
  * `twox128("CNightObservation") ++ twox128(<item>)`. The cNIGHT dust replay is node-team territory: these are read and
@@ -192,13 +212,15 @@ export function useForkFixture(): () => ForkFixture {
       .withProjectName(`fork-${uid}`)
       .withEnvironment(environmentVars)
       .withWaitStrategy(`chainspec_${uid}`, Wait.forOneShotStartup())
-      .withWaitStrategy(`runtime-blob_${uid}`, Wait.forOneShotStartup())
+      .withWaitStrategy(`runtime-blob-v9_${uid}`, Wait.forOneShotStartup())
+      .withWaitStrategy(`runtime-blob-v10_${uid}`, Wait.forOneShotStartup())
       .withWaitStrategy(`node_${uid}`, Wait.forListeningPorts())
       // Probed from the host over the mapped port: the indexer image has no curl, so an in-container
       // healthcheck cannot answer this, and a listening port alone does not mean it is serving.
       .withWaitStrategy(`indexer_${uid}`, Wait.forHttp('/ready', TestContainersFixture.INDEXER_PORT))
-      .withWaitStrategy(`proof-server_${uid}`, Wait.forListeningPorts())
       .withWaitStrategy(`proof-server-v8_${uid}`, Wait.forListeningPorts())
+      .withWaitStrategy(`proof-server-v9_${uid}`, Wait.forListeningPorts())
+      .withWaitStrategy(`proof-server-v10_${uid}`, Wait.forListeningPorts())
       .withStartupTimeout(600_000)
       .up();
 
@@ -217,7 +239,7 @@ export function useForkFixture(): () => ForkFixture {
 }
 
 /**
- * The hard-fork e2e's stack, and the governance call that moves it across the boundary.
+ * The hard-fork e2e's stack, and the governance call that moves it across each boundary.
  *
  * @remarks
  *   Extends {@link TestContainersFixture} for the wallet-configuration accessors the rest of the e2e suite uses, and pins
@@ -267,17 +289,30 @@ export class ForkFixture extends TestContainersFixture {
   }
 
   /**
-   * The proof server that proves transactions built below the boundary.
+   * The proof server of the ledger the chain ends on, which is what the base fixture's single `provingServerUrl` names.
    *
    * @remarks
-   *   A second server rather than a second use of the first: the two epochs are proved by different ledger versions and
-   *   no published image serves both. This lane is the only one that needs both at once, because it is the only one
-   *   whose wallet is on each side in turn.
+   *   This stack runs one proof server per ledger rather than one bare `proof-server`: the three epochs are proved by
+   *   different ledger versions and no published image serves more than one. This lane is the only one that needs all
+   *   of them, because it is the only one whose wallet is on each side of a fork in turn.
    */
+  public override getProofServerContainer(): ReturnType<TestContainersFixture['getProofServerContainer']> {
+    return this.composeEnvironment.getContainer(`proof-server-v10_${this.#uid}`);
+  }
+
+  /** The proof server that proves transactions built below `forks.v9`. */
   public getV8ProverUri(): string {
-    return `http://localhost:${this.composeEnvironment
-      .getContainer(`proof-server-v8_${this.#uid}`)
-      .getMappedPort(TestContainersFixture.PROOF_SERVER_PORT)}`;
+    return this.#proverUri('proof-server-v8');
+  }
+
+  /** The proof server that proves transactions built from `forks.v9` up to `forks.v10`. */
+  public getV9ProverUri(): string {
+    return this.#proverUri('proof-server-v9');
+  }
+
+  /** The proof server that proves transactions built from `forks.v10`. */
+  public getV10ProverUri(): string {
+    return this.#proverUri('proof-server-v10');
   }
 
   /** The node's JSON-RPC endpoint over HTTP, which is how this fixture reads the chain. */
@@ -306,29 +341,37 @@ export class ForkFixture extends TestContainersFixture {
   }
 
   /**
-   * Enacts the ledger 8 to 9 hard fork on the running chain and waits for the chain to finalize past it.
+   * Enacts a hard fork on the running chain and waits for the chain to finalize past it.
    *
    * @remarks
+   *   The upgrade is submitted by the toolkit of the release whose runtime it enacts, the way each live network's was.
+   *
    *   The governance seeds are the public Substrate development URIs (`//Alice` … `//Eve`) the dev preset's council and
    *   technical committee are built from — well-known constants, not secrets.
    *
    *   The toolkit runs through `docker compose run` rather than as a testcontainer so it joins the project network and
    *   reaches the node under its service name, exactly as running it by hand did.
+   * @param fork - The fork to enact, named by the ledger version it introduces. The v9 fork must come first.
    * @returns The spec versions either side of the boundary and the height at which the new code applied.
    * @throws If the governance call fails, if no block ever reports a higher spec version, or if the ledger state is
    *   unreadable at the boundary.
    */
-  public async enactFork(): Promise<ForkEnactment> {
+  public async enactFork(fork: Fork): Promise<ForkEnactment> {
     const url = this.getNodeHttpUri();
+    const upgrade = FORK_UPGRADES[fork];
 
+    // The old spec version is read at the finalized head rather than at #1, which is on ledger-v8 below both forks.
     await waitForFinalized(url, 1, Date.now() + 180_000);
-    const oldSpecVersion = await specVersionAt(url, await blockHashAt(url, 1));
-    logger.info(`spec_version at #1: ${oldSpecVersion}`);
+    const before = await finalizedHeight(url);
+    const oldSpecVersion = await specVersionAt(url, await blockHashAt(url, before));
+    logger.info(`spec_version at #${before}, before the ${fork} fork: ${oldSpecVersion}`);
 
-    await this.#runToolkitUpgrade();
+    await this.#runToolkitUpgrade(fork);
 
+    // Read once: both toolkits' `runtime-upgrade` exit successfully only after the finalized head reports the new spec
+    // version and has moved past the block that applied it, so this head is already past the boundary.
     const head = await finalizedHeight(url);
-    const appliedAt = await findApplyingBlock(url, oldSpecVersion, 1, head);
+    const appliedAt = await findApplyingBlock(url, oldSpecVersion, before, head);
     const newSpecVersion = await specVersionAt(url, await blockHashAt(url, appliedAt));
     if (newSpecVersion <= oldSpecVersion) {
       throw new Error(`No code-applying block found (spec ${oldSpecVersion}, head #${head})`);
@@ -336,11 +379,14 @@ export class ForkFixture extends TestContainersFixture {
     logger.info(`new code applied at #${appliedAt} (was spec ${oldSpecVersion}, now ${newSpecVersion})`);
 
     await waitForFinalized(url, appliedAt + 1, Date.now() + 300_000);
-    await assertLedgerStateReadable(url, appliedAt - 1, 'ledger-v8');
+    await assertLedgerStateReadable(url, appliedAt - 1, upgrade.below);
     await assertLedgerStateReadable(url, appliedAt, 'code-applied block');
     await assertLedgerStateReadable(url, appliedAt + 1, 'post-migration');
 
-    await this.#logCNightReplay(url, appliedAt + 3);
+    // The cNIGHT dust replay is part of the ledger-v9 runtime's migration only.
+    if (fork === 'v9') {
+      await this.#logCNightReplay(url, appliedAt + 3);
+    }
 
     return { oldSpecVersion, newSpecVersion, appliedAt };
   }
@@ -353,7 +399,14 @@ export class ForkFixture extends TestContainersFixture {
     return this.getNodeContainer().getMappedPort(TestContainersFixture.NODE_PORT_RPC);
   }
 
-  async #runToolkitUpgrade(): Promise<void> {
+  #proverUri(service: string): string {
+    return `http://localhost:${this.composeEnvironment
+      .getContainer(`${service}_${this.#uid}`)
+      .getMappedPort(TestContainersFixture.PROOF_SERVER_PORT)}`;
+  }
+
+  async #runToolkitUpgrade(fork: Fork): Promise<void> {
+    const upgrade = FORK_UPGRADES[fork];
     const args = [
       'compose',
       '-f',
@@ -364,10 +417,10 @@ export class ForkFixture extends TestContainersFixture {
       'tools',
       'run',
       '--rm',
-      'toolkit',
+      upgrade.toolkit,
       'runtime-upgrade',
       '--wasm-file',
-      RUNTIME_WASM_PATH,
+      upgrade.runtimeWasm,
       '-c',
       '//Dave',
       '-c',
@@ -381,7 +434,7 @@ export class ForkFixture extends TestContainersFixture {
       '--signer-key',
       '//Alice',
     ];
-    logger.info('Enacting the hard fork (governance set_code) through the node toolkit...');
+    logger.info(`Enacting the ${fork} fork (governance set_code) through ${upgrade.toolkit}...`);
 
     const outcome = await execFileAsync('docker', args, {
       env: { ...process.env, ...this.#environment },
@@ -399,16 +452,16 @@ export class ForkFixture extends TestContainersFixture {
     );
 
     await fs.writeFile(
-      path.join(reportsDirectory, 'toolkit.log'),
+      path.join(reportsDirectory, `${upgrade.toolkit}.log`),
       `$ docker ${args.join(' ')}\n\n--- stdout ---\n${outcome.stdout}\n--- stderr ---\n${outcome.stderr}\n`,
       'utf-8',
     );
     if (outcome.failure !== undefined) {
       throw new Error(
-        `The toolkit's runtime-upgrade failed: ${outcome.failure}\nstderr:\n${outcome.stderr.slice(-4000)}`,
+        `The ${fork} fork's runtime-upgrade failed: ${outcome.failure}\nstderr:\n${outcome.stderr.slice(-4000)}`,
       );
     }
-    logger.info('Governance runtime-upgrade submitted');
+    logger.info(`Governance runtime-upgrade for the ${fork} fork submitted`);
   }
 
   /**

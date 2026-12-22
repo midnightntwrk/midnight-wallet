@@ -32,9 +32,10 @@ import { type CoreWallet as V1CoreWallet } from '../v1/CoreWallet.js';
 import { coreStateOf as v1CoreStateOf } from '../v1/RunningV1Variant.js';
 import { type CoreWallet as V2CoreWallet } from '../v2/CoreWallet.js';
 import { coreStateOf as v2CoreStateOf } from '../v2/RunningV2Variant.js';
+import { type CoreWallet as V3CoreWallet } from '../v3/CoreWallet.js';
 
 /** A wallet on either side of the boundary. */
-export type EitherWallet = V1CoreWallet | V2CoreWallet;
+export type EitherWallet = V1CoreWallet | V2CoreWallet | V3CoreWallet;
 
 /** The core state a shielded wallet state carries, read back by whichever variant produced it. */
 export const eitherCoreStateOf = (walletState: Readonly<{ state: VariantState }>): EitherWallet =>

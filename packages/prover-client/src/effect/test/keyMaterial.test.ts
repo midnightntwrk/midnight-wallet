@@ -29,6 +29,7 @@ import {
   KeyMaterialFetchError,
   KeyMaterialIntegrityError,
   makeKeyMaterialProvider,
+  V10KeyMaterial,
   V8KeyMaterial,
   V9KeyMaterial,
 } from '../KeyMaterial.js';
@@ -198,10 +199,13 @@ describe('The key material each ledger version is pinned to', () => {
   };
 
   it.each([
+    ['ledger-v10', V10KeyMaterial],
     ['ledger-v9', V9KeyMaterial],
     ['ledger-v8', V8KeyMaterial],
-  ] as const)('was copied from the %s release that is installed', (_, descriptor) => {
+  ] as const)('was copied from the %s release that is installed', (ledger, descriptor) => {
     const { packageName, version, tag } = descriptor.ledgerRelease;
+
+    expect(packageName).toBe(`@midnightntwrk/${ledger}`);
 
     expect(
       installedVersionOf(packageName),
@@ -211,5 +215,9 @@ describe('The key material each ledger version is pinned to', () => {
         `zswap/static/*.sha256 and the parameter hashes in base-crypto/src/data_provider.rs with KeyMaterial.ts, ` +
         `update what differs, then update ledgerRelease.`,
     ).toBe(version);
+  });
+
+  it('takes the same public parameters for ledger-v10 as for ledger-v9, because ledger-v10 declares the same hashes', () => {
+    expect(V10KeyMaterial.params).toStrictEqual(V9KeyMaterial.params);
   });
 });

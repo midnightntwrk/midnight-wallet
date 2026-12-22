@@ -11,8 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 /**
- * The proof worker for ZKIR v2 circuits: the wallet's own zswap and Dust circuits on both ledger versions, and contract
- * circuits compiled before compactc 0.36.0.
+ * The proof worker for ZKIR v2 circuits: the wallet's own zswap and Dust circuits on ledger-v8 and ledger-v9, and
+ * contract circuits compiled before compactc 0.36.0.
  */
 import { check, prove } from '@midnightntwrk/zkir-v2';
 import { serveProofs } from './proof-worker-loop.js';

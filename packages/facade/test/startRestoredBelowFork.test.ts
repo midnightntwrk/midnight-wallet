@@ -30,223 +30,33 @@
  *   its own ledger version; the chain they read is a ledger-v8 one that never reaches the boundary.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
-import { NetworkId, NoOpTransactionHistoryStorage, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { V8, V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
-import { CustomForkingDustWallet, ManualSyncUnsupportedError } from '@midnightntwrk/wallet-sdk-dust-wallet';
-import * as DustV1 from '@midnightntwrk/wallet-sdk-dust-wallet/v1';
-import * as DustV2 from '@midnightntwrk/wallet-sdk-dust-wallet/v2';
+import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { ManualSyncUnsupportedError } from '@midnightntwrk/wallet-sdk-dust-wallet';
 import { WalletSeeds } from '@midnightntwrk/wallet-sdk-hd';
-import { CustomForkingShieldedWallet } from '@midnightntwrk/wallet-sdk-shielded';
-import * as ShieldedV1 from '@midnightntwrk/wallet-sdk-shielded/v1';
-import * as ShieldedV2 from '@midnightntwrk/wallet-sdk-shielded/v2';
-import { CustomForkingUnshieldedWallet, createKeystore, PublicKey } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
-import * as UnshieldedV1 from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
-import * as UnshieldedV2 from '@midnightntwrk/wallet-sdk-unshielded-wallet/v2';
 import { Effect } from 'effect';
 import * as rx from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import { type FacadeStartMaterial, type WalletEntry, WalletFacade } from '../src/index.js';
-import { createV8MockProvingService, DrivenLifecycle } from './utils/index.js';
+import { type WalletFacade } from '../src/index.js';
+import {
+  DrivenLifecycle,
+  facadeOverRestoredWallets,
+  rejectionOf,
+  restoredWalletsSchedule,
+  startAndSync,
+} from './utils/index.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
-const NETWORK_ID = NetworkId.NetworkId.Undeployed;
 const MASTER_SEED = Buffer.from('0000000000000000000000000000000000000000000000000000000000000007', 'hex');
 
 /** The boundary, deliberately above every version the ledger-v8 chain here reaches. */
-const forkVersion = ProtocolVersion.V9NativeForkVersion;
+const forkVersion = restoredWalletsSchedule.v9;
 
-/** Every wallet here syncs from a simulator; the indexer the default configuration names is never contacted. */
-const UNUSED_INDEXER = { indexerHttpUrl: 'http://unused:0' };
-
-const v8DustParameters = ledgerV8.LedgerParameters.initialParameters().dust;
-const v9DustParameters = ledgerV9.LedgerParameters.initialParameters().dust;
-
-/**
- * A facade whose shielded and dust wallets were restored from snapshots their own V1 variants wrote, and so hold no key
- * material until the facade starts them.
- */
-const facadeOverRestoredWallets = (seeds: WalletSeeds, lifecycle: DrivenLifecycle = new DrivenLifecycle()) =>
-  Effect.gen(function* () {
-    const v8Chain = yield* V8.Simulator.init({
-      networkId: NETWORK_ID,
-      protocolVersion: ProtocolVersion.MinSupportedVersion,
-    });
-    // The ledger-v9 variants are registered but never reached; their chain only has to exist.
-    const v9Chain = yield* V9.Simulator.init({ networkId: NETWORK_ID });
-    const forkingConfiguration = { networkId: NETWORK_ID, forks: { v9: forkVersion } };
-
-    const ShieldedWallet = CustomForkingShieldedWallet(
-      forkingConfiguration,
-      {
-        builder: new ShieldedV1.V1Builder()
-          .withDefaultTransactionType()
-          .withSync(ShieldedV1.Sync.makeSimulatorSyncService, ShieldedV1.Sync.makeSimulatorSyncCapability)
-          .withSerializationDefaults()
-          .withTransactingDefaults()
-          .withCoinsAndBalancesDefaults()
-          .withTransactionHistory(ShieldedV1.TransactionHistory.makeSimulatorTransactionHistoryService)
-          .withKeysDefaults()
-          .withStartAuxDefaults()
-          .withCoinSelectionDefaults(),
-        configuration: {
-          networkId: NETWORK_ID,
-          simulator: v8Chain,
-          txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
-          indexerClientConnection: UNUSED_INDEXER,
-        },
-      },
-      {
-        builder: new ShieldedV2.V2Builder()
-          .withDefaultTransactionType()
-          .withSync(ShieldedV2.Sync.makeSimulatorSyncService, ShieldedV2.Sync.makeSimulatorSyncCapability)
-          .withSerializationDefaults()
-          .withTransactingDefaults()
-          .withCoinsAndBalancesDefaults()
-          .withTransactionHistory(ShieldedV2.TransactionHistory.makeSimulatorTransactionHistoryService)
-          .withKeysDefaults()
-          .withStartAuxDefaults()
-          .withCoinSelectionDefaults()
-          .withMigration(() => ShieldedV2.Migration.makeCrossLedgerMigration()),
-        configuration: {
-          networkId: NETWORK_ID,
-          simulator: v9Chain,
-          txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
-          indexerClientConnection: UNUSED_INDEXER,
-        },
-      },
-    );
-
-    const DustWallet = CustomForkingDustWallet(
-      forkingConfiguration,
-      {
-        builder: new DustV1.V1Builder()
-          .withDefaultTransactionType()
-          .withSync(DustV1.SyncService.makeSimulatorSyncService, DustV1.SyncService.makeSimulatorSyncCapability)
-          .withSerializationDefaults()
-          .withTransactingDefaults()
-          .withCoinsAndBalancesDefaults()
-          .withTransactionHistory(DustV1.TransactionHistory.makeSimulatorTransactionHistoryService)
-          .withKeysDefaults()
-          .withStartAuxDefaults()
-          .withCoinSelectionDefaults(),
-        configuration: {
-          networkId: NETWORK_ID,
-          costParameters: { feeBlocksMargin: 0 },
-          dustParameters: v8DustParameters,
-          simulator: v8Chain,
-          txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
-          indexerClientConnection: UNUSED_INDEXER,
-        },
-      },
-      {
-        builder: new DustV2.V2Builder()
-          .withDefaultTransactionType()
-          .withSync(DustV2.SyncService.makeSimulatorSyncService, DustV2.SyncService.makeSimulatorSyncCapability)
-          .withSerializationDefaults()
-          .withTransactingDefaults()
-          .withCoinsAndBalancesDefaults()
-          .withTransactionHistory(DustV2.TransactionHistory.makeSimulatorTransactionHistoryService)
-          .withKeysDefaults()
-          .withStartAuxDefaults()
-          .withCoinSelectionDefaults()
-          .withMigration(() => DustV2.Migration.makeCrossLedgerMigration({ dustParameters: v9DustParameters })),
-        configuration: {
-          networkId: NETWORK_ID,
-          costParameters: { feeBlocksMargin: 0 },
-          dustParameters: v9DustParameters,
-          simulator: v9Chain,
-          txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
-          indexerClientConnection: UNUSED_INDEXER,
-        },
-      },
-    );
-
-    const UnshieldedWallet = CustomForkingUnshieldedWallet(
-      forkingConfiguration,
-      {
-        builder: new UnshieldedV1.V1Builder()
-          .withSync(UnshieldedV1.Sync.makeSimulatorSyncService, UnshieldedV1.Sync.makeSimulatorSyncCapability)
-          .withSerializationDefaults()
-          .withTransactingDefaults()
-          .withSigningDefaults()
-          .withCoinsAndBalancesDefaults()
-          .withKeysDefaults()
-          .withCoinSelectionDefaults()
-          .withTransactionHistoryDefaults()
-          .withMigration(() => UnshieldedV1.Migration.makeEmptyWalletMigration({ networkId: NETWORK_ID })),
-        configuration: {
-          networkId: NETWORK_ID,
-          simulator: v8Chain,
-          txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
-        },
-      },
-      {
-        builder: new UnshieldedV2.V2Builder()
-          .withSync(UnshieldedV2.Sync.makeSimulatorSyncService, UnshieldedV2.Sync.makeSimulatorSyncCapability)
-          .withSerializationDefaults()
-          .withTransactingDefaults()
-          .withSigningDefaults()
-          .withCoinsAndBalancesDefaults()
-          .withKeysDefaults()
-          .withCoinSelectionDefaults()
-          .withTransactionHistoryDefaults()
-          .withMigration(() => UnshieldedV2.Migration.makeCrossLedgerMigration()),
-        configuration: {
-          networkId: NETWORK_ID,
-          simulator: v9Chain,
-          txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
-        },
-      },
-    );
-
-    // Each snapshot is written by a wallet of the same composition, on the V1 variant a wallet with no history below
-    // the boundary is on; restoring it is what leaves the wallet keyless.
-    const shieldedSnapshot = yield* Effect.promise(async () => {
-      const writer = await ShieldedWallet.startWithSeed(seeds.shielded);
-      const snapshot = await writer.serializeState();
-      await writer.stop();
-      return snapshot;
-    });
-    const dustSnapshot = yield* Effect.promise(async () => {
-      const writer = await DustWallet.startWithSeed(seeds.dust, v9DustParameters);
-      const snapshot = await writer.serializeState();
-      await writer.stop();
-      return snapshot;
-    });
-    const shielded = ShieldedWallet.restore(shieldedSnapshot);
-    const dust = DustWallet.restore(dustSnapshot);
-
-    const keystore = createKeystore({ kind: 'schnorr', secret: seeds.unshielded }, NETWORK_ID);
-    const unshielded = yield* Effect.promise(() =>
-      UnshieldedWallet.startWithPublicKey(PublicKey.fromKeyStore(keystore)),
-    );
-
-    return yield* Effect.acquireRelease(
-      Effect.promise(() =>
-        WalletFacade.init({
-          configuration: {
-            networkId: NETWORK_ID,
-            forks: { v9: forkVersion },
-            // Unused: every wallet here syncs from a simulator, and nothing is proved or submitted.
-            relayURL: new URL('http://unused:0'),
-            indexerClientConnection: UNUSED_INDEXER,
-            provingServerUrl: new URL('http://unused:0'),
-            costParameters: { feeBlocksMargin: 0 },
-            txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
-          },
-          shielded: () => shielded,
-          unshielded: () => unshielded,
-          dust: () => dust,
-          provingService: () => createV8MockProvingService(),
-          transactionLifecycleService: () => lifecycle,
-        }),
-      ),
-      (facade) => Effect.promise(() => facade.stop()),
-    );
-  });
+/** The version the ledger-v8 chain here stays at. */
+const chainVersion = ProtocolVersion.MinSupportedVersion;
 
 /** A lifecycle service that records each time it is started, so a test can tell a first start from a second. */
 class StartRecordingLifecycle extends DrivenLifecycle {
@@ -258,41 +68,25 @@ class StartRecordingLifecycle extends DrivenLifecycle {
   }
 }
 
-/** What a facade call rejected with, exactly as a caller catches it, or `undefined` if it resolved. */
-const rejectionOf = (call: Promise<unknown>): Effect.Effect<unknown> =>
-  Effect.promise(() =>
-    call.then(
-      () => undefined,
-      (rejection: unknown) => rejection,
-    ),
-  );
-
 /** The protocol version the facade reads off its dust wallet before anything has been started. */
 const dustVersionOf = (facade: WalletFacade) =>
   Effect.promise(() => rx.firstValueFrom(facade.state())).pipe(Effect.map((state) => state.protocolVersion.dust));
-
-/** Starts the facade from `material`, and waits until all three wallets have caught up with the ledger-v8 chain. */
-const startAndSync = (facade: WalletFacade, material: FacadeStartMaterial) =>
-  Effect.gen(function* () {
-    yield* Effect.promise(() => facade.start(material));
-    return yield* Effect.promise(() => rx.firstValueFrom(facade.state().pipe(rx.filter((state) => state.isSynced))));
-  });
 
 describe('A facade started over wallets restored below forks.v9', () => {
   const seeds = WalletSeeds.fromMasterSeed(MASTER_SEED);
 
   it('resumes them from seeds, which derive the ledger-v8 keys their V1 variants run on', () =>
     Effect.gen(function* () {
-      const facade = yield* facadeOverRestoredWallets(seeds);
+      const facade = yield* facadeOverRestoredWallets({ seeds, chainVersion });
 
       const synced = yield* startAndSync(facade, seeds);
 
       expect(synced.activeProtocolVersion).toBeLessThan(forkVersion);
     }).pipe(Effect.scoped, Effect.runPromise));
 
-  it('resumes them from both ledger versions’ key objects, using the ledger-v8 side for the V1 variants', () =>
+  it('resumes them from every ledger version’s key objects, using the ledger-v8 side for the V1 variants', () =>
     Effect.gen(function* () {
-      const facade = yield* facadeOverRestoredWallets(seeds);
+      const facade = yield* facadeOverRestoredWallets({ seeds, chainVersion });
 
       const synced = yield* startAndSync(facade, {
         v8: {
@@ -302,6 +96,10 @@ describe('A facade started over wallets restored below forks.v9', () => {
         v9: {
           shielded: ledgerV9.ZswapSecretKeys.fromSeed(seeds.shielded),
           dust: ledgerV9.DustSecretKey.fromSeed(seeds.dust),
+        },
+        v10: {
+          shielded: ledgerV10.ZswapSecretKeys.fromSeed(seeds.shielded),
+          dust: ledgerV10.DustSecretKey.fromSeed(seeds.dust),
         },
       });
 
@@ -315,7 +113,7 @@ describe('A facade asked to synchronize by hand over wallets restored below fork
   it('refuses manualSync in start(), before starting anything', () =>
     Effect.gen(function* () {
       const lifecycle = new StartRecordingLifecycle();
-      const facade = yield* facadeOverRestoredWallets(seeds, lifecycle);
+      const facade = yield* facadeOverRestoredWallets({ seeds, chainVersion, lifecycle });
       const dustVersion = yield* dustVersionOf(facade);
       expect(dustVersion).toBeLessThan(forkVersion);
 
@@ -329,7 +127,7 @@ describe('A facade asked to synchronize by hand over wallets restored below fork
   it('resumes them in the background when started again without it, each service started once', () =>
     Effect.gen(function* () {
       const lifecycle = new StartRecordingLifecycle();
-      const facade = yield* facadeOverRestoredWallets(seeds, lifecycle);
+      const facade = yield* facadeOverRestoredWallets({ seeds, chainVersion, lifecycle });
       yield* rejectionOf(facade.start(seeds, { manualSync: true }));
 
       const synced = yield* startAndSync(facade, seeds);
@@ -340,7 +138,7 @@ describe('A facade asked to synchronize by hand over wallets restored below fork
 
   it('refuses doSync with the error itself, not a wrapper around it', () =>
     Effect.gen(function* () {
-      const facade = yield* facadeOverRestoredWallets(seeds);
+      const facade = yield* facadeOverRestoredWallets({ seeds, chainVersion });
       const dustVersion = yield* dustVersionOf(facade);
 
       const rejection = yield* rejectionOf(facade.doSync(seeds));

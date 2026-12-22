@@ -261,10 +261,10 @@ describe('an unshielded wallet that asks the chain where it is starting', () => 
       expect(yield* wallet.migration).toStrictEqual(Option.none());
     }).pipe(Effect.scoped, Effect.runPromise));
 
-  it('asks nothing for an identity only ledger-v9 can hold', async () =>
+  it('starts an identity ledger-v8 cannot hold on the V2 variant, even when the chain answers below the boundary', async () =>
     Effect.gen(function* () {
       // A chain below the boundary, and an answer saying so, and the wallet still starts on V2: an ecdsa identity
-      // has no ledger-v8 shape, so there is no decision for the chain to inform. The probe resolves where a wallet may
+      // has no ledger-v8 shape, so the V1 variant is not a place it can start. The probe resolves where a wallet may
       // start, never where it can.
       const ecdsa = ecdsaIdentity(networkId);
 

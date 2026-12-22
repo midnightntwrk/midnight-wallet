@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { HDWallet, Roles, type WalletSeeds } from '@midnightntwrk/wallet-sdk-hd';
@@ -48,9 +49,12 @@ import {
 import { type NetworkId } from '@midnightntwrk/wallet-sdk-abstractions';
 import * as Submission from '@midnightntwrk/wallet-sdk-capabilities/submission';
 import {
+  makeV10SimulatorProvingServiceEffect,
   makeV9SimulatorProvingServiceEffect,
   type AnyVersionUnboundTransaction,
   type AnyVersionUnprovenTransaction,
+  type V10UnboundTransaction,
+  type V10UnprovenTransaction,
   type V8UnboundTransaction,
   type V8UnprovenTransaction,
   type V9UnboundTransaction,
@@ -149,7 +153,7 @@ export type SimulatorConfig = {
   txHistoryStorage?: TransactionHistoryStorage.TransactionHistoryStorage<WalletEntry>;
 };
 
-/** A prover for the facade, which may hand it either ledger version's transactions. */
+/** A prover for the facade, which may hand it any ledger version's transactions. */
 export type AnyVersionProvingService = VersionedProvingService<
   AnyVersionUnboundTransaction,
   AnyVersionUnprovenTransaction
@@ -161,16 +165,19 @@ export const isV8Transaction = (transaction: AnyVersionUnprovenTransaction): tra
 export const isV9Transaction = (transaction: AnyVersionUnprovenTransaction): transaction is V9UnprovenTransaction =>
   transaction instanceof ledgerV9.Transaction;
 
+export const isV10Transaction = (transaction: AnyVersionUnprovenTransaction): transaction is V10UnprovenTransaction =>
+  transaction instanceof ledgerV10.Transaction;
+
 /**
- * Types a test prover over one ledger version as a prover for the facade, which may hand it either ledger version's
+ * Types a test prover over one ledger version as a prover for the facade, which may hand it any ledger version's
  * transactions.
  *
  * @remarks
- *   The other ledger version's transactions are rejected rather than handed to a ledger that cannot read them, so a suite
+ *   Another ledger version's transactions are rejected rather than handed to a ledger that cannot read them, so a suite
  *   that routes a transaction to the wrong prover fails at the prover.
  */
 export const provingOnly = <TUnproven extends AnyVersionUnprovenTransaction>(
-  ledgerVersion: 'ledger-v8' | 'ledger-v9',
+  ledgerVersion: 'ledger-v8' | 'ledger-v9' | 'ledger-v10',
   isOwn: (transaction: AnyVersionUnprovenTransaction) => transaction is TUnproven,
   prove: (transaction: TUnproven) => Promise<AnyVersionUnboundTransaction>,
 ): AnyVersionProvingService => ({
@@ -188,6 +195,17 @@ export const createSimulatorProvingService = (): AnyVersionProvingService => {
     // Type cast required because: the simulator's proof-erased transaction is not `Proof`-typed, and it only has to
     // travel back through the facade to the simulator, which accepts it.
     return erased as unknown as V9UnboundTransaction;
+  });
+};
+
+/** The simulator's ledger-v10 prover, behind a promise: it erases proofs rather than proving. */
+export const createV10SimulatorProvingService = (): AnyVersionProvingService => {
+  const effectService = makeV10SimulatorProvingServiceEffect();
+  return provingOnly('ledger-v10', isV10Transaction, async (tx) => {
+    const erased = await effectService.prove(tx).pipe(Effect.runPromise);
+    // Type cast required because: the simulator's proof-erased transaction is not `Proof`-typed, and it only has to
+    // travel back through the facade to the simulator, which accepts it.
+    return erased as unknown as V10UnboundTransaction;
   });
 };
 
@@ -365,7 +383,7 @@ export const makeSimulatorFacade = (
           ...config,
           // A simulator that runs only ledger-v9 has never had two epochs, whatever protocol version
           // its blocks report — so the boundary is at the bottom and everything it produces is on ledger-v9.
-          forks: { v9: ProtocolVersion.MinSupportedVersion },
+          forks: { v9: ProtocolVersion.MinSupportedVersion, v10: ProtocolVersion.V10NativeForkVersion },
           // Dummy values - not used in simulation mode
           indexerClientConnection: { indexerHttpUrl: 'http://unused' },
           relayURL: new URL('ws://unused'),

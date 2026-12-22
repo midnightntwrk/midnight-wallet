@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { type Effect, type Schedule, Context } from 'effect';
+import type * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import type * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import type * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { type ClientError, type ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
@@ -83,9 +84,19 @@ export declare namespace ProverClient {
      * @remarks
      *   A preimage is produced by the ledger version that built the transaction, and has to be framed and read back by
      *   that same version — so a client serving a ledger-v8 transaction is asked for this provider rather than the
-     *   other. An in-process prover frames nothing: it works on bytes, and offers the same provider for both. What it
-     *   proves for is decided by the key material it was created with, which is per ledger version.
+     *   other. An in-process prover frames nothing: it works on bytes, and offers the same provider for every ledger
+     *   version. What it proves for is decided by the key material it was created with, which is per ledger version.
      */
     asV8ProvingProvider(): ledgerV8.ProvingProvider;
+
+    /**
+     * A proving provider that frames its requests with ledger-v10.
+     *
+     * @remarks
+     *   A ledger-v10 preimage carries a header of its own, which ledger-v9 refuses to frame, so a client serving a
+     *   ledger-v10 transaction is asked for this provider. An in-process prover offers the same provider as for the
+     *   other ledger versions; what it proves for is decided by the key material it was created with.
+     */
+    asV10ProvingProvider(): ledgerV10.ProvingProvider;
   }
 }

@@ -128,7 +128,7 @@ describe('a transaction proved while the wallets move', () => {
   beforeEach(async () => {
     configuration = {
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: { v9: forkVersion },
+      forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
       relayURL: new URL('http://localhost:9944'),
       indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
       provingServerUrl: new URL('http://localhost:6300'),
@@ -238,9 +238,10 @@ describe('a transaction proved while the wallets move', () => {
       '@midnightntwrk/wallet-sdk-abstractions/WalletTransaction/ProtocolVersionMismatchError',
     );
     expect((failure as ProtocolVersionMismatchError).authoredFor).toBe(v8Version);
+    // The ledger-v9 epoch the wallets are now in, which ends where ledger-v10 begins.
     expect((failure as ProtocolVersionMismatchError).accepted).toStrictEqual([
       forkVersion,
-      ProtocolVersion.MaxSupportedVersion,
+      ProtocolVersion.V10NativeForkVersion,
     ]);
   });
 

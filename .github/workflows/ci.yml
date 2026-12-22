@@ -129,15 +129,16 @@ jobs:
             packages/*/dist/**
             packages/*/tsconfig.*.tsbuildinfo
 
-  # The only Rust in this repository. `packages/state-translation/wasm` wraps the ledger's v8-to-v9 translation crate.
-  # Built here rather than committing the 1.7 MB binary, so it cannot go stale against the crate — and verified here, so
+  # The only Rust in this repository. `packages/state-translation/wasm` wraps the ledger's two translation crates.
+  # Built here rather than committing the 3 MB binary, so it cannot go stale against the crate — and verified here, so
   # a broken artifact fails in one obvious place instead of across the integration matrix.
   build-wasm:
     name: Build WASM Translation
     needs: [test-scope, build]
     if: needs.test-scope.outputs.run-tests == 'true'
     runs-on: ubuntu-latest
-    # A cold build compiles both ledgers with LTO; ~6 min observed, and the cargo cache takes most runs well under it.
+    # A cold build compiles all three ledgers with LTO; ~6 min observed with two, and the cargo cache takes most runs
+    # well under it.
     timeout-minutes: 30
     env:
       # Ubuntu's clang can target wasm32 (Apple's cannot). The stack protector pulls in OS code that does not exist on
@@ -171,7 +172,7 @@ jobs:
           path: packages
 
       # Keyed on Cargo.lock: the dependency set is what decides how much has to be recompiled, and it only moves when
-      # the translation crate or the patched storage version does.
+      # a translation crate or a patched storage version does.
       - name: Cache cargo registry and build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

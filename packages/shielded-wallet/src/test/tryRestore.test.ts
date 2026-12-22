@@ -38,7 +38,7 @@ const configuration: DefaultShieldedConfiguration = {
   networkId: NetworkId.NetworkId.Undeployed,
   indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
   txHistoryStorage: new InMemoryTransactionHistoryStorage(TransactionHistory.ShieldedTransactionHistoryEntrySchema),
-  forks: ProtocolVersion.V9NativeForkSchedule,
+  forks: ProtocolVersion.NativeForkSchedule,
 };
 
 /** A snapshot declaring a protocol version far beyond anything this build registers a variant for. */

@@ -12,12 +12,12 @@
 // limitations under the License.
 
 /**
- * Where the boundary between the two variants lies is configured as `forks.v9`, not as a single fork version.
+ * Where each variant begins is configured as `forks`, not as a single fork version.
  *
  * @remarks
- *   A map keyed by ledger version, so the next hard fork adds a key rather than changing the configuration's shape. What
- *   is pinned here is the one thing the map decides today: below `forks.v9` the ledger-v8 variant owns the chain, from
- *   it the ledger-v9 variant does.
+ *   A map keyed by ledger version, so a hard fork adds a key rather than changing the configuration's shape. What is
+ *   pinned here is what the map decides: below `forks.v9` the ledger-v8 variant owns the chain, from it until
+ *   `forks.v10` the ledger-v9 variant does, and from `forks.v10` the ledger-v10 variant.
  */
 import { InMemoryTransactionHistoryStorage, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Variant } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
@@ -27,6 +27,7 @@ import { type DefaultShieldedConfiguration } from '../ShieldedWalletAPI.js';
 import { ShieldedWallet } from '../ShieldedWallet.js';
 import { V1Tag } from '../v1/index.js';
 import { TransactionHistory, V2Tag } from '../v2/index.js';
+import { V3Tag } from '../v3/index.js';
 
 const v9 = ProtocolVersion.ProtocolVersion(7n);
 
@@ -34,7 +35,7 @@ const configuration: DefaultShieldedConfiguration = {
   networkId: NetworkId.NetworkId.Undeployed,
   indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
   txHistoryStorage: new InMemoryTransactionHistoryStorage(TransactionHistory.ShieldedTransactionHistoryEntrySchema),
-  forks: { v9 },
+  forks: { v9, v10: ProtocolVersion.V10NativeForkVersion },
 };
 
 describe('ShieldedWallet forks', () => {
@@ -47,5 +48,17 @@ describe('ShieldedWallet forks', () => {
     expect(tagAt(6n)).toBe(V1Tag);
     expect(tagAt(7n)).toBe(V2Tag);
     expect(tagAt(2_000_000n)).toBe(V2Tag);
+  });
+
+  it('hands the chain to the ledger-v10 variant from forks.v10, leaving the stretch before it to ledger-v9', () => {
+    const Wallet = ShieldedWallet({ ...configuration, forks: { v9, v10: ProtocolVersion.ProtocolVersion(11n) } });
+    const tagAt = (version: bigint) =>
+      Variant.getVersionedVariantTag(Option.getOrThrow(Wallet.variantFor(ProtocolVersion.ProtocolVersion(version))));
+
+    expect(tagAt(6n)).toBe(V1Tag);
+    expect(tagAt(7n)).toBe(V2Tag);
+    expect(tagAt(10n)).toBe(V2Tag);
+    expect(tagAt(11n)).toBe(V3Tag);
+    expect(tagAt(3_000_000n)).toBe(V3Tag);
   });
 });

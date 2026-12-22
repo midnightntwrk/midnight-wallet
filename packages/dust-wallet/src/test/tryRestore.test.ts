@@ -30,13 +30,14 @@ import { UnsupportedSnapshotVersionError } from '../Restore.js';
 import { V1Builder } from '../v1/index.js';
 import { CoreWallet, Serialization, SyncService, TransactionHistory, V2Builder } from '../v2/index.js';
 import { ProgressUpdate } from '../v2/SyncSchema.js';
+import { Migration as V3Migration, SyncService as V3SyncService, V3Builder } from '../v3/index.js';
 
 const configuration: DefaultDustConfiguration = {
   networkId: NetworkId.NetworkId.Undeployed,
   indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
   txHistoryStorage: new InMemoryTransactionHistoryStorage(TransactionHistory.DustTransactionHistoryEntrySchema),
   costParameters: { feeBlocksMargin: 0 },
-  forks: { v9: ProtocolVersion.ProtocolVersion(2_000_000n) },
+  forks: { v9: ProtocolVersion.ProtocolVersion(2_000_000n), v10: ProtocolVersion.V10NativeForkVersion },
 };
 
 /** A snapshot declaring a protocol version far beyond anything this build registers a variant for. */
@@ -143,13 +144,12 @@ describe('a Dust wallet restored from a snapshot whose position another synchron
   const eventsSnapshot = (): string =>
     serialization.serialize(CoreWallet.updateProgress(pastTheFork(), { appliedIndex: 3_326n }));
 
-  /** The shipped two-variant wallet with its V2 variant synchronizing by projections, as `dust-fast-sync.ts` builds it. */
+  /** The shipped wallet with its V2 and V3 variants synchronizing by projections, as `dust-fast-sync.ts` builds it. */
   const ProjectionsDustWallet = () => {
-    const { v1, v2, migration } = dustVariantConfigurations(configuration);
-    return CustomForkingDustWallet(
-      configuration,
-      { builder: new V1Builder().withDefaults(), configuration: v1 },
-      {
+    const { v1, v2, v3, migration } = dustVariantConfigurations(configuration);
+    return CustomForkingDustWallet(configuration, {
+      v1: { builder: new V1Builder().withDefaults(), configuration: v1 },
+      v2: {
         builder: new V2Builder()
           .withDefaults()
           .withSync(SyncService.makeEventLessSyncService, SyncService.makeEventLessSyncCapability)
@@ -157,7 +157,15 @@ describe('a Dust wallet restored from a snapshot whose position another synchron
           .withMigration(migration),
         configuration: v2,
       },
-    );
+      v3: {
+        builder: new V3Builder()
+          .withDefaults()
+          .withSync(V3SyncService.makeEventLessSyncService, V3SyncService.makeEventLessSyncCapability)
+          .withStartAuxDefaults()
+          .withMigration(() => V3Migration.makeCrossLedgerMigration()),
+        configuration: v3,
+      },
+    });
   };
 
   /** Stops a wallet the restore produced, so a test that expected a refusal leaves nothing running when it fails. */

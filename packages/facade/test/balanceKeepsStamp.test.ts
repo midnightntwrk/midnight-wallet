@@ -21,12 +21,12 @@
  *   — and finalizes it at the stamp it carries. Adding to the bytes does not make the wallet their author, so the stamp
  *   that went in is the one that comes out, through balancing and through finalizing.
  *
- *   Both sides of the boundary are covered, because finalizing depends on which one a stamp is on: an unbound base
- *   transaction is bound as that ledger version's transaction, and an unproven one is proved as one. The facade is the
- *   shipped forking composition over a simulated chain on the side under test, so balancing runs through the V1 variant
- *   below the boundary and the V2 variant from it. Each side is given a prover for its own ledger version only, which
- *   answers whatever version it is asked at; which prover a version is routed to is `versionedProving.test.ts`'s
- *   subject, not this file's.
+ *   Every epoch is covered, because finalizing depends on which one a stamp is in: an unbound base transaction is bound
+ *   as that ledger version's transaction, and an unproven one is proved as one. The facade is the shipped forking
+ *   composition over a simulated chain in the epoch under test, so balancing runs through the V1 variant below
+ *   `forks.v9`, the V2 variant from it and the V3 variant from `forks.v10`. Each epoch is given a prover for its own
+ *   ledger version only, which answers whatever version it is asked at; which prover a version is routed to is
+ *   `versionedProving.test.ts`'s subject, not this file's.
  *
  *   The handed stamp is deliberately neither the floor of its epoch nor the version the facade is acting at, since a
  *   stamp equal to either would let a re-stamp at the floor, or a re-seal at the acting version, pass for the stamp
@@ -38,6 +38,7 @@
  *   that is a separate decision and is deliberately not pinned here.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
@@ -52,9 +53,11 @@ import { describe, expect, it } from 'vitest';
 import { type BalancingRecipe, type WalletFacade } from '../src/index.js';
 import {
   createSimulatorProvingService,
+  createV10SimulatorProvingService,
   createV8MockProvingService,
   forkingFacadeAt,
   forkingFacadeSchedule,
+  v10UnboundOf,
   v8UnboundOf,
   v9UnboundOf,
 } from './utils/index.js';
@@ -105,7 +108,25 @@ const v9ShortOfNight = (): ledgerV9.UnprovenTransaction => {
   return ledgerV9.Transaction.fromParts(NETWORK_ID, undefined, undefined, intent);
 };
 
-/** What a transaction is handed over as: bytes of whichever ledger version the side runs. */
+/** The ledger-v10 twin of {@link v8ShortOfNight}. */
+const v10ShortOfNight = (): ledgerV10.UnprovenTransaction => {
+  const intent = ledgerV10.Intent.new(ttl());
+  // Mutated in place because the ledger's intents are built that way; this is test setup, not wallet code.
+  intent.guaranteedUnshieldedOffer = ledgerV10.UnshieldedOffer.new(
+    [],
+    [
+      {
+        value: payout,
+        owner: ledgerV10.addressFromKey(ledgerV10.signatureVerifyingKey(ledgerV10.sampleSigningKey())),
+        type: ledgerV10.nativeToken().raw,
+      },
+    ],
+    [],
+  );
+  return ledgerV10.Transaction.fromParts(NETWORK_ID, undefined, undefined, intent);
+};
+
+/** What a transaction is handed over as: bytes of whichever ledger version the epoch runs. */
 type Handed = Readonly<{ serialize: () => Uint8Array }>;
 
 const sides = [
@@ -125,6 +146,14 @@ const sides = [
     unproven: (): Handed => v9ShortOfNight(),
     unbound: (): Promise<Handed> => v9UnboundOf(v9ShortOfNight()),
   },
+  {
+    side: 'from forks.v10 (V3 variant, ledger-v10)',
+    handedAt: ProtocolVersion.ProtocolVersion(forkingFacadeSchedule.v10 + 1_000n),
+    chainVersion: ProtocolVersion.ProtocolVersion(forkingFacadeSchedule.v10 + 2_000n),
+    provingService: createV10SimulatorProvingService,
+    unproven: (): Handed => v10ShortOfNight(),
+    unbound: (): Promise<Handed> => v10UnboundOf(v10ShortOfNight()),
+  },
 ] as const;
 
 type Side = (typeof sides)[number];
@@ -136,11 +165,11 @@ type Side = (typeof sides)[number];
  * facade accepts it, but not at the chain's version.
  */
 const facadeOn = (side: Side): Effect.Effect<WalletFacade, never, Scope.Scope> => {
-  const [floor] = ProtocolVersion.epochOf(side.handedAt, forkingFacadeSchedule.v9);
+  const [floor] = ProtocolVersion.epochIn(side.handedAt, forkingFacadeSchedule);
   expect(side.handedAt).toBeGreaterThan(floor);
   expect(side.handedAt).toBeLessThan(side.chainVersion);
-  expect(ProtocolVersion.epochOf(side.chainVersion, forkingFacadeSchedule.v9)).toEqual(
-    ProtocolVersion.epochOf(side.handedAt, forkingFacadeSchedule.v9),
+  expect(ProtocolVersion.epochIn(side.chainVersion, forkingFacadeSchedule)).toEqual(
+    ProtocolVersion.epochIn(side.handedAt, forkingFacadeSchedule),
   );
   return forkingFacadeAt({
     seed: SEED,

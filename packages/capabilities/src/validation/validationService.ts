@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import type * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import type * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import type * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -18,16 +19,16 @@ import { Data, Effect, type Either, Option, pipe } from 'effect';
 import { runPromiseThrowingFailure } from './promiseBoundary.js';
 
 /**
- * Ledger parameters as either ledger version reads them: what a block-data fetch spanning a protocol boundary yields.
+ * Ledger parameters as any ledger version reads them: what a block-data fetch spanning protocol boundaries yields.
  *
  * @remarks
- *   The two ledger versions' `LedgerParameters` are structurally identical, so this union carries no information the
- *   compiler can act on — it names, at the one place a block's parameters cross into validation, that which ledger
- *   version produced them is a run-time fact settled by the block's reported protocol version. Each ledger's
- *   `LedgerState` still insists on its own class, so each ledger version's validator looks at the object it is handed
- *   and refuses the other's with a {@link LedgerParametersMismatchError}.
+ *   The ledger versions' `LedgerParameters` are structurally identical, so this union carries no information the compiler
+ *   can act on — it names, at the one place a block's parameters cross into validation, that which ledger version
+ *   produced them is a run-time fact settled by the block's reported protocol version. Each ledger's `LedgerState`
+ *   still insists on its own class, so each ledger version's validator looks at the object it is handed and refuses
+ *   another's with a {@link LedgerParametersMismatchError}.
  */
-export type AnyLedgerParameters = ledgerV8.LedgerParameters | ledgerV9.LedgerParameters;
+export type AnyLedgerParameters = ledgerV8.LedgerParameters | ledgerV9.LedgerParameters | ledgerV10.LedgerParameters;
 
 /**
  * Snapshot of chain state required for transaction validation. Structurally identical to the dust-wallet's `BlockData`
@@ -35,8 +36,8 @@ export type AnyLedgerParameters = ledgerV8.LedgerParameters | ledgerV9.LedgerPar
  * interchangeably via structural typing.
  *
  * @typeParam TParameters The `LedgerParameters` type of the ledger version the parameters were decoded at. It has no
- *   default: the two ledger versions' parameters are indistinguishable to the compiler, so a default would label either
- *   ledger version's as ledger-v9's without a word of complaint.
+ *   default: the ledger versions' parameters are indistinguishable to the compiler, so a default would label any ledger
+ *   version's as ledger-v9's without a word of complaint.
  */
 export interface BlockData<TParameters> {
   hash: string;
@@ -85,11 +86,11 @@ export class ValidationFetchError extends Data.TaggedError(
  * given, or, with none given, the chain's latest block it fetched.
  *
  * @remarks
- *   Both ledger versions declare `LedgerParameters` identically, so nothing in the types keeps one version's out of the
- *   other's validator, and each validator looks for itself. A transaction checked against the other ledger version's
- *   parameters is not malformed, which is why this is not a {@link WellFormedError}: the block data is from the other
- *   side of `forks.v9`. Without `blockData` that is every transaction authored on the side the chain's latest block is
- *   not on, and the message then says the block was fetched.
+ *   Every ledger version declares `LedgerParameters` identically, so nothing in the types keeps one version's out of
+ *   another's validator, and each validator looks for itself. A transaction checked against another ledger version's
+ *   parameters is not malformed, which is why this is not a {@link WellFormedError}: the block data is from another
+ *   epoch of the fork schedule. Without `blockData` that is every transaction authored in an epoch the chain's latest
+ *   block is not in, and the message then says the block was fetched.
  */
 export class LedgerParametersMismatchError extends Data.TaggedError(
   '@midnightntwrk/wallet-sdk-capabilities/validation/validationService/LedgerParametersMismatchError',

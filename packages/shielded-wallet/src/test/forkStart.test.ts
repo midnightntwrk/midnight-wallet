@@ -58,7 +58,14 @@ import { describe, expect, it } from 'vitest';
 import { V1Tag } from '../v1/index.js';
 import { V2Tag } from '../v2/index.js';
 import { type ForkWallet, type ForkedState, makeForkWallet } from './forkHarness.js';
-import { type MintedCoin, makePayingV9Chain, mintable, v8Payment, translationStub } from './translationStub.js';
+import {
+  type MintedCoin,
+  makePayingV9Chain,
+  mintable,
+  v8Payment,
+  crossingV9Only,
+  translationStub,
+} from './translationStub.js';
 import { awaitingCoinHashes, carried, coinValues, totalValue } from './forkWalletAssertions.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
@@ -328,17 +335,19 @@ describe('a fresh shielded wallet on a chain that forked after paying it', () =>
     Effect.gen(function* () {
       const fork = yield* ForkSimulator.init({
         networkId,
-        forkBlock,
-        forkVersion,
         v8Version: v8Version,
         v8BlockProducer: V8.immediateBlockProducer(undefined, V8.genesisStrictness),
         v9BlockProducer: V9.immediateBlockProducer(undefined, V9.genesisStrictness),
-        translator: translationStub({ networkId, coins }),
+        forks: crossingV9Only({
+          block: forkBlock,
+          version: forkVersion,
+          translator: translationStub({ networkId, coins }),
+        }),
       });
       yield* Effect.forEach(coins, (coin) => fork.v8.submitTransaction(v8Payment(networkId, coin)), {
         discard: true,
       });
-      const v9 = yield* fork.advanceToFork();
+      const v9 = yield* fork.advanceToFork('v9');
       return { v8: fork.v8, v9 };
     });
 
@@ -646,12 +655,14 @@ describe('a shielded wallet built from both ledger versions’ keys rather than 
       const coins = chainCoins();
       const fork = yield* ForkSimulator.init({
         networkId,
-        forkBlock,
-        forkVersion,
         v8Version: v8Version,
         v8BlockProducer: V8.immediateBlockProducer(undefined, V8.genesisStrictness),
         v9BlockProducer: V9.immediateBlockProducer(undefined, V9.genesisStrictness),
-        translator: translationStub({ networkId, coins }),
+        forks: crossingV9Only({
+          block: forkBlock,
+          version: forkVersion,
+          translator: translationStub({ networkId, coins }),
+        }),
       });
 
       const wallet = yield* makeForkWallet({
@@ -675,7 +686,7 @@ describe('a shielded wallet built from both ledger versions’ keys rather than 
       expect(yield* wallet.activeTag).toBe(V1Tag);
       expect(coinValues(synced.state)).toEqual([...walletValues]);
 
-      const v9 = yield* fork.advanceToFork();
+      const v9 = yield* fork.advanceToFork('v9');
       const migration = yield* wallet.awaitMigration;
       expect(migration.to.coinCount).toBe(walletValues.length);
 

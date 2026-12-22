@@ -37,7 +37,7 @@ const variants = DustWallet({
   indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
   txHistoryStorage: new InMemoryTransactionHistoryStorage(TransactionHistory.DustTransactionHistoryEntrySchema),
   costParameters: { feeBlocksMargin: 0 },
-  forks: { v9 },
+  forks: { v9, v10: ProtocolVersion.V10NativeForkVersion },
 }).allVariantsRecord();
 
 const v1Core = V1CoreWallet.initEmpty(asV8DustParameters(rates), ledgerV8.DustSecretKey.fromSeed(seed), networkId);

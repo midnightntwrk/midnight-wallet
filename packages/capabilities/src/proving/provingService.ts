@@ -45,7 +45,8 @@ export type ProvingFailure = ProvingError | ProvingEpochMismatchError;
  *
  * @remarks
  *   `prove` is a property rather than a method so that the transaction is checked contravariantly: a backend over one
- *   ledger version is then no backend over both, which is what keeps a ledger-v8 transaction from reaching ledger-v9.
+ *   ledger version is then no backend over another, which is what keeps a ledger-v8 transaction from reaching
+ *   ledger-v9.
  * @typeParam TProven The proven transaction this backend produces.
  * @typeParam TUnproven The unproven transaction it accepts, and so the one ledger version it is written against. It has
  *   no default: a backend that left it out would be ledger-v9's without saying so. Choosing between backends for
@@ -173,17 +174,19 @@ export type ProvingBackend =
  *
  * @remarks
  *   Keyed the way {@link ProtocolVersion.ForkSchedule} is, so a configuration states each boundary once: `v8` proves below
- *   `forks.v9` and `v9` from it, and where one ends and the next begins is read off the schedule rather than restated
- *   here. The newest ledger version's backend is required, because it is what every new transaction is proved with; an
- *   older one may be left out on a chain whose history below the boundary the wallet will never author for, and a
- *   transaction stamped there then fails with {@link UnsupportedProvingVersionError}. The next hard fork adds a key
- *   (`v10`) rather than changing this shape.
+ *   `forks.v9`, `v9` from it up to `forks.v10`, and `v10` from `forks.v10`; where one ends and the next begins is read
+ *   off the schedule rather than restated here. The newest ledger version's backend is required, because it is what
+ *   every new transaction is proved with once the chain reaches it; an older one may be left out on a chain whose
+ *   history before its next boundary the wallet will never author for, and a transaction stamped there then fails with
+ *   {@link UnsupportedProvingVersionError}. Each hard fork adds a key rather than changing this shape.
  */
 export type ProvingBackends = Readonly<{
   /** Proves the transactions ledger-v8 authored, below `forks.v9`. */
   v8?: ProvingBackend;
-  /** Proves the transactions ledger-v9 authored, from `forks.v9`. */
-  v9: ProvingBackend;
+  /** Proves the transactions ledger-v9 authored, from `forks.v9` up to `forks.v10`. */
+  v9?: ProvingBackend;
+  /** Proves the transactions ledger-v10 authored, from `forks.v10`. */
+  v10: ProvingBackend;
 }>;
 
 /**
@@ -239,5 +242,6 @@ export const resolveProvingBackends = (
       ? Either.right({
           v8: { kind: 'server', url: configuration.provingServerUrl },
           v9: { kind: 'server', url: configuration.provingServerUrl },
+          v10: { kind: 'server', url: configuration.provingServerUrl },
         })
       : Either.left(noBackendNamed());

@@ -24,12 +24,12 @@
  *   behind a version-free API, so this subpath makes it explicit and importable from the one package the application
  *   already depends on. Seal the result with `WalletTransaction.adopt('Unproven', tx, version)` to hand it back.
  *
- *   **Which one to import is a property of the chain, not of this release.** Both are shipped, side by side, because both
- *   are real: a chain is on ledger-v8 until it forks, and mainnet is on ledger-v8 until then. An authoring path that
- *   only ever imports `./ledger/v9` type-checks perfectly and fails at run time, with a `ProtocolVersionMismatchError`,
- *   on every chain that has not yet crossed — the wallet refuses a transaction built for a version it is not acting at.
- *   An application that must work either side of the boundary reads the protocol version from the wallet's state and
- *   authors accordingly.
+ *   **Which one to import is a property of the chain, not of this release.** All three are shipped, side by side, because
+ *   all three are real: a chain is on ledger-v8 below `forks.v9`, on ledger-v9 from it, and on ledger-v10 from
+ *   `forks.v10`. An authoring path that only ever imports `./ledger/v9` type-checks perfectly and fails at run time,
+ *   with a `ProtocolVersionMismatchError`, on every chain not in the ledger-v9 epoch — the wallet refuses a transaction
+ *   built for a version it is not acting at. An application that must work across a protocol boundary reads the
+ *   protocol version from the wallet's state and authors accordingly.
  *
  *   Deliberately not part of the root barrel: this is WebAssembly, and an application that only carries transactions
  *   should not pay for a ledger it never names.

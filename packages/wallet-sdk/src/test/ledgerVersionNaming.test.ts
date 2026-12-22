@@ -12,8 +12,8 @@
 // limitations under the License.
 
 /**
- * The two sides of a protocol boundary are named by version, never by position; see "Naming the two sides of a fork" in
- * CLAUDE.md.
+ * The epochs of the fork schedule are named by version, never by position; see "Naming the epochs of the fork schedule"
+ * in CLAUDE.md.
  *
  * @remarks
  *   Ledger material is `V8`/`V9` and wallet variants are `V1`/`V2`, on the root barrel and on every subpath. What is
@@ -35,7 +35,9 @@ const positionalNamesOf = (names: readonly string[]): readonly string[] =>
 
 describe('what the public surface calls the two sides of a protocol boundary', () => {
   it('names the dust parameter conversions by the ledger version whose object they return', () => {
-    expect(Object.keys(sdk)).toEqual(expect.arrayContaining(['asV8DustParameters', 'asV9DustParameters']));
+    expect(Object.keys(sdk)).toEqual(
+      expect.arrayContaining(['asV8DustParameters', 'asV9DustParameters', 'asV10DustParameters']),
+    );
   });
 
   it("names the public key narrowing by the variant whose type it returns, since that is the v1 tree's own", () => {
@@ -126,3 +128,6 @@ type _V1Dust = sdk.V1DustVariant<unknown>;
 type _V2Dust = sdk.V2DustVariant<unknown>;
 type _V1Unshielded = sdk.V1UnshieldedVariant<unknown>;
 type _V2Unshielded = sdk.V2UnshieldedVariant<unknown>;
+type _V3Shielded = sdk.V3ShieldedVariant<unknown>;
+type _V3Dust = sdk.V3DustVariant<unknown>;
+type _V3Unshielded = sdk.V3UnshieldedVariant<unknown>;

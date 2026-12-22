@@ -633,8 +633,8 @@ describe('A lifecycle service the application restores from the store it kept', 
       const { facade, keys } = yield* fundedFacade({
         transactionLifecycleService: (configuration, { clock }) =>
           TransactionLifecycleServiceImpl.restore(
-            Lifecycle.serialize(Lifecycle.empty<LifecycleTx>(), lifecycleTransactionTraits(configuration.forks.v9)),
-            lifecycleTransactionTraits(configuration.forks.v9),
+            Lifecycle.serialize(Lifecycle.empty<LifecycleTx>(), lifecycleTransactionTraits(configuration.forks)),
+            lifecycleTransactionTraits(configuration.forks),
             configuration,
             clock,
           ),
@@ -711,11 +711,17 @@ describe('The lifecycle store the application saves through the facade', () => {
           })),
         }));
 
-      // Read back as an application restoring it would: with the facade's traits at the facade's own fork, which the
-      // simulator facade puts at the bottom of the range.
+      // Read back as an application restoring it would: with the facade's traits at the facade's own schedule, which
+      // for the simulator facade puts forks.v9 at the bottom of the range.
       expect(
         Either.map(
-          Lifecycle.deserialize(saved, lifecycleTransactionTraits(ProtocolVersion.MinSupportedVersion)),
+          Lifecycle.deserialize(
+            saved,
+            lifecycleTransactionTraits({
+              v9: ProtocolVersion.MinSupportedVersion,
+              v10: ProtocolVersion.V10NativeForkVersion,
+            }),
+          ),
           comparable,
         ),
       ).toStrictEqual(Either.right(comparable(held)));

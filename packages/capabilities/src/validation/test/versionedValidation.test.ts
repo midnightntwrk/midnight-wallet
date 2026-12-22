@@ -12,13 +12,14 @@
 // limitations under the License.
 
 /**
- * Which validator answers for a transaction, on an SDK that runs a ledger version either side of a protocol boundary.
+ * Which validator answers for a transaction, on an SDK that runs a ledger version in each epoch of a fork schedule.
  *
  * @remarks
- *   Observed through real ledgers rather than labels, because the fact under test is that the two cannot read each other:
- *   a ledger-v8 transaction handed to ledger-v9's `wellFormed` fails, and vice versa. A pass therefore proves the
- *   routing as surely as a failure does — nothing but the right validator can produce one.
+ *   Observed through real ledgers rather than labels, because the fact under test is that they cannot read each other: a
+ *   ledger-v8 transaction handed to ledger-v9's `wellFormed` fails, and so does a ledger-v9 one handed to ledger-v10's.
+ *   A pass therefore proves the routing as surely as a failure does — nothing but the right validator can produce one.
  */
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -37,6 +38,8 @@ const NETWORK_ID = NetworkId.NetworkId.Undeployed;
 const NOW = new Date(1_752_487_200_000);
 
 const FORK = ProtocolVersion.ProtocolVersion(2_000_000n);
+const V10_FORK = ProtocolVersion.ProtocolVersion(3_000_000n);
+const FORKS: ProtocolVersion.ForkSchedule = { v9: FORK, v10: V10_FORK };
 const V8_VERSION = ProtocolVersion.ProtocolVersion(1n);
 
 const NO_STRICTNESS = { enforceBalancing: false, verifySignatures: false, enforceLimits: false } as const;
@@ -52,20 +55,23 @@ const blockAt = (protocolVersion: bigint, hex: string) => ({
 
 const v8Hex = () => Buffer.from(ledgerV8.LedgerParameters.initialParameters().serialize()).toString('hex');
 const v9Hex = () => Buffer.from(ledgerV9.LedgerParameters.initialParameters().serialize()).toString('hex');
+const v10Hex = () => Buffer.from(ledgerV10.LedgerParameters.initialParameters().serialize()).toString('hex');
 
-/** Reads a block the way the SDK's own fetcher does: with the codecs split at the same fork version. */
+/** Reads a block the way the SDK's own fetcher does: with the codecs split at the same fork schedule. */
 const blockDataAt = (protocolVersion: bigint, hex: string): BlockData<AnyLedgerParameters> =>
-  Either.getOrThrow(blockDataFrom(defaultLedgerParametersCodecs(FORK), blockAt(protocolVersion, hex)));
+  Either.getOrThrow(blockDataFrom(defaultLedgerParametersCodecs(FORKS), blockAt(protocolVersion, hex)));
 
-const validator = (blockData: BlockData<AnyLedgerParameters>) =>
+const validatorOn = (forks: ProtocolVersion.ForkSchedule, blockData: BlockData<AnyLedgerParameters>) =>
   makeDefaultVersionedValidationServiceEffect(
     {
       fetchBlockData: () => Promise.resolve(blockData),
       networkId: NETWORK_ID,
       clock: { now: () => NOW },
     },
-    FORK,
+    forks,
   );
+
+const validator = (blockData: BlockData<AnyLedgerParameters>) => validatorOn(FORKS, blockData);
 
 const failureOf = async <A, E>(effect: Effect.Effect<A, E>): Promise<E> => {
   const exit = await Effect.runPromiseExit(effect);
@@ -73,7 +79,7 @@ const failureOf = async <A, E>(effect: Effect.Effect<A, E>): Promise<E> => {
   return Option.getOrThrow(Cause.failureOption(exit.cause));
 };
 
-describe('Validating at the version a transaction was authored for, either side of the fork', () => {
+describe('Validating at the version a transaction was authored for, in every epoch', () => {
   it('checks a transaction authored before the v9 fork with the ledger-v8', async () => {
     const routed = validator(blockDataAt(1n, v8Hex()));
 
@@ -84,12 +90,42 @@ describe('Validating at the version a transaction was authored for, either side 
     ).resolves.toBeUndefined();
   });
 
-  it('checks a transaction authored from the fork with the ledger-v9', async () => {
+  it('checks a transaction authored from the v9 fork with the ledger-v9', async () => {
     const routed = validator(blockDataAt(FORK, v9Hex()));
 
     await expect(
       Effect.runPromise(routed.validateTx(ledgerV9.Transaction.fromParts(NETWORK_ID), FORK, { flags: NO_STRICTNESS })),
     ).resolves.toBeUndefined();
+  });
+
+  it('checks a transaction authored from the v10 fork with the ledger-v10', async () => {
+    const routed = validator(blockDataAt(V10_FORK, v10Hex()));
+
+    await expect(
+      Effect.runPromise(
+        routed.validateTx(ledgerV10.Transaction.fromParts(NETWORK_ID), V10_FORK, { flags: NO_STRICTNESS }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('refuses a ledger-v9 transaction offered at a ledger-v10 version, rather than checking it with the wrong ledger', async () => {
+    const routed = validator(blockDataAt(V10_FORK, v10Hex()));
+
+    const error = await failureOf(
+      routed.validateTx(ledgerV9.Transaction.fromParts(NETWORK_ID), V10_FORK, { flags: NO_STRICTNESS }),
+    );
+
+    expect(error).toBeInstanceOf(WellFormedError);
+  });
+
+  it('refuses a ledger-v10 transaction offered at a ledger-v9 version, symmetrically', async () => {
+    const routed = validator(blockDataAt(FORK, v9Hex()));
+
+    const error = await failureOf(
+      routed.validateTx(ledgerV10.Transaction.fromParts(NETWORK_ID), FORK, { flags: NO_STRICTNESS }),
+    );
+
+    expect(error).toBeInstanceOf(WellFormedError);
   });
 
   it('refuses a ledger-v8 transaction offered at a ledger-v9 version, rather than checking it with the wrong ledger', async () => {
@@ -114,32 +150,43 @@ describe('Validating at the version a transaction was authored for, either side 
     expect(error).toBeInstanceOf(WellFormedError);
   });
 
-  it('registers only ledger-v9 when the chain has no epoch below the boundary', async () => {
-    // With the boundary at the minimum supported version there is no ledger-v8 range at all, so a ledger-v8 stamp is a
-    // version the registry genuinely does not cover — which is a different answer from "checked and malformed".
-    const routed = makeDefaultVersionedValidationServiceEffect(
-      {
-        fetchBlockData: () => Promise.resolve(blockDataAt(FORK, v9Hex())),
-        networkId: NETWORK_ID,
-        clock: { now: () => NOW },
-      },
-      ProtocolVersion.MinSupportedVersion,
+  it('registers no ledger-v8 epoch when the chain has none below forks.v9', async () => {
+    // With forks.v9 at the minimum supported version there is no ledger-v8 range at all, so ledger-v9 answers from the
+    // start, and a ledger-v9 transaction stamped there is checked rather than refused.
+    const routed = validatorOn({ v9: ProtocolVersion.MinSupportedVersion, v10: V10_FORK }, blockDataAt(FORK, v9Hex()));
+
+    await expect(
+      Effect.runPromise(
+        routed.validateTx(ledgerV9.Transaction.fromParts(NETWORK_ID), V8_VERSION, { flags: NO_STRICTNESS }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('registers no ledger-v9 epoch for a chain that hands over from ledger-v8 straight to ledger-v10', async () => {
+    const routed = validatorOn({ v9: V10_FORK, v10: V10_FORK }, blockDataAt(V10_FORK, v10Hex()));
+
+    await expect(
+      Effect.runPromise(
+        routed.validateTx(ledgerV10.Transaction.fromParts(NETWORK_ID), V10_FORK, { flags: NO_STRICTNESS }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('registers only ledger-v10 for a chain that runs ledger-v10 from the minimum supported version', async () => {
+    const routed = validatorOn(
+      { v9: ProtocolVersion.MinSupportedVersion, v10: ProtocolVersion.MinSupportedVersion },
+      blockDataAt(V10_FORK, v10Hex()),
     );
 
     await expect(
-      Effect.runPromise(routed.validateTx(ledgerV9.Transaction.fromParts(NETWORK_ID), FORK, { flags: NO_STRICTNESS })),
+      Effect.runPromise(
+        routed.validateTx(ledgerV10.Transaction.fromParts(NETWORK_ID), V8_VERSION, { flags: NO_STRICTNESS }),
+      ),
     ).resolves.toBeUndefined();
   });
 
   it('names the version when nothing is registered for it at all', async () => {
-    const routed = makeDefaultVersionedValidationServiceEffect(
-      {
-        fetchBlockData: () => Promise.resolve(blockDataAt(FORK, v9Hex())),
-        networkId: NETWORK_ID,
-        clock: { now: () => NOW },
-      },
-      FORK,
-    );
+    const routed = validator(blockDataAt(FORK, v9Hex()));
 
     const belowMinimum = ProtocolVersion.ProtocolVersion(-1n);
     const error = await failureOf(
@@ -170,6 +217,33 @@ describe("Refusing block data another ledger version's parameters were decoded a
     // The caller chose this block, so the refusal neither blames the chain's latest one nor advises passing one.
     expect(error.message).not.toContain("the chain's latest block");
     expect(error.message).not.toContain('pass `blockData`');
+  });
+
+  it("refuses ledger-v9's parameters for a transaction ledger-v10 checks", async () => {
+    // The two encode their parameters identically, so only the class the codec chose tells them apart.
+    const routed = validator(blockDataAt(V10_FORK, v10Hex()));
+
+    const error = await failureOf(
+      routed.validateTx(ledgerV10.Transaction.fromParts(NETWORK_ID), V10_FORK, {
+        flags: NO_STRICTNESS,
+        blockData: blockDataAt(FORK, v9Hex()),
+      }),
+    );
+
+    expect(error).toMatchObject({ _tag: MISMATCH });
+  });
+
+  it("refuses ledger-v10's parameters for a transaction ledger-v9 checks, symmetrically", async () => {
+    const routed = validator(blockDataAt(FORK, v9Hex()));
+
+    const error = await failureOf(
+      routed.validateTx(ledgerV9.Transaction.fromParts(NETWORK_ID), FORK, {
+        flags: NO_STRICTNESS,
+        blockData: blockDataAt(V10_FORK, v10Hex()),
+      }),
+    );
+
+    expect(error).toMatchObject({ _tag: MISMATCH });
   });
 
   it("refuses ledger-v9's parameters for a transaction ledger-v8 checks, symmetrically", async () => {

@@ -12,22 +12,24 @@
 // limitations under the License.
 
 /**
- * A dust wallet that registers a variant either side of a protocol boundary and follows the chain across it.
+ * A dust wallet that registers a variant for every ledger epoch and follows the chain across each fork.
  *
  * @remarks
- *   One wallet, two ledger versions. Before the boundary the V1 variant reads the chain with the ledger version that
- *   produced it; from the boundary the V2 variant does, having been handed identity and a place in the timeline and
+ *   One wallet, three ledger versions. Below `forks.v9` the V1 variant reads the chain with the ledger version that
+ *   produced it. From `forks.v9` the V2 variant does, having been handed identity and a place in the timeline and
  *   nothing else — the dust itself is re-discovered from the indexer's replay, which is what
- *   `test/forkSimulation.test.ts` proves. Which variant is running is the runtime's business, not the application's:
+ *   `test/forkSimulation.test.ts` proves. From `forks.v10` the V3 variant does, handed the dust itself as well, since
+ *   the v10 fork keeps dust state as it was. Which variant is running is the runtime's business, not the application's:
  *   the wallet's public API speaks ledger-v9 throughout except for the keys it is started with — one ledger version's
- *   per side of the boundary, since that is where the two sides genuinely differ — and each variant takes its own side
- *   from what the wallet retained.
+ *   per epoch, since that is where the epochs genuinely differ — and each variant takes its own key from what the
+ *   wallet retained.
  *
  *   `DustWallet(configuration)` at the bottom is how this package ships it. `CustomForkingDustWallet` is the same wallet
  *   over builders the caller chooses, and `SingleVariantDustWallet.ts` is the composition that gives up the crossing to
  *   run one variant only.
  */
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
   type AnyTx,
@@ -44,6 +46,7 @@ import {
   type ChainVersionProbe,
   makeIndexerChainVersionProbe,
 } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
+import { type LedgerParametersCodec } from '@midnightntwrk/wallet-sdk-capabilities/codecs';
 import * as Signatures from '@midnightntwrk/wallet-sdk-capabilities/signatures';
 import { type Runtime, WalletBuilder } from '@midnightntwrk/wallet-sdk-runtime';
 import {
@@ -70,7 +73,10 @@ import {
   type BlockData as PricedBlockData,
 } from '@midnightntwrk/wallet-sdk-capabilities/validation';
 import { CoreWallet as V1CoreWallet, V1Builder, V1Tag, type V1Variant } from './v1/index.js';
-import { type WalletSyncUpdate as V1SyncUpdate } from './v1/Sync.js';
+import {
+  defaultLedgerParametersCodecs as v1LedgerParametersCodecs,
+  type WalletSyncUpdate as V1SyncUpdate,
+} from './v1/Sync.js';
 import { CoreWallet, Migration, V2Builder, V2Tag, type V2Variant } from './v2/index.js';
 import {
   type DustTimelineStart,
@@ -78,11 +84,18 @@ import {
   type UtxoWithMeta,
 } from './types/DustWalletTypes.js';
 import { findDustTimelineStart } from './v2/Sync.js';
-import { type WalletSyncUpdate as V2SyncUpdate } from './v2/SyncSchema.js';
+import {
+  defaultLedgerParametersCodecs as v2LedgerParametersCodecs,
+  type WalletSyncUpdate as V2SyncUpdate,
+} from './v2/SyncSchema.js';
 import { type AnyTransaction as V1AnyTransaction } from './v1/types/ledger.js';
 import { type AnyTransaction } from './v2/types/ledger.js';
 import { type WalletError as V1WalletError } from './v1/WalletError.js';
 import { type WalletError } from './v2/WalletError.js';
+import { CoreWallet as V3CoreWallet, Migration as V3Migration, V3Builder, V3Tag, type V3Variant } from './v3/index.js';
+import { type WalletSyncUpdate as V3SyncUpdate } from './v3/SyncSchema.js';
+import { type AnyTransaction as V3AnyTransaction } from './v3/types/ledger.js';
+import { type WalletError as V3WalletError } from './v3/WalletError.js';
 
 /**
  * What restoring a Dust wallet from a snapshot can fail with.
@@ -93,18 +106,19 @@ import { type WalletError } from './v2/WalletError.js';
  *   be unable to make sense of the bytes, which is a fact about the snapshot. Either is an ordinary thing to meet when
  *   restoring something a user supplied, which is why `tryRestore` reports them rather than throwing.
  */
-export type DustRestoreError = UnsupportedSnapshotVersionError | V1WalletError | WalletError;
+export type DustRestoreError = UnsupportedSnapshotVersionError | V1WalletError | WalletError | V3WalletError;
 
 /**
  * What a transacting call can fail with.
  *
  * @remarks
  *   Three failures beyond the variant's own: the wallet may hold no key material the current variant can use, a
- *   transaction handed in may have been built on the other side of the boundary, and a signature or verifying key may
- *   name a signature scheme ledger-v8 does not have.
+ *   transaction handed in may have been built in another epoch than the current variant's, and a signature or verifying
+ *   key may name a signature scheme ledger-v8 does not have.
  */
 type TransactingError =
   | WalletError
+  | V3WalletError
   | StartMaterial.MissingStartAuxError
   | WalletTransactionUnwrapError
   | Signatures.UnsupportedSignatureKindError;
@@ -147,7 +161,7 @@ export class ManualSyncUnsupportedError extends Data.TaggedError(
 export const isManualSyncUnsupportedError = (error: unknown): error is ManualSyncUnsupportedError =>
   error instanceof ManualSyncUnsupportedError;
 
-/** The V1 variant a forking dust wallet registers: the one that reads the chain before the boundary. */
+/** The V1 variant a forking dust wallet registers: the one that reads the chain below `forks.v9`. */
 export type V1DustVariant<TSyncUpdate> = V1Variant<
   string,
   TSyncUpdate,
@@ -164,10 +178,29 @@ export type V2DustVariant<TSyncUpdate> = V2Variant<
   Migration.PreviousLedgerWallet
 >;
 
-/** The two variants a forking dust wallet runs, in registration order. */
-export type ForkingDustVariants<TV1SyncUpdate, TV2SyncUpdate> = [
-  Variant.VersionedVariant<V1DustVariant<TV1SyncUpdate>>,
-  Variant.VersionedVariant<V2DustVariant<TV2SyncUpdate>>,
+/** The V3 variant a forking dust wallet registers: the one the V2 wallet is migrated into at `forks.v10`. */
+export type V3DustVariant<TSyncUpdate> = V3Variant<
+  string,
+  TSyncUpdate,
+  ledgerV10.FinalizedTransaction,
+  ledgerV10.DustSecretKey,
+  V3Migration.PreviousLedgerWallet
+>;
+
+/**
+ * The sync update each variant of a forking dust wallet applies, keyed like its variants.
+ *
+ * @remarks
+ *   A record rather than one type parameter per variant, so a wallet's type names each variant's update by the variant it
+ *   belongs to, and the next fork adds a key rather than a position.
+ */
+export type ForkingDustSyncUpdates = Readonly<{ v1: unknown; v2: unknown; v3: unknown }>;
+
+/** The variants a forking dust wallet runs, in registration order. */
+export type ForkingDustVariants<TSyncUpdates extends ForkingDustSyncUpdates> = [
+  Variant.VersionedVariant<V1DustVariant<TSyncUpdates['v1']>>,
+  Variant.VersionedVariant<V2DustVariant<TSyncUpdates['v2']>>,
+  Variant.VersionedVariant<V3DustVariant<TSyncUpdates['v3']>>,
 ];
 
 /**
@@ -196,9 +229,8 @@ export type ForkingDustConfiguration = {
    * @remarks
    *   Optional, and best-effort where present: a wallet with no probe — or one whose probe does not answer in time —
    *   starts on the V1 variant and learns the version from the first event it sees, which is what a wallet with no
-   *   history has always done. What a probe buys is the two things that guess costs: a hand-over per start on a chain
-   *   entirely past the boundary, and, on a chain that has shown this wallet no events at all, an epoch that never gets
-   *   corrected.
+   *   history has always done. What a probe buys is the two things that guess costs: a hand-over per fork on a chain
+   *   born past it, and, on a chain that has shown this wallet no events at all, an epoch that never gets corrected.
    *
    *   Nothing about it can make a start fail. A rejection, a timeout, a version no registered variant covers: each leaves
    *   the wallet exactly where a wallet that never asked would be.
@@ -223,10 +255,10 @@ export type ForkingDustConfiguration = {
    * The rates a fresh start values its empty state against when the start names none.
    *
    * @remarks
-   *   Plain rates rather than either ledger version's parameters, because a start may begin on either variant and each
-   *   builds its empty state from its own ledger version's rebuild of them. The rates a start names win over these;
-   *   with neither, the start uses the ledger's initial ones. A composition configures its variants from the same
-   *   rates, as `DustWallet` does, so the state a start builds and the state a hand-over builds are valued alike.
+   *   Plain rates rather than any ledger version's parameters, because a start may begin on any variant and each builds
+   *   its empty state from its own ledger version's rebuild of them. The rates a start names win over these; with
+   *   neither, the start uses the ledger's initial ones. A composition configures its variants from the same rates, as
+   *   `DustWallet` does, so the state a start builds and the state a hand-over builds are valued alike.
    */
   dustParameters?: DustGenerationRates;
 };
@@ -241,81 +273,76 @@ export type ForkingDustConfiguration = {
 export type DustTimelineStartProbe = () => Promise<Option.Option<DustTimelineStart>>;
 
 /**
- * One ledger version's dust secret key per side of a protocol boundary.
+ * One ledger version's dust secret key per ledger epoch.
  *
  * @remarks
- *   Both sides are required. A caller holding key objects rather than a seed has to hold both, because the two belong to
- *   different ledger runtimes and neither can be derived from the other; a product with one side optional would let a
- *   wallet be built that cannot read half the chain, which is the shape this replaced.
+ *   Every epoch is required. A caller holding key objects rather than a seed has to hold all of them, because each
+ *   belongs to a different ledger runtime and none can be derived from another; a product with one optional would let a
+ *   wallet be built that cannot read part of the chain, which is the shape this replaced.
  */
 export type DustKeysByEpoch = Readonly<{
   /** The ledger-v8's dust secret key. */
   v8: ledgerV8.DustSecretKey;
   /** The ledger-v9's dust secret key. */
   v9: ledgerV9.DustSecretKey;
+  /** The ledger-v10's dust secret key. */
+  v10: ledgerV10.DustSecretKey;
 }>;
 
 /**
- * A running dust wallet that spans a protocol boundary.
+ * A running dust wallet that spans the protocol's forks.
  *
  * @remarks
- *   Started, and stepped, with one ledger version's `DustSecretKey` per side of the boundary, because either side may be
- *   the one that runs: a wallet restored from a snapshot is on whichever variant wrote it, which its caller cannot be
- *   asked to know, and a wallet below the boundary hands over to the other variant when the chain forks.
+ *   Started, and stepped, with one ledger version's `DustSecretKey` per epoch, because any of them may be the one that
+ *   runs: a wallet restored from a snapshot is on whichever variant wrote it, which its caller cannot be asked to know,
+ *   and a wallet hands over to the next variant when the chain forks.
  */
-export type ForkingDustWallet<TV1SyncUpdate, TV2SyncUpdate> = DustWalletAPI<DustKeysByEpoch, string> &
-  WalletLike.WalletLike<ForkingDustVariants<TV1SyncUpdate, TV2SyncUpdate>>;
+export type ForkingDustWallet<TSyncUpdates extends ForkingDustSyncUpdates> = DustWalletAPI<DustKeysByEpoch, string> &
+  WalletLike.WalletLike<ForkingDustVariants<TSyncUpdates>>;
 
 /** The class a forking dust wallet is started from. */
 export interface ForkingDustWalletClass<
-  TV1SyncUpdate,
-  TV2SyncUpdate,
+  TSyncUpdates extends ForkingDustSyncUpdates,
   TConfiguration extends ForkingDustConfiguration = ForkingDustConfiguration,
-> extends WalletLike.BaseWalletClass<ForkingDustVariants<TV1SyncUpdate, TV2SyncUpdate>, TConfiguration> {
+> extends WalletLike.BaseWalletClass<ForkingDustVariants<TSyncUpdates>, TConfiguration> {
   /**
    * Builds a wallet from a seed, and remembers the seed.
    *
    * @remarks
    *   The only start that can follow the chain the whole way. The seed is the one piece of key material that crosses a
-   *   protocol boundary — each variant derives its own `DustSecretKey` from it, and the two derive the same dust public
-   *   key — so a wallet built this way can synchronize on either side of the fork.
+   *   fork — each variant derives its own `DustSecretKey` from it, and all of them derive the same dust public key — so
+   *   a wallet built this way can synchronize in every epoch.
    *
    *   Asynchronous because choosing where to begin can mean asking the chain: with a
    *   {@link ForkingDustConfiguration.chainVersionProbe} configured, the wallet starts at the variant that owns the
-   *   version the chain reports, which on a chain already past the boundary is the ledger-v9 one from the first moment.
-   *   Without one, or when the question goes unanswered, it begins on the V1 variant and is handed over when the chain
-   *   reports a version the V2 variant owns — on a chain that has already forked, the first batch it sees.
-   * @param seed The seed to derive both ledger versions' dust keys from.
+   *   version the chain reports, which on a chain born past a fork is that fork's variant from the first moment.
+   *   Without one, or when the question goes unanswered, it begins on the V1 variant and is handed over at each fork
+   *   the chain reports a version past — on a chain that has already forked, at the first batch it sees.
+   * @param seed The seed to derive every ledger version's dust key from.
    * @param dustParameters The rates the empty state is valued against, on whichever variant the start begins; the
    *   configured {@link ForkingDustConfiguration.dustParameters} when omitted. A start at the dust timeline's boundary
    *   does not use them: its state is the V2 variant's migration's, as the hand-over's is.
    * @returns A wallet started at the variant the chain is on, or on the V1 variant when the chain was not asked or did
    *   not say.
    */
-  startWithSeed(
-    seed: Uint8Array,
-    dustParameters?: DustGenerationRates,
-  ): Promise<ForkingDustWallet<TV1SyncUpdate, TV2SyncUpdate>>;
+  startWithSeed(seed: Uint8Array, dustParameters?: DustGenerationRates): Promise<ForkingDustWallet<TSyncUpdates>>;
   /**
-   * Builds a wallet from dust keys of both ledger versions.
+   * Builds a wallet from dust keys of every ledger version.
    *
    * @remarks
-   *   The escape hatch for a caller that will not hand over a seed. Both sides are required, and that is the whole point:
-   *   a `DustSecretKey` belongs to one ledger version's runtime — there is nothing to convert, and the dust public keys
-   *   being identical either side does not help, because reading dust needs the secret — so a wallet given one side
-   *   alone could not read the other side of the chain. It costs the caller an import of both ledger packages and the
-   *   same derivation done twice; a seed costs neither.
-   * @param keys One ledger version's dust secret key per side of the boundary.
+   *   The escape hatch for a caller that will not hand over a seed. Every epoch's key is required, and that is the whole
+   *   point: a `DustSecretKey` belongs to one ledger version's runtime — there is nothing to convert, and the dust
+   *   public keys being identical in every epoch does not help, because reading dust needs the secret — so a wallet
+   *   missing one could not read that epoch of the chain. It costs the caller an import of every ledger package and the
+   *   same derivation done once per epoch; a seed costs neither.
+   * @param keys One ledger version's dust secret key per epoch.
    * @param dustParameters The rates the empty state is valued against, on whichever variant the start begins; the
    *   configured {@link ForkingDustConfiguration.dustParameters} when omitted. A start at the dust timeline's boundary
    *   does not use them: its state is the V2 variant's migration's, as the hand-over's is.
    * @returns A wallet started at the variant the chain is on, or on the V1 variant — where a wallet with no history
    *   belongs — when the chain was not asked or did not say.
    */
-  startWithKeys(
-    keys: DustKeysByEpoch,
-    dustParameters?: DustGenerationRates,
-  ): Promise<ForkingDustWallet<TV1SyncUpdate, TV2SyncUpdate>>;
+  startWithKeys(keys: DustKeysByEpoch, dustParameters?: DustGenerationRates): Promise<ForkingDustWallet<TSyncUpdates>>;
   /**
    * Restores a wallet from a snapshot, into whichever registered variant wrote it.
    *
@@ -323,7 +350,7 @@ export interface ForkingDustWalletClass<
    * @returns A wallet started from that state, on the variant that owns its protocol version.
    * @throws UnsupportedSnapshotVersionError if the snapshot declares a version no registered variant reads.
    */
-  restore(serializedState: string): ForkingDustWallet<TV1SyncUpdate, TV2SyncUpdate>;
+  restore(serializedState: string): ForkingDustWallet<TSyncUpdates>;
   /**
    * Restores a wallet from a snapshot, reporting what it could not read rather than throwing.
    *
@@ -336,7 +363,7 @@ export interface ForkingDustWalletClass<
    * @returns A wallet started from that state, or the reason the snapshot could not be read. See
    *   {@link DustRestoreError}.
    */
-  tryRestore(serializedState: string): Either.Either<ForkingDustWallet<TV1SyncUpdate, TV2SyncUpdate>, DustRestoreError>;
+  tryRestore(serializedState: string): Either.Either<ForkingDustWallet<TSyncUpdates>, DustRestoreError>;
 }
 
 /**
@@ -361,7 +388,7 @@ export const asV8DustParameters = (parameters: DustGenerationRates): ledgerV8.Du
  * The same dust rates, as ledger-v9's parameters object.
  *
  * @remarks
- *   The mirror of {@link asV8DustParameters}, and needed for the same reason: an empty state of either variant is
+ *   The mirror of {@link asV8DustParameters}, and needed for the same reason: an empty state of any variant is
  *   parameterised, and the rates a caller names are plain numbers rather than either ledger's object. Ordinarily the
  *   ledger-v9 side's empty state is the migration's business; a wallet that starts on V2 because the chain said so has
  *   no migration to get one from, and builds its own here.
@@ -375,12 +402,64 @@ export const asV9DustParameters = (parameters: DustGenerationRates): ledgerV9.Du
     parameters.dustGracePeriodSeconds,
   );
 
+/**
+ * The same dust rates, as ledger-v10's parameters object.
+ *
+ * @remarks
+ *   The mirror of {@link asV9DustParameters}, for a wallet that starts on V3 because the chain said so: a hand-over at
+ *   `forks.v10` carries the state, rates and all, so only a start there builds an empty ledger-v10 state of its own.
+ * @param parameters The rates to express.
+ * @returns The same generation and decay rates, as a ledger-v10 `DustParameters`.
+ */
+export const asV10DustParameters = (parameters: DustGenerationRates): ledgerV10.DustParameters =>
+  new ledgerV10.DustParameters(
+    parameters.nightDustRatio,
+    parameters.generationDecayRate,
+    parameters.dustGracePeriodSeconds,
+  );
+
+/**
+ * A variant's ledger-parameter codecs, cut off at the fork it hands over at.
+ *
+ * @param codecs The variant's codecs.
+ * @param end The first version they must not claim.
+ * @returns The same codecs, claiming nothing from `end` on.
+ */
+const boundedAt = <TParameters>(
+  codecs: LedgerParametersCodec.LedgerParametersCodecs<TParameters>,
+  end: ProtocolVersion.ProtocolVersion,
+): LedgerParametersCodec.LedgerParametersCodecs<TParameters> => ({
+  // Still a registry, so built without `makeRegistry`'s check: a prefix of ordered entries with only the last shortened.
+  entries: codecs.entries
+    .filter(({ range: [start] }) => start < end)
+    .map(({ range: [start, rangeEnd], value }) => ({
+      range: ProtocolVersion.makeRange(start, rangeEnd < end ? rangeEnd : end),
+      value,
+    })),
+});
+
 /** What {@link dustVariantConfigurations} makes of a wallet configuration. */
 export type DustVariantConfigurations<TConfiguration> = Readonly<{
-  /** The V1 variant's configuration: the wallet's, with ledger-v8's parameters made from its rates. */
-  v1: Omit<TConfiguration, 'dustParameters'> & Readonly<{ dustParameters: ledgerV8.DustParameters }>;
-  /** The V2 variant's configuration: the wallet's, with ledger-v9's parameters made from its rates. */
-  v2: Omit<TConfiguration, 'dustParameters'> & Readonly<{ dustParameters: ledgerV9.DustParameters }>;
+  /**
+   * The V1 variant's configuration: the wallet's, with ledger-v8's parameters made from its rates, and its codecs
+   * bounded at `forks.v9` when the wallet's names its forks.
+   */
+  v1: Omit<TConfiguration, 'dustParameters'> &
+    Readonly<{
+      dustParameters: ledgerV8.DustParameters;
+      ledgerParametersCodecs?: LedgerParametersCodec.LedgerParametersCodecs<ledgerV8.LedgerParameters>;
+    }>;
+  /**
+   * The V2 variant's configuration: the wallet's, with ledger-v9's parameters made from its rates, and its codecs
+   * bounded at `forks.v10` when the wallet's names its forks.
+   */
+  v2: Omit<TConfiguration, 'dustParameters'> &
+    Readonly<{
+      dustParameters: ledgerV9.DustParameters;
+      ledgerParametersCodecs?: LedgerParametersCodec.LedgerParametersCodecs<ledgerV9.LedgerParameters>;
+    }>;
+  /** The V3 variant's configuration: the wallet's, with ledger-v10's parameters made from its rates. */
+  v3: Omit<TConfiguration, 'dustParameters'> & Readonly<{ dustParameters: ledgerV10.DustParameters }>;
   /** The V2 variant's cross-ledger migration, valued against the same ledger-v9 parameters. */
   migration: () => Migration.StateMigration<Migration.PreviousLedgerWallet>;
 }>;
@@ -390,109 +469,148 @@ export type DustVariantConfigurations<TConfiguration> = Readonly<{
  *
  * @remarks
  *   A variant's `dustParameters` is a WASM object of its own ledger module, so the rates are the one field not handed
- *   over as they are: the V1 variant is given ledger-v8's parameters made from them, the V2 variant ledger-v9's, and
- *   the V2 variant's cross-ledger migration values a crossing wallet against the same ledger-v9 parameters. With no
- *   rates configured, all three use ledger-v9's initial ones. Every composition of the two variants needs exactly this,
- *   and making it in one place keeps a composition from valuing one side against rates the other never saw.
+ *   over as they are: the V1 variant is given ledger-v8's parameters made from them, the V2 variant ledger-v9's, the V3
+ *   variant ledger-v10's, and the V2 variant's cross-ledger migration values a crossing wallet against the same
+ *   ledger-v9 parameters. The V3 variant's migration needs none: it carries the state across with the rates it was
+ *   valued against. With no rates configured, all of them use ledger-v9's initial ones. Every composition of the
+ *   variants needs exactly this, and making it in one place keeps a composition from valuing one epoch against rates
+ *   another never saw.
+ *
+ *   When the configuration names its `forks`, the V1 variant's ledger-parameter codecs are bounded at `forks.v9` and the
+ *   V2 variant's at `forks.v10`, so neither reads a block a later ledger wrote: a projections pass that meets one
+ *   signals its version and the wallet hands over, where reading it would misread it. The V3 variant's codecs stay
+ *   open-ended, because it reads the parameters of the ledger-v9 blocks that recorded the wallet's spends before the
+ *   v10 fork.
  * @example
  *   ```typescript
- *   const { v1, v2, migration } = dustVariantConfigurations(configuration);
- *   const Wallet = CustomForkingDustWallet(
- *     configuration,
- *     { builder: new V1Builder().withDefaults(), configuration: v1 },
- *     { builder: new V2Builder().withDefaults().withMigration(migration), configuration: v2 },
- *   );
+ *   const { v1, v2, v3, migration } = dustVariantConfigurations(configuration);
+ *   const Wallet = CustomForkingDustWallet(configuration, {
+ *     v1: { builder: new V1Builder().withDefaults(), configuration: v1 },
+ *     v2: { builder: new V2Builder().withDefaults().withMigration(migration), configuration: v2 },
+ *     v3: {
+ *       builder: new V3Builder().withDefaults().withMigration(() => V3Migration.makeCrossLedgerMigration()),
+ *       configuration: v3,
+ *     },
+ *   });
  *   ```;
  *
  * @param configuration The wallet's configuration, with its rates as plain numbers.
- * @returns The V1 and V2 variants' configurations, and the V2 variant's cross-ledger migration.
+ * @returns The V1, V2 and V3 variants' configurations, and the V2 variant's cross-ledger migration.
  */
-export const dustVariantConfigurations = <TConfiguration extends Readonly<{ dustParameters?: DustGenerationRates }>>(
+export const dustVariantConfigurations = <
+  TConfiguration extends Readonly<{ dustParameters?: DustGenerationRates; forks?: ProtocolVersion.ForkSchedule }>,
+>(
   configuration: TConfiguration,
 ): DustVariantConfigurations<TConfiguration> => {
   const rates = configuration.dustParameters ?? ledgerV9.LedgerParameters.initialParameters().dust;
   const v9DustParameters = asV9DustParameters(rates);
+  const { forks } = configuration;
   return {
-    v1: { ...configuration, dustParameters: asV8DustParameters(rates) },
-    v2: { ...configuration, dustParameters: v9DustParameters },
+    v1: {
+      ...configuration,
+      dustParameters: asV8DustParameters(rates),
+      ...(forks === undefined ? {} : { ledgerParametersCodecs: boundedAt(v1LedgerParametersCodecs, forks.v9) }),
+    },
+    v2: {
+      ...configuration,
+      dustParameters: v9DustParameters,
+      ...(forks === undefined ? {} : { ledgerParametersCodecs: boundedAt(v2LedgerParametersCodecs, forks.v10) }),
+    },
+    v3: { ...configuration, dustParameters: asV10DustParameters(rates) },
     migration: () => Migration.makeCrossLedgerMigration({ dustParameters: v9DustParameters }),
   };
 };
 
 /**
- * Builds a dust wallet class over a variant either side of a protocol boundary.
+ * Builds a dust wallet class over a variant for every ledger epoch.
  *
  * @remarks
- *   The boundary is `configuration.forks.v9` and nothing else: the V1 variant is registered from the minimum supported
- *   version and the ledger-v9 one from the fork version, so the version at which the runtime hands over and the version
- *   at which each variant stops applying are the same number, taken from one place.
+ *   The boundaries are `configuration.forks` and nothing else: the V1 variant is registered from the minimum supported
+ *   version, the V2 variant from `forks.v9` and the V3 variant from `forks.v10`, so the version at which the runtime
+ *   hands over and the version at which each variant stops applying are the same number, taken from one place.
  *
  *   Each variant is built from its own configuration, which for dust is load-bearing rather than tidy — see
  *   {@link SelfConfiguredDustVariant}.
  * @example
  *   ```typescript
  *   const Wallet = CustomForkingDustWallet(
- *     { forks },
- *     { builder: new V1Builder().withDefaults(), configuration: v1Configuration },
- *     { builder: new V2Builder().withDefaults().withMigration(...), configuration: v2Configuration },
+ *     { networkId, forks },
+ *     {
+ *       v1: { builder: new V1Builder().withDefaults(), configuration: v1Configuration },
+ *       v2: { builder: new V2Builder().withDefaults().withMigration(...), configuration: v2Configuration },
+ *       v3: { builder: new V3Builder().withDefaults().withMigration(...), configuration: v3Configuration },
+ *     },
  *   );
- *   const wallet = Wallet.startWithSeed(seed, dustParameters);
+ *   const wallet = await Wallet.startWithSeed(seed, dustParameters);
  *   ```;
  *
- * @param configuration What the wallet layer needs: where the boundary lies, and the rates a start that names none is
+ * @param configuration What the wallet layer needs: where the forks lie, and the rates a start that names none is
  *   valued against.
- * @param v1 The variant that reads the chain below the boundary, with the configuration it is built from.
- * @param v2 The variant that reads it from the boundary, with the configuration it is built from.
+ * @param variants Each epoch's variant, with the configuration it is built from, keyed like the variants.
  * @returns The wallet class.
  */
 export function CustomForkingDustWallet<
   TV1SyncUpdate,
   TV2SyncUpdate,
+  TV3SyncUpdate,
   TV1Config extends object,
   TV2Config extends object,
+  TV3Config extends object,
   TConfiguration extends ForkingDustConfiguration = ForkingDustConfiguration,
 >(
   configuration: TConfiguration,
-  v1: SelfConfiguredDustVariant<V1DustVariant<TV1SyncUpdate>, TV1Config>,
-  v2: SelfConfiguredDustVariant<V2DustVariant<TV2SyncUpdate>, TV2Config>,
-): ForkingDustWalletClass<TV1SyncUpdate, TV2SyncUpdate, TConfiguration> {
-  type Variants = ForkingDustVariants<TV1SyncUpdate, TV2SyncUpdate>;
+  variants: Readonly<{
+    /** The variant that reads the chain below `forks.v9`, on ledger-v8. */
+    v1: SelfConfiguredDustVariant<V1DustVariant<TV1SyncUpdate>, TV1Config>;
+    /** The variant that reads it from `forks.v9` until `forks.v10`, on ledger-v9. */
+    v2: SelfConfiguredDustVariant<V2DustVariant<TV2SyncUpdate>, TV2Config>;
+    /** The variant that reads it from `forks.v10`, on ledger-v10. */
+    v3: SelfConfiguredDustVariant<V3DustVariant<TV3SyncUpdate>, TV3Config>;
+  }>,
+): ForkingDustWalletClass<Readonly<{ v1: TV1SyncUpdate; v2: TV2SyncUpdate; v3: TV3SyncUpdate }>, TConfiguration> {
+  // One type parameter per variant rather than the record the result is keyed by, because each is inferred from the
+  // builder handed in under its key, and TypeScript does not infer a type parameter through an indexed access into it.
+  type SyncUpdates = Readonly<{ v1: TV1SyncUpdate; v2: TV2SyncUpdate; v3: TV3SyncUpdate }>;
+  type Variants = ForkingDustVariants<SyncUpdates>;
 
   // Registered through the shape the builder states rather than through the one this function was handed. The two are
   // the same builder; what is dropped is the configuration *type*, which the parameter types have already paired with
   // its builder — and which, left generic, keeps `build`'s "nothing further is owed" argument list unresolvable.
-  const v1Builder: VariantBuilder.VariantBuilder<V1DustVariant<TV1SyncUpdate>, object> = v1.builder;
-  const v2Builder: VariantBuilder.VariantBuilder<V2DustVariant<TV2SyncUpdate>, object> = v2.builder;
+  const v1Builder: VariantBuilder.VariantBuilder<V1DustVariant<TV1SyncUpdate>, object> = variants.v1.builder;
+  const v2Builder: VariantBuilder.VariantBuilder<V2DustVariant<TV2SyncUpdate>, object> = variants.v2.builder;
+  const v3Builder: VariantBuilder.VariantBuilder<V3DustVariant<TV3SyncUpdate>, object> = variants.v3.builder;
 
   const BaseWallet: WalletLike.BaseWalletClass<Variants> = WalletBuilder.init()
-    .withVariant(ProtocolVersion.MinSupportedVersion, v1Builder, v1.configuration)
-    .withVariant(configuration.forks.v9, v2Builder, v2.configuration)
+    .withVariant(ProtocolVersion.MinSupportedVersion, v1Builder, variants.v1.configuration)
+    .withVariant(configuration.forks.v9, v2Builder, variants.v2.configuration)
+    .withVariant(configuration.forks.v10, v3Builder, variants.v3.configuration)
     .build();
 
-  const variants = BaseWallet.allVariantsRecord();
+  const registered = BaseWallet.allVariantsRecord();
 
   /** What the rates are when a start names none: the configured ones, else the ledger's own initial parameters. */
   const defaultRates: DustGenerationRates =
     configuration.dustParameters ?? ledgerV9.LedgerParameters.initialParameters().dust;
 
   /**
-   * The key material this wallet holds: one ledger version's `DustSecretKey` per side of the boundary, or none.
+   * The key material this wallet holds: one ledger version's `DustSecretKey` per epoch, or none.
    *
    * @remarks
-   *   Both sides or neither, because every start hands over both: the two ledger versions' `DustSecretKey` belong to
-   *   different runtimes and each declares a private constructor, so neither can be made from the other, a wallet
-   *   holding one side alone could not read the other side of the chain, and there is no way to give it one.
+   *   Every epoch or none, because every start hands over all of them: each ledger version's `DustSecretKey` belongs to a
+   *   different runtime and declares a private constructor, so none can be made from another, a wallet missing one
+   *   could not read that part of the chain, and there is no way to give it one.
    *
-   *   A seed is not among them. A seed can produce either side, so a wallet given one derives both at once and keeps the
-   *   results — the same capability with a shorter-lived secret, since from that moment the seed is not this wallet's
-   *   to hold.
+   *   A seed is not among them. A seed can produce any of them, so a wallet given one derives them all at once and keeps
+   *   the results — the same capability with a shorter-lived secret, since from that moment the seed is not this
+   *   wallet's to hold.
    */
   type RetainedKeys = Option.Option<DustKeysByEpoch>;
 
-  /** Both sides, derived from one seed. */
+  /** Every epoch's key, derived from one seed. */
   const keysFromSeed = (seed: WalletSeed.WalletSeed): DustKeysByEpoch => ({
-    v8: variants[V1Tag].variant.startAux.fromSeed(seed),
-    v9: variants[V2Tag].variant.startAux.fromSeed(seed),
+    v8: registered[V1Tag].variant.startAux.fromSeed(seed),
+    v9: registered[V2Tag].variant.startAux.fromSeed(seed),
+    v10: registered[V3Tag].variant.startAux.fromSeed(seed),
   });
 
   /** One side of what a wallet holds, or the reason it holds nothing: never started, or stopped. */
@@ -518,26 +636,35 @@ export function CustomForkingDustWallet<
   const v9Aux = (retained: RetainedKeys): Either.Either<ledgerV9.DustSecretKey, StartMaterial.MissingStartAuxError> =>
     auxFor(retained, (keys) => keys.v9, V2Tag);
 
+  const v10Aux = (retained: RetainedKeys): Either.Either<ledgerV10.DustSecretKey, StartMaterial.MissingStartAuxError> =>
+    auxFor(retained, (keys) => keys.v10, V3Tag);
+
   /**
    * The protocol versions each variant owns, and the version a transaction it builds is stamped with.
    *
    * @remarks
-   *   The stamp is the floor of the variant's epoch: every decision it is later read for asks which side of the boundary
-   *   the bytes belong to, and the floor answers that the same way as any other version in the same epoch. It is only
-   *   for transactions this wallet builds; one it is handed and changes in place keeps its own (see `resealAs`).
+   *   The stamp is the floor of the variant's epoch: every decision it is later read for asks which epoch the bytes
+   *   belong to, and the floor answers that the same way as any other version in the same epoch. It is only for
+   *   transactions this wallet builds; one it is handed and changes in place keeps its own (see `resealAs`).
    */
-  const v8Epoch = ProtocolVersion.epochOf(ProtocolVersion.MinSupportedVersion, configuration.forks.v9);
-  const v9Epoch = ProtocolVersion.epochOf(configuration.forks.v9, configuration.forks.v9);
+  const v8Epoch = ProtocolVersion.epochIn(ProtocolVersion.MinSupportedVersion, configuration.forks);
+  const v9Epoch = ProtocolVersion.epochIn(configuration.forks.v9, configuration.forks);
+  const v10Epoch = ProtocolVersion.epochIn(configuration.forks.v10, configuration.forks);
   const [v8Stamp] = v8Epoch;
   const [v9Stamp] = v9Epoch;
+  const [v10Stamp] = v10Epoch;
 
-  /** Reads a transaction built before the boundary, refusing one built after it. */
+  /** Reads a transaction built below `forks.v9`, refusing one built from it. */
   const v8Tx = <T>(handle: AnyTx): Effect.Effect<T, WalletTransactionUnwrapError> =>
     EitherOps.toEffect(WalletTransaction.unwrapWithin<T>(handle, v8Epoch));
 
-  /** Reads a transaction built from the boundary, refusing one built before it. */
+  /** Reads a transaction built from `forks.v9` and below `forks.v10`, refusing one built in another epoch. */
   const v9Tx = <T>(handle: AnyTx): Effect.Effect<T, WalletTransactionUnwrapError> =>
     EitherOps.toEffect(WalletTransaction.unwrapWithin<T>(handle, v9Epoch));
+
+  /** Reads a transaction built from `forks.v10`, refusing one built below it. */
+  const v10Tx = <T>(handle: AnyTx): Effect.Effect<T, WalletTransactionUnwrapError> =>
+    EitherOps.toEffect(WalletTransaction.unwrapWithin<T>(handle, v10Epoch));
 
   /**
    * Re-seals a transaction this wallet changed in place, at the stamp of the handle it was handed.
@@ -648,7 +775,7 @@ export function CustomForkingDustWallet<
     rates: DustGenerationRates,
     start: DustTimelineStart,
   ): Effect.Effect<CoreWallet, WalletRuntimeError> =>
-    variants[V2Tag].variant.migrateState(
+    registered[V2Tag].variant.migrateState(
       V1CoreWallet.updateProgress(
         V1CoreWallet.withProtocolVersion(
           V1CoreWallet.initEmpty(asV8DustParameters(rates), keys.v8, configuration.networkId),
@@ -671,21 +798,29 @@ export function CustomForkingDustWallet<
     keys: DustKeysByEpoch,
     rates: DustGenerationRates,
     version: ProtocolVersion.ProtocolVersion,
-  ): V1CoreWallet | CoreWallet =>
-    Variant.getVersionedVariantTag(variant) === V2Tag
-      ? CoreWallet.withProtocolVersion(
+  ): V1CoreWallet | CoreWallet | V3CoreWallet =>
+    Match.value(Variant.getVersionedVariantTag(variant)).pipe(
+      Match.when(V3Tag, () =>
+        V3CoreWallet.withProtocolVersion(
+          V3CoreWallet.initEmpty(asV10DustParameters(rates), keys.v10, configuration.networkId),
+          version,
+        ),
+      ),
+      Match.when(V2Tag, () =>
+        CoreWallet.withProtocolVersion(
           CoreWallet.initEmpty(asV9DustParameters(rates), keys.v9, configuration.networkId),
           version,
-        )
-      : V1CoreWallet.withProtocolVersion(
+        ),
+      ),
+      Match.orElse(() =>
+        V1CoreWallet.withProtocolVersion(
           V1CoreWallet.initEmpty(asV8DustParameters(rates), keys.v8, configuration.networkId),
           version,
-        );
+        ),
+      ),
+    );
 
-  return class ForkingDustWalletImplementation
-    extends BaseWallet
-    implements ForkingDustWallet<TV1SyncUpdate, TV2SyncUpdate>
-  {
+  return class ForkingDustWalletImplementation extends BaseWallet implements ForkingDustWallet<SyncUpdates> {
     static readonly configuration: TConfiguration = configuration;
 
     /**
@@ -700,7 +835,7 @@ export function CustomForkingDustWallet<
      *   The last is the whole of this wallet's previous behaviour, unchanged and reached whenever the chain was not asked
      *   or did not answer: the V1 variant, an empty state valued against the ledger-v8 rebuild of the rates the caller
      *   named, and a hand-over on the first batch that reports a version it does not own.
-     * @param keys One ledger version's dust key per side of the boundary, since either side may be the one that runs.
+     * @param keys One ledger version's dust key per epoch, since any of them may be the one that runs.
      * @param rates The rates the caller named, which the empty state of a start at a variant is valued against. A start
      *   at the timeline's boundary hands them only to the ledger-v8 state its migration discards, as
      *   {@link parkedStateAt} explains.
@@ -753,7 +888,7 @@ export function CustomForkingDustWallet<
     ): Promise<ForkingDustWalletImplementation> {
       const derived = keysFromSeed(WalletSeed.WalletSeed(seed));
       const wallet = await ForkingDustWalletImplementation.#startProbed(derived, dustParameters);
-      // Both sides derived here and now, and the seed reference dropped with this frame: from this point the wallet
+      // Every epoch's key derived here and now, and the seed reference dropped with this frame: from this point the wallet
       // holds key objects only, which is strictly less than it held before and does the same work.
       wallet.#retainKeys(derived);
       return wallet;
@@ -785,6 +920,7 @@ export function CustomForkingDustWallet<
       const tag = Match.value(writer).pipe(
         Match.when(SnapshotFormat.V1_SNAPSHOT_WRITER, () => V1Tag),
         Match.when(SnapshotFormat.V2_SNAPSHOT_WRITER, () => V2Tag),
+        Match.when(SnapshotFormat.V3_SNAPSHOT_WRITER, () => V3Tag),
         Match.exhaustive,
       );
       return Option.fromNullable(
@@ -804,14 +940,14 @@ export function CustomForkingDustWallet<
         // Each variant's activation as registered here, so a writer never takes a snapshot from below its own range.
         (variant) => variant.sinceVersion,
       ).pipe(
-        // Stated with its result type because the resolved variant is either of the two, so its deserializer is
-        // either of theirs: what comes back is a state of whichever one wrote the snapshot, which is what
+        // Stated with its result type because the resolved variant is any of the registered ones, so its deserializer
+        // is any of theirs: what comes back is a state of whichever one wrote the snapshot, which is what
         // `startAtVariant` takes.
         Either.flatMap((variant): Either.Either<ForkingDustWalletImplementation, DustRestoreError> => {
-          // Annotated rather than inferred because the resolved variant is either of the two, so its deserializer is
-          // either of theirs: what comes back is a state of whichever one wrote the snapshot, which is what
-          // `startAtVariant` takes.
-          const deserialized: Either.Either<V1CoreWallet | CoreWallet, DustRestoreError> =
+          // Annotated rather than inferred because the resolved variant is any of the registered ones, so its
+          // deserializer is any of theirs: what comes back is a state of whichever one wrote the snapshot, which is
+          // what `startAtVariant` takes.
+          const deserialized: Either.Either<V1CoreWallet | CoreWallet | V3CoreWallet, DustRestoreError> =
             variant.variant.deserializeState(serializedState);
           return Either.map(deserialized, (state) =>
             ForkingDustWalletImplementation.startAtVariant(ForkingDustWalletImplementation, variant, state),
@@ -831,12 +967,12 @@ export function CustomForkingDustWallet<
      *
      * @remarks
      *   A migration starts a fresh variant whose sync has never run, and sync needs key material that is deliberately
-     *   absent from anything the wallet serializes — so both sides are kept, the one the next variant takes among them.
-     *   Cleared by {@link stop} so a stopped wallet cannot be resurrected by a late activation.
+     *   absent from anything the wallet serializes — so every epoch's key is kept, the one the next variant takes among
+     *   them. Cleared by {@link stop} so a stopped wallet cannot be resurrected by a late activation.
      */
     readonly #retainedKeys = Ref.unsafeMake<RetainedKeys>(Option.none());
 
-    /** Remembers key material for both sides of the boundary. */
+    /** Remembers key material for every epoch. */
     #retainKeys(keys: DustKeysByEpoch): void {
       Ref.set(this.#retainedKeys, Option.some(keys)).pipe(Effect.runSync);
     }
@@ -876,11 +1012,13 @@ export function CustomForkingDustWallet<
       this.state = this.rawState.pipe(
         rx.map((emission) =>
           // The capabilities that understand a state and the state itself are chosen together, in the branch where
-          // the producing variant is known. The two variants' capability types are structurally identical, so a
-          // capability of one would type-check against a state of the other and be wrong at runtime.
-          emission.variantTag === V2Tag
-            ? DustWalletState.fromVariant(variants[V2Tag].variant, emission)
-            : DustWalletState.fromVariant(variants[V1Tag].variant, emission),
+          // the producing variant is known. The variants' capability types are structurally identical, so a
+          // capability of one would type-check against a state of another and be wrong at runtime.
+          emission.variantTag === V3Tag
+            ? DustWalletState.fromVariant(registered[V3Tag].variant, emission)
+            : emission.variantTag === V2Tag
+              ? DustWalletState.fromVariant(registered[V2Tag].variant, emission)
+              : DustWalletState.fromVariant(registered[V1Tag].variant, emission),
         ),
         rx.shareReplay({ refCount: true, bufferSize: 1 }),
       );
@@ -895,8 +1033,8 @@ export function CustomForkingDustWallet<
      *   after its subscription is live, so an activation racing a start is queued rather than missed, and watchers
      *   accumulate, so registering per call would restart synchronization once per historical start.
      *
-     *   Both branches of the dispatch resolve their key from what was retained rather than from what the caller passed,
-     *   because the variant that is current is not the caller's to know: a wallet restored below the boundary is on the
+     *   Every branch of the dispatch resolves its key from what was retained rather than from what the caller passed,
+     *   because the variant that is current is not the caller's to know: a wallet restored below `forks.v9` is on the
      *   ledger-v8 one whatever the application holds.
      */
     #startSynchronizing(): Effect.Effect<void, StartMaterial.MissingStartAuxError | WalletRuntimeError> {
@@ -906,25 +1044,27 @@ export function CustomForkingDustWallet<
           yield* this.runtime.onVariantActivation({
             [V1Tag]: (v1) => this.#resumeSyncOn(v1, v8Aux),
             [V2Tag]: (v2) => this.#resumeSyncOn(v2, v9Aux),
+            [V3Tag]: (v3) => this.#resumeSyncOn(v3, v10Aux),
           });
         }
 
         yield* this.runtime.dispatch({
           [V1Tag]: (v1) => this.#resumeSyncOn(v1, v8Aux),
           [V2Tag]: (v2) => this.#resumeSyncOn(v2, v9Aux),
+          [V3Tag]: (v3) => this.#resumeSyncOn(v3, v10Aux),
         });
       });
     }
 
     /**
-     * Starts background synchronization on whichever variant is current, and keeps the keys for the next one.
+     * Starts background synchronization on whichever variant is current, and keeps the keys for the next ones.
      *
      * @remarks
-     *   Both sides are retained, replacing whatever the wallet held before: the variant that is current takes its own
-     *   side now, and the other is there for the hand-over. A wallet restored from a snapshot written below the
-     *   boundary is on the V1 variant whatever its caller holds, so the ledger-v8 side is what lets it finish that
+     *   Every epoch's key is retained, replacing whatever the wallet held before: the variant that is current takes its
+     *   own now, and the others are there for the hand-overs. A wallet restored from a snapshot written below
+     *   `forks.v9` is on the V1 variant whatever its caller holds, so the ledger-v8 key is what lets it finish that
      *   stretch.
-     * @param keys One ledger version's dust secret key per side of the boundary.
+     * @param keys One ledger version's dust secret key per epoch.
      */
     start(keys: DustKeysByEpoch): Promise<void> {
       return Effect.gen(this, function* () {
@@ -947,14 +1087,16 @@ export function CustomForkingDustWallet<
      *   From `forks.v9` only. Below it the wallet is on its V1 variant, which has no stepped synchronization whatever
      *   keys the wallet holds, and the step is refused with a {@link ManualSyncUnsupportedError}: there the wallet
      *   synchronizes in the background once started. A refusal rejects with the error itself, so `instanceof` tells it
-     *   apart. From it, the V2 variant steps with the ledger-v9 side of the keys.
-     * @param keys One ledger version's dust secret key per side of the boundary.
+     *   apart. From it, the V2 variant steps with the ledger-v9 key, and from `forks.v10` the V3 variant with the
+     *   ledger-v10 one.
+     * @param keys One ledger version's dust secret key per epoch.
      */
     stepSync(keys: DustKeysByEpoch): Promise<void> {
       return runPromiseThrowingFailure(
-        this.runtime.dispatch<void, WalletError | ManualSyncUnsupportedError | WalletRuntimeError>({
+        this.runtime.dispatch<void, WalletError | V3WalletError | ManualSyncUnsupportedError | WalletRuntimeError>({
           [V1Tag]: () => this.#refuseStep(),
           [V2Tag]: (v2) => v2.sync(keys.v9),
+          [V3Tag]: (v3) => v3.sync(keys.v10),
         }),
       );
     }
@@ -1017,6 +1159,10 @@ export function CustomForkingDustWallet<
             v2
               .createDustGenerationTransaction(currentTime, ttl, nightUtxos, nightVerifyingKey, dustReceiverAddress)
               .pipe(Effect.map((tx) => WalletTransaction.adopt('Unproven', tx, v9Stamp))),
+          [V3Tag]: (v3) =>
+            v3
+              .createDustGenerationTransaction(currentTime, ttl, nightUtxos, nightVerifyingKey, dustReceiverAddress)
+              .pipe(Effect.map((tx) => WalletTransaction.adopt('Unproven', tx, v10Stamp))),
         })
         .pipe(Effect.runPromise);
     }
@@ -1025,9 +1171,9 @@ export function CustomForkingDustWallet<
      * Splits Night UTxOs into the ones a registration puts in its guaranteed and fallible sections.
      *
      * @remarks
-     *   Available on both sides of the boundary, and deliberately not part of the seam above: it takes and returns plain
-     *   data — UTxOs, dust generation readings, a fee amount — and touches no transaction at all, so there is nothing
-     *   here that needs proving and nothing the V1 variant cannot answer.
+     *   Available in every epoch, and deliberately not part of the seam above: it takes and returns plain data — UTxOs,
+     *   dust generation readings, a fee amount — and touches no transaction at all, so there is nothing here that needs
+     *   proving and nothing the V1 variant cannot answer.
      */
     splitNightUtxosForDustRegistration(
       currentTime: Date,
@@ -1035,9 +1181,10 @@ export function CustomForkingDustWallet<
       isRegistration: boolean,
     ): Promise<NightUtxoSplitForDustRegistration> {
       return this.runtime
-        .dispatch<NightUtxoSplitForDustRegistration, WalletError>({
+        .dispatch<NightUtxoSplitForDustRegistration, WalletError | V3WalletError>({
           [V1Tag]: (v1) => v1.splitNightUtxosForDustRegistration(currentTime, nightUtxos, isRegistration),
           [V2Tag]: (v2) => v2.splitNightUtxosForDustRegistration(currentTime, nightUtxos, isRegistration),
+          [V3Tag]: (v3) => v3.splitNightUtxosForDustRegistration(currentTime, nightUtxos, isRegistration),
         })
         .pipe(Effect.runPromise);
     }
@@ -1068,6 +1215,13 @@ export function CustomForkingDustWallet<
               ),
               Effect.map(resealAs(transaction)),
             ),
+          [V3Tag]: (v3) =>
+            v10Tx<ledgerV10.UnprovenTransaction>(transaction).pipe(
+              Effect.flatMap((tx) =>
+                v3.attachDustRegistration(tx, currentTime, nightVerifyingKey, dustReceiverAddress, feePayment),
+              ),
+              Effect.map(resealAs(transaction)),
+            ),
         })
         .pipe(Effect.runPromise);
     }
@@ -1086,6 +1240,11 @@ export function CustomForkingDustWallet<
           [V2Tag]: (v2) =>
             v9Tx<ledgerV9.UnprovenTransaction>(transaction).pipe(
               Effect.flatMap((tx) => v2.addDustGenerationSignature(tx, signature)),
+              Effect.map(resealAs(transaction)),
+            ),
+          [V3Tag]: (v3) =>
+            v10Tx<ledgerV10.UnprovenTransaction>(transaction).pipe(
+              Effect.flatMap((tx) => v3.addDustGenerationSignature(tx, signature)),
               Effect.map(resealAs(transaction)),
             ),
         })
@@ -1108,6 +1267,11 @@ export function CustomForkingDustWallet<
               Effect.flatMap((tx) => v2.addDustRegistrationSignature(tx, signature)),
               Effect.map(resealAs(transaction)),
             ),
+          [V3Tag]: (v3) =>
+            v10Tx<ledgerV10.UnprovenTransaction>(transaction).pipe(
+              Effect.flatMap((tx) => v3.addDustRegistrationSignature(tx, signature)),
+              Effect.map(resealAs(transaction)),
+            ),
         })
         .pipe(Effect.runPromise);
     }
@@ -1119,6 +1283,8 @@ export function CustomForkingDustWallet<
             Effect.forEach(transactions, v8Tx<V1AnyTransaction>).pipe(Effect.flatMap((txs) => v1.calculateFee(txs))),
           [V2Tag]: (v2) =>
             Effect.forEach(transactions, v9Tx<AnyTransaction>).pipe(Effect.flatMap((txs) => v2.calculateFee(txs))),
+          [V3Tag]: (v3) =>
+            Effect.forEach(transactions, v10Tx<V3AnyTransaction>).pipe(Effect.flatMap((txs) => v3.calculateFee(txs))),
         })
         .pipe(Effect.runPromise);
     }
@@ -1134,6 +1300,10 @@ export function CustomForkingDustWallet<
           [V2Tag]: (v2) =>
             Effect.all([this.#requireAux(v9Aux), Effect.forEach(transactions, v9Tx<AnyTransaction>)]).pipe(
               Effect.flatMap(([key, txs]) => v2.estimateFee(key, txs, effectiveTtl, currentTime)),
+            ),
+          [V3Tag]: (v3) =>
+            Effect.all([this.#requireAux(v10Aux), Effect.forEach(transactions, v10Tx<V3AnyTransaction>)]).pipe(
+              Effect.flatMap(([key, txs]) => v3.estimateFee(key, txs, effectiveTtl, currentTime)),
             ),
         })
         .pipe(Effect.runPromise);
@@ -1162,6 +1332,14 @@ export function CustomForkingDustWallet<
                 blockData,
               })),
             ),
+          [V3Tag]: (v3) =>
+            Effect.all([this.#requireAux(v10Aux), Effect.forEach(transactions, v10Tx<V3AnyTransaction>)]).pipe(
+              Effect.flatMap(([key, txs]) => v3.balanceTransactions(key, txs, ttl, currentTime)),
+              Effect.map(({ transaction, blockData }) => ({
+                transaction: WalletTransaction.adopt('Unproven', transaction, v10Stamp),
+                blockData,
+              })),
+            ),
         })
         .pipe(Effect.runPromise);
     }
@@ -1170,11 +1348,11 @@ export function CustomForkingDustWallet<
      * Un-records a transaction this wallet paid the fee for, releasing the dust it had booked.
      *
      * @remarks
-     *   A transaction built on the other side of the boundary cannot have had its fee paid by the current variant, so
-     *   there is no dust of it to release and this resolves having done nothing. That is the one place a version
-     *   mismatch is not an error: the facade reverts all three wallets together when a submission fails in a way that
-     *   proves no block holds the transaction, and a refusal here would strand that whole path over a transaction this
-     *   wallet was never holding anything for.
+     *   A transaction built in another epoch than the current variant's cannot have had its fee paid by it, so there is
+     *   no dust of it to release and this resolves having done nothing. That is the one place a version mismatch is not
+     *   an error: the facade reverts all three wallets together when a submission fails in a way that proves no block
+     *   holds the transaction, and a refusal here would strand that whole path over a transaction this wallet was never
+     *   holding anything for.
      * @param transaction The transaction to un-record.
      */
     revertTransaction(transaction: AnyTx): Promise<void> {
@@ -1190,6 +1368,11 @@ export function CustomForkingDustWallet<
               onLeft: () => Effect.void,
               onRight: (tx) => v2.revertTransaction(tx),
             }),
+          [V3Tag]: (v3) =>
+            Either.match(WalletTransaction.unwrapWithin<V3AnyTransaction>(transaction, v10Epoch), {
+              onLeft: () => Effect.void,
+              onRight: (tx) => v3.revertTransaction(tx),
+            }),
         })
         .pipe(Effect.runPromise);
     }
@@ -1201,9 +1384,10 @@ export function CustomForkingDustWallet<
       fee: bigint,
     ): Promise<void> {
       return runPromiseThrowingFailure(
-        this.runtime.dispatch<void, WalletError | V1WalletError>({
+        this.runtime.dispatch<void, WalletError | V1WalletError | V3WalletError>({
           [V1Tag]: (v1) => v1.ensureFeeCoverage(currentTime, nightUtxos, feePayment, fee),
           [V2Tag]: (v2) => v2.ensureFeeCoverage(currentTime, nightUtxos, feePayment, fee),
+          [V3Tag]: (v3) => v3.ensureFeeCoverage(currentTime, nightUtxos, feePayment, fee),
         }),
       );
     }
@@ -1245,11 +1429,14 @@ export function CustomForkingDustWallet<
   };
 }
 
-/** A dust wallet built the way this package ships it: one variant either side of the protocol boundary. */
-export type DustWallet = ForkingDustWallet<V1SyncUpdate, V2SyncUpdate>;
+/** The sync updates of the variants {@link DustWallet} registers, keyed like them. */
+export type DustSyncUpdates = Readonly<{ v1: V1SyncUpdate; v2: V2SyncUpdate; v3: V3SyncUpdate }>;
+
+/** A dust wallet built the way this package ships it: one variant for every ledger epoch. */
+export type DustWallet = ForkingDustWallet<DustSyncUpdates>;
 
 /** The class {@link DustWallet} builds. */
-export type DustWalletClass = ForkingDustWalletClass<V1SyncUpdate, V2SyncUpdate, DefaultDustConfiguration>;
+export type DustWalletClass = ForkingDustWalletClass<DustSyncUpdates, DefaultDustConfiguration>;
 
 /**
  * The probes `DustWallet` asks before it chooses where a fresh start begins: which protocol version the chain is on,
@@ -1264,8 +1451,14 @@ export type DustWalletClass = ForkingDustWalletClass<V1SyncUpdate, V2SyncUpdate,
  *   ```ts
  *   const wallet = CustomForkingDustWallet(
  *     { ...configuration, ...dustWalletProbes(configuration) },
- *     { builder: new V1Builder().withDefaults(), configuration: v1 },
- *     { builder: new V2Builder().withDefaults(), configuration: v2 },
+ *     {
+ *       v1: { builder: new V1Builder().withDefaults(), configuration: v1 },
+ *       v2: { builder: new V2Builder().withDefaults().withMigration(migration), configuration: v2 },
+ *       v3: {
+ *         builder: new V3Builder().withDefaults().withMigration(() => V3Migration.makeCrossLedgerMigration()),
+ *         configuration: v3,
+ *       },
+ *     },
  *   );
  *   ```;
  *
@@ -1286,43 +1479,46 @@ export const dustWalletProbes = (
 });
 
 /**
- * Builds the dust wallet this package ships: the default variant either side of `configuration.forks.v9`.
+ * Builds the dust wallet this package ships: the default variant for every epoch of `configuration.forks`.
  *
  * @remarks
- *   Both variants read the chain through the indexer's dust event subscription and record transaction history in the same
- *   storage. Each is built from the same application configuration, because what they ask for happens to coincide —
- *   with one exception: `dustParameters` is plain rates, and each variant is handed its own ledger version's
+ *   Every variant reads the chain through the indexer's dust event subscription and records transaction history in the
+ *   same storage. Each is built from the same application configuration, because what they ask for happens to coincide
+ *   — with one exception: `dustParameters` is plain rates, and each variant is handed its own ledger version's
  *   `DustParameters` made from them.
  *
- *   **The V1 variant syncs by event replay only.** The projections fast-sync path is a ledger-v9 capability: it needs
- *   four `DustLocalState` APIs that no published ledger-v8 has. That is a permanent property of the V1 variant, not a
- *   gap to be closed.
+ *   **The V1 variant syncs by event replay only.** The projections fast-sync path is a capability from ledger-v9 on: it
+ *   needs four `DustLocalState` APIs that no published ledger-v8 has. That is a permanent property of the V1 variant,
+ *   not a gap to be closed.
  *
- *   **Fee-paying operations work on either side of the boundary**: the active variant answers with its own ledger's
- *   objects, and every result travels as a handle stamped with the epoch that built it.
+ *   **Fee-paying operations work in every epoch**: the active variant answers with its own ledger's objects, and every
+ *   result travels as a handle stamped with the epoch that built it.
  *
  *   **The chain is asked where it is before a variant is chosen.** The indexer this wallet already syncs from answers
- *   which protocol version the chain is on, so a start on a chain past the boundary begins on V2 rather than handing
- *   over immediately. An application that would rather ask something else — a cache, a value it already holds —
- *   supplies its own `chainVersionProbe`; one whose chain cannot be reached loses nothing, because the answer is
- *   best-effort and its absence is the behaviour this wallet had before.
+ *   which protocol version the chain's timeline starts under, so a start on a chain born past a fork begins on that
+ *   fork's variant rather than handing over immediately. An application that would rather ask something else — a cache,
+ *   a value it already holds — supplies its own `chainVersionProbe`; one whose chain cannot be reached loses nothing,
+ *   because the answer is best-effort and its absence is the behaviour this wallet had before.
  *
  *   **With `skipLedgerV8DustHistory`, a fresh start first searches for where the dust timeline reaches the boundary**,
  *   and on a chain that has crossed it starts the V2 variant there, without reading the ledger-v8 dust history. The
  *   search is best-effort too: when it finds nothing, the start is the one described above.
- * @param configuration What the wallet and both its variants are built from, including where the boundary lies.
+ * @param configuration What the wallet and every variant are built from, including where the forks lie.
  * @returns The wallet class.
  */
 export function DustWallet(configuration: DefaultDustConfiguration): DustWalletClass {
-  const { v1, v2, migration } = dustVariantConfigurations(configuration);
+  const { v1, v2, v3, migration } = dustVariantConfigurations(configuration);
   const withProbes: DefaultDustConfiguration & ForkingDustConfiguration = {
     ...configuration,
     ...dustWalletProbes(configuration),
   };
 
-  return CustomForkingDustWallet(
-    withProbes,
-    { builder: new V1Builder().withDefaults(), configuration: v1 },
-    { builder: new V2Builder().withDefaults().withMigration(migration), configuration: v2 },
-  );
+  return CustomForkingDustWallet(withProbes, {
+    v1: { builder: new V1Builder().withDefaults(), configuration: v1 },
+    v2: { builder: new V2Builder().withDefaults().withMigration(migration), configuration: v2 },
+    v3: {
+      builder: new V3Builder().withDefaults().withMigration(() => V3Migration.makeCrossLedgerMigration()),
+      configuration: v3,
+    },
+  });
 }

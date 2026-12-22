@@ -22,7 +22,7 @@ import { fixturesFor } from './fixtures.js';
  * ledger-v8's — is the one that reads it, exactly as it would for a stored payload an application hands back. Building
  * a one-epoch registry instead would route the bytes to ledger-v9, whose deserializer refuses them.
  */
-const traits = lifecycleTransactionTraits(DefaultForkSchedule.v9);
+const traits = lifecycleTransactionTraits(DefaultForkSchedule);
 
 const fixtures = fixturesFor('transaction-lifecycle');
 

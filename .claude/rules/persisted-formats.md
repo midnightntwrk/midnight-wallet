@@ -5,6 +5,7 @@ paths:
   - 'packages/abstractions/src/InMemoryTransactionHistoryStorage.ts'
   - 'packages/*/src/v1/Serialization.ts'
   - 'packages/*/src/v2/Serialization.ts'
+  - 'packages/*/src/v3/Serialization.ts'
   - 'packages/*/src/SnapshotFormat.ts'
   - 'packages/capabilities/src/transactionLifecycle/**'
   - 'packages/serialization-tests/**'
@@ -17,15 +18,15 @@ it was written, by a version we no longer ship.
 
 | Surface | Written by | Format version today |
 | --- | --- | --- |
-| Shielded snapshot | `shielded-wallet/src/v1/Serialization.ts` and `src/v2/Serialization.ts` | `v1` (both) |
-| Unshielded snapshot | `unshielded-wallet/src/v1/Serialization.ts` and `src/v2/Serialization.ts` | `v1` (V1), `v2` (V2) |
-| Dust snapshot | `dust-wallet/src/v1/Serialization.ts` and `src/v2/Serialization.ts` | `v2` (both) |
+| Shielded snapshot | `shielded-wallet/src/v1`, `src/v2` and `src/v3/Serialization.ts` | `v1` (all three) |
+| Unshielded snapshot | `unshielded-wallet/src/v1`, `src/v2` and `src/v3/Serialization.ts` | `v1` (V1), `v2` (V2, V3) |
+| Dust snapshot | `dust-wallet/src/v1`, `src/v2` and `src/v3/Serialization.ts` | `v2` (all three) |
 | Transaction history | `abstractions/src/InMemoryTransactionHistoryStorage.ts` | `v2` |
 | Transaction lifecycle | `capabilities/src/transactionLifecycle/lifecycle.ts` | `v2` |
 
-The three snapshot surfaces have two writers each — the V1 variant on ledger-v8 and the V2 variant on ledger-v9 — and
-each package keeps its version constants, and any upgrade step, in a ledger-free `src/SnapshotFormat.ts` that both
-twins import. A change to either twin's writer is a change to a persisted format.
+The three snapshot surfaces have three writers each — the V1 variant on ledger-v8, the V2 variant on ledger-v9 and the
+V3 variant on ledger-v10 — and each package keeps its version constants, and any upgrade step, in a ledger-free
+`src/SnapshotFormat.ts` that every twin imports. A change to any twin's writer is a change to a persisted format.
 
 Full reasoning: ADR [0008](../../docs/decisions/0008-persisted-format-versioning.md). Glossary: `docs/Design.md`.
 

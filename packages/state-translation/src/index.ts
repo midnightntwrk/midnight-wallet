@@ -12,14 +12,20 @@
 // limitations under the License.
 
 /**
- * The ledger-side v8-to-v9 ledger state translation, as seen from the wallet.
+ * The ledger-side state translations, as seen from the wallet.
  *
- * One function, {@link translateLedgerState}: serialized ledger-v8 state in, serialized ledger-v9 state out. Everything
- * that makes that possible — a WASM module linking both ledgers at once — is built from this package's own `wasm/`
- * crate, which wraps the ledger's translation crate.
+ * One function per translation: {@link translateV8ToV9LedgerState}, serialized ledger-v8 state in and serialized
+ * ledger-v9 state out, and {@link translateV9ToV10LedgerState}, serialized ledger-v9 state in and serialized ledger-v10
+ * state out. Everything that makes that possible — a WASM module linking all three ledgers at once — is built from this
+ * package's own `wasm/` crate, which wraps the ledger's two translation crates.
  *
  * This exists for testing and migration work, not for the wallet's runtime: no wallet code path translates ledger
  * state. See the package README for how to build it.
  */
 
-export { StateTranslationFailedError, translateLedgerState } from './StateTranslation.js';
+export {
+  type StateTranslation,
+  StateTranslationFailedError,
+  translateV8ToV9LedgerState,
+  translateV9ToV10LedgerState,
+} from './StateTranslation.js';

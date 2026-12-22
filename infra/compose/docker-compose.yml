@@ -1,6 +1,6 @@
 services:
   indexer:
-    image: 'ghcr.io/midnight-ntwrk/indexer-standalone:4.4.101'
+    image: 'ghcr.io/midnightntwrk/midnight-indexer:4.5.0-rc.0'
     container_name: indexer_$TESTCONTAINERS_UID
     cap_drop:
       - ALL
@@ -9,7 +9,7 @@ services:
     ports:
       - '127.0.0.1::8088'
     environment:
-      RUST_LOG: 'indexer=debug,chain_indexer=debug,indexer_api=debug,wallet_indexer=debug,indexer_common=debug,fastrace_opentelemetry=off,info'
+      RUST_LOG: 'midnight_indexer=debug,chain_indexer=debug,indexer_api=debug,wallet_indexer=debug,spo_indexer=debug,indexer_common=debug,fastrace_opentelemetry=off,info'
       APP__INFRA__NODE__URL: 'ws://node:9944'
       APP__APPLICATION__NETWORK_ID: 'undeployed'
       APP__INFRA__SECRET: '${APP_INFRA_SECRET}'
@@ -17,7 +17,7 @@ services:
       APP__INFRA__SPO_NODE__BLOCKFROST_ID: 'e2e-test-dummy'
 
     healthcheck:
-      test: ['CMD-SHELL', 'cat /var/run/indexer-standalone/running']
+      test: ['CMD', 'cat', '/var/run/midnight-indexer/running']
       interval: 60s
       timeout: 5s
       retries: 3
@@ -26,7 +26,7 @@ services:
       node:
         condition: service_healthy
   node:
-    image: 'ghcr.io/midnight-ntwrk/midnight-node:2.1.101'
+    image: 'ghcr.io/midnightntwrk/midnight-node:3.0.0-beta.1'
     container_name: node_$TESTCONTAINERS_UID
     cap_drop:
       - ALL

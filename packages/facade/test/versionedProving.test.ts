@@ -262,12 +262,16 @@ describe('Proving with the backend configured for the epoch a transaction belong
       ),
     );
 
-  const v8ServerAndV9Wasm: Partial<DefaultConfiguration> = {
-    provers: { v8: { kind: 'server', url: new URL('http://v8-prover:6300') }, v9: { kind: 'wasm' } },
+  const v8ServerElseWasm: Partial<DefaultConfiguration> = {
+    provers: {
+      v8: { kind: 'server', url: new URL('http://v8-prover:6300') },
+      v9: { kind: 'wasm' },
+      v10: { kind: 'wasm' },
+    },
   };
 
   it('proves a transaction built below the fork with ledger-v8', async () => {
-    const facade = await started(v8ServerAndV9Wasm);
+    const facade = await started(v8ServerElseWasm);
 
     const finalized = await facade.finalizeTransaction(aV8Transaction());
 
@@ -285,7 +289,7 @@ describe('Proving with the backend configured for the epoch a transaction belong
   });
 
   it('refuses a ledger-v9 transaction wearing a ledger-v8 stamp, rather than handing it to a ledger that cannot read it', async () => {
-    const facade = await started(v8ServerAndV9Wasm);
+    const facade = await started(v8ServerElseWasm);
 
     const failure = await facade.finalizeTransaction(aMisstampedV9Transaction()).then(
       () => undefined,
@@ -301,7 +305,10 @@ describe('Proving with the backend configured for the epoch a transaction belong
 
   it('refuses a transaction from a version no backend was configured for, naming that version', async () => {
     const facade = await started({
-      provers: { v9: { kind: 'server', url: new URL('http://v9-prover:6300') } },
+      provers: {
+        v9: { kind: 'server', url: new URL('http://v9-prover:6300') },
+        v10: { kind: 'server', url: new URL('http://v10-prover:6300') },
+      },
     });
 
     const failure = await facade.finalizeTransaction(aV8Transaction()).then(

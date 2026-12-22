@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
@@ -29,7 +30,7 @@ const configuration: DefaultShieldedConfiguration = {
   networkId: NetworkId.NetworkId.Undeployed,
   indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
   txHistoryStorage: new InMemoryTransactionHistoryStorage(TransactionHistory.ShieldedTransactionHistoryEntrySchema),
-  forks: ProtocolVersion.V9NativeForkSchedule,
+  forks: ProtocolVersion.NativeForkSchedule,
 };
 
 /**
@@ -199,13 +200,14 @@ describe('CustomShieldedWallet start', () => {
     const recorder = makeRecorder();
     const v8Keys = ledgerV8.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 1));
     const v9Keys = keysFrom(1);
+    const v10Keys = ledgerV10.ZswapSecretKeys.fromSeed(Buffer.alloc(32, 1));
 
     await Effect.gen(function* () {
       const { wallet } = yield* walletWith(recorder);
-      // Held the way a facade holds it: a wallet it starts with one ledger version's keys per side of the boundary,
-      // of which a single-variant wallet needs only the side its one variant runs on.
+      // Held the way a facade holds it: a wallet it starts with one ledger version's keys per epoch, of which a
+      // single-variant wallet needs only the epoch its one variant runs in.
       const heldByFacade: ShieldedWalletAPI<ShieldedKeysByEpoch> = wallet;
-      yield* Effect.promise(() => heldByFacade.start({ v8: v8Keys, v9: v9Keys }));
+      yield* Effect.promise(() => heldByFacade.start({ v8: v8Keys, v9: v9Keys, v10: v10Keys }));
     }).pipe(Effect.runPromise);
 
     expect(recorder.dispatched).toEqual([v9Keys]);

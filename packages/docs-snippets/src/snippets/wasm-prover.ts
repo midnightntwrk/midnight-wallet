@@ -11,13 +11,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 /*
- * Proving in this process, either side of a protocol boundary.
+ * Proving in this process, in every ledger version's epoch.
  *
  * The bundled prover drives a zkir runtime over bytes and never looks at a ledger version, so — unlike a proof server,
- * which is built against one — the same description serves both ledger versions. Under each key it proves with that
- * ledger version's own key material, since each version's circuits are a generation of their own. Naming it under both
- * `v8` and `v9` covers the whole timeline: the SDK drives each side with its own ledger, and where one side ends and the
- * other begins is `forks.v9`, which the facade presets.
+ * which is built against one — the same description serves every ledger version. Under each key it proves with that
+ * ledger version's own key material, since each version's circuits are a generation of their own. Naming it under `v8`,
+ * `v9` and `v10` covers the whole timeline: the SDK drives each epoch with its own ledger, and where each begins is
+ * read off `forks`, which the facade presets.
  */
 import {
   WalletSeeds,
@@ -48,7 +48,7 @@ const configuration: DefaultConfiguration = {
   relayURL: new URL(`ws://localhost:${NODE_PORT}`),
   // The in-process prover, for every ledger version. Left out, `keyMaterialProvider` reads each ledger version's own
   // published key material, checked against the hashes the ledger release declares; supply one to use your own.
-  provers: { v8: { kind: 'wasm' }, v9: { kind: 'wasm' } },
+  provers: { v8: { kind: 'wasm' }, v9: { kind: 'wasm' }, v10: { kind: 'wasm' } },
   indexerClientConnection: {
     indexerHttpUrl: INDEXER_HTTP_URL,
     indexerWsUrl: INDEXER_WS_URL,

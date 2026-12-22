@@ -12,6 +12,7 @@
 // limitations under the License.
 import { type FacadeState, generateRandomSeed, Token, WalletTransaction } from '@midnightntwrk/wallet-sdk';
 import * as v8 from '@midnightntwrk/wallet-sdk/ledger/v8';
+import * as v10 from '@midnightntwrk/wallet-sdk/ledger/v10';
 import * as v9 from '@midnightntwrk/wallet-sdk/ledger/v9';
 import { Buffer } from 'buffer';
 import * as rx from 'rxjs';
@@ -28,10 +29,10 @@ const initialSenderState = await rx.firstValueFrom(sender.wallet.state().pipe(rx
 const initialBalance = initialSenderState.unshielded.balances[Token.night] ?? 0n;
 
 // Authoring is choosing a ledger version, and the wallet says which: the version the wallets are acting at decides
-// whether the bytes follow ledger-v8's rules or ledger-v9's. It is read when the transaction is
-// built, not once at start — a wallet that follows the chain across the fork moves from one ledger to the other, and
-// the code that authors for it has to move with it. The two bodies below are the same call for call; only the module
-// differs. The handle is sealed with that version, which is how the wallet knows which of its variants may read it.
+// whether the bytes follow ledger-v8's rules, ledger-v9's or ledger-v10's. It is read when the transaction is built, not
+// once at start — a wallet that follows the chain across a fork moves from one ledger to the next, and the code that
+// authors for it has to move with it. The three bodies below are the same call for call; only the module differs. The
+// handle is sealed with that version, which is how the wallet knows which of its variants may read it.
 const makeTransactionBlueprint = (state: FacadeState) => {
   const ttl = new Date(Date.now() + 30 * 60 * 1000);
   const output = { value: initialBalance, owner: receiver.unshieldedKeystore.getAddress(), type: Token.night };
@@ -46,9 +47,18 @@ const makeTransactionBlueprint = (state: FacadeState) => {
     intent.fallibleUnshieldedOffer = v9.UnshieldedOffer.new([], [output], []);
     return v9.Transaction.fromParts(configuration.networkId, undefined, undefined, intent);
   };
+  const authorV10 = () => {
+    const intent = v10.Intent.new(ttl);
+    intent.fallibleUnshieldedOffer = v10.UnshieldedOffer.new([], [output], []);
+    return v10.Transaction.fromParts(configuration.networkId, undefined, undefined, intent);
+  };
   return WalletTransaction.adopt(
     'Unproven',
-    authoredFor < configuration.forks.v9 ? authorV8() : authorV9(),
+    authoredFor < configuration.forks.v9
+      ? authorV8()
+      : authoredFor < configuration.forks.v10
+        ? authorV9()
+        : authorV10(),
     authoredFor,
   );
 };

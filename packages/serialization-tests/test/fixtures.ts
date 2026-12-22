@@ -17,10 +17,13 @@ import { ProtocolVersion, TransactionHistoryFormat } from '@midnightntwrk/wallet
 import { LifecycleFormat } from '@midnightntwrk/wallet-sdk-capabilities/transactionLifecycle';
 import { Serialization as DustV1Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v1';
 import { Serialization as DustV2Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v2';
+import { Serialization as DustV3Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v3';
 import { Serialization as ShieldedV1Serialization } from '@midnightntwrk/wallet-sdk-shielded/v1';
 import { Serialization as ShieldedV2Serialization } from '@midnightntwrk/wallet-sdk-shielded/v2';
+import { Serialization as ShieldedV3Serialization } from '@midnightntwrk/wallet-sdk-shielded/v3';
 import { Serialization as UnshieldedV1Serialization } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
 import { Serialization as UnshieldedV2Serialization } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v2';
+import { Serialization as UnshieldedV3Serialization } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v3';
 
 const FIXTURES_DIR = fileURLToPath(new URL('../fixtures', import.meta.url));
 
@@ -33,13 +36,14 @@ const FIXTURES_DIR = fileURLToPath(new URL('../fixtures', import.meta.url));
 export const BASELINE_DIR = '_baseline';
 
 /**
- * The two wallet variants that write snapshots: V1 on ledger-v8 below `forks.v9`, V2 on ledger-v9 from it.
+ * The wallet variants that write snapshots: V1 on ledger-v8 below `forks.v9`, V2 on ledger-v9 from it, V3 on ledger-v10
+ * from `forks.v10`.
  *
- * Both are real writers of the same surfaces, and a change to either is a change to a persisted format, so the gate
- * runs every check against each. The transaction-history and pending-transaction surfaces have one writer apiece,
- * outside the twins; they are listed under both so that every check has one shape of case to iterate.
+ * All are real writers of the same surfaces, and a change to any is a change to a persisted format, so the gate runs
+ * every check against each. The transaction-history and pending-transaction surfaces have one writer apiece, outside
+ * the twins; they are listed under every variant so that every check has one shape of case to iterate.
  */
-export const WRITERS = ['v1', 'v2'] as const;
+export const WRITERS = ['v1', 'v2', 'v3'] as const;
 
 export type Writer = (typeof WRITERS)[number];
 
@@ -57,7 +61,7 @@ export type Surface = (typeof SURFACES)[number];
  * The format version each writer's code says it writes today, per surface, read from the code rather than restated here
  * — so this cannot drift from the source it is checking.
  *
- * The two variants may write different versions of one surface: the V2 unshielded writer is on `v2`, because its
+ * The variants may write different versions of one surface: the V2 and V3 unshielded writers are on `v2`, because their
  * verifying key carries a tag the V1 writer's bare string does not.
  */
 export const currentVersionOf: Record<Writer, Record<Surface, string>> = {
@@ -72,6 +76,13 @@ export const currentVersionOf: Record<Writer, Record<Surface, string>> = {
     shielded: ShieldedV2Serialization.SNAPSHOT_FORMAT_VERSION,
     unshielded: UnshieldedV2Serialization.SNAPSHOT_FORMAT_VERSION,
     dust: DustV2Serialization.SNAPSHOT_FORMAT_VERSION,
+    'tx-history': TransactionHistoryFormat.CURRENT_FORMAT_VERSION,
+    'transaction-lifecycle': LifecycleFormat.SNAPSHOT_FORMAT_VERSION,
+  },
+  v3: {
+    shielded: ShieldedV3Serialization.SNAPSHOT_FORMAT_VERSION,
+    unshielded: UnshieldedV3Serialization.SNAPSHOT_FORMAT_VERSION,
+    dust: DustV3Serialization.SNAPSHOT_FORMAT_VERSION,
     'tx-history': TransactionHistoryFormat.CURRENT_FORMAT_VERSION,
     'transaction-lifecycle': LifecycleFormat.SNAPSHOT_FORMAT_VERSION,
   },
@@ -193,9 +204,9 @@ export const baselineFilesFor = (writer: Writer, surface: Surface): readonly str
  * Which readers a stored payload could actually be handed.
  *
  * The wallet layer routes a snapshot to the variant that owns its `protocolVersion`, so a payload written below
- * `forks.v9` reaches the V1 reader and one written from it reaches the V2 reader. A build that registers only the V2
- * variant has nothing else to open anything with, so the V2 reader is additionally handed everything — which is the
- * reason the checks in this package run per writer in the first place.
+ * `forks.v9` reaches the V1 reader, one written from it the V2 reader and one written from `forks.v10` the V3 reader. A
+ * build that registers only the V2 or only the V3 variant has nothing else to open anything with, so those readers are
+ * additionally handed everything — which is the reason the checks in this package run per writer in the first place.
  *
  * The combination that is left out is the V1 reader against a payload written past the fork. Routing never produces it,
  * no single-variant build produces it either, and asking for it would hold the V1 reader to a shape it was never going
@@ -214,7 +225,7 @@ export const baselineFilesFor = (writer: Writer, surface: Surface): readonly str
  */
 export const isHandedTo = (writer: Writer, surface: Surface, serialized: string): boolean => {
   if (surface === 'tx-history' || surface === 'transaction-lifecycle') return true;
-  if (writer === 'v2') return true;
+  if (writer !== 'v1') return true;
   const payload: unknown = JSON.parse(serialized);
   const declared =
     typeof payload === 'object' && payload !== null

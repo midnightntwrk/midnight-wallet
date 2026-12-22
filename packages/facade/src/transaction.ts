@@ -21,6 +21,7 @@ import {
   type AnyTx,
   type FinalizedTx,
 } from '@midnightntwrk/wallet-sdk-abstractions';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 
@@ -127,6 +128,7 @@ const inputsOf = (tx: FactsBearingTransaction): TransactionTraits.Inputs => {
   return shielded.length === 0 ? { unshielded } : { unshielded, shielded };
 };
 
+const v10DustGracePeriod = (): bigint => ledgerV10.LedgerParameters.initialParameters().dust.dustGracePeriodSeconds;
 const v9DustGracePeriod = (): bigint => ledgerV9.LedgerParameters.initialParameters().dust.dustGracePeriodSeconds;
 const v8DustGracePeriod = (): bigint => ledgerV8.LedgerParameters.initialParameters().dust.dustGracePeriodSeconds;
 
@@ -157,12 +159,44 @@ export const v9FinalizedTransactionTrait: TransactionTraits.TransactionTrait<led
 };
 
 /**
- * The ledger-v8's reading of a pending transaction.
+ * Ledger-v10's reading of a pending transaction.
  *
  * @remarks
  *   Structurally the same as ledger-v9's — identifiers, a TTL, bytes — against a different ledger version's classes. It
  *   is the classes that make this a separate trait: `instanceof` distinguishes them, each deserializer refuses the
- *   other's bytes, and a grace period is read off that version's own initial parameters.
+ *   others' bytes, and a grace period is read off that version's own initial parameters.
+ */
+export const v10FinalizedTransactionTrait: TransactionTraits.TransactionTrait<ledgerV10.FinalizedTransaction> = {
+  areAllTxIdsIncluded(tx, txIds) {
+    return HashSet.isSubset(HashSet.fromIterable(tx.identifiers()), HashSet.fromIterable(txIds));
+  },
+  deserialize(serialized) {
+    return ledgerV10.Transaction.deserialize('signature', 'proof', 'binding', serialized);
+  },
+  firstId(tx) {
+    return tx.identifiers()[0];
+  },
+  intentHashes: intentHashesOf,
+  inputs: inputsOf,
+  ttl: ttlUnder(v10DustGracePeriod),
+  ids(tx) {
+    return tx.identifiers();
+  },
+  isTx(tx: unknown): tx is ledgerV10.FinalizedTransaction {
+    return tx instanceof ledgerV10.Transaction;
+  },
+  serialize(tx) {
+    return tx.serialize();
+  },
+};
+
+/**
+ * Ledger-v8's reading of a pending transaction.
+ *
+ * @remarks
+ *   Structurally the same as ledger-v9's — identifiers, a TTL, bytes — against a different ledger version's classes. It
+ *   is the classes that make this a separate trait: `instanceof` distinguishes them, each deserializer refuses the
+ *   others' bytes, and a grace period is read off that version's own initial parameters.
  */
 export const v8FinalizedTransactionTrait: TransactionTraits.TransactionTrait<ledgerV8.FinalizedTransaction> = {
   areAllTxIdsIncluded(tx, txIds) {
@@ -224,49 +258,65 @@ const overHandles = <T extends { serialize: () => Uint8Array }>(
   };
 };
 
+/** What reads one ledger version's transactions, given the range of protocol versions that ledger reads. */
+type PerLedger<T> = Readonly<{
+  v8: (epoch: ProtocolVersion.ProtocolVersion.Range) => T;
+  v9: (epoch: ProtocolVersion.ProtocolVersion.Range) => T;
+  v10: (epoch: ProtocolVersion.ProtocolVersion.Range) => T;
+}>;
+
 /**
- * The traits pending transactions are read with, split at the protocol version this chain forks at.
+ * A registry with one entry per ledger version, each over the epoch that ledger version reads under `forks`.
  *
  * @remarks
- *   One trait per ledger version, each reading the handle it is registered for and refusing the other's. That is what
- *   lets a transaction authored before the v9 fork be recognised as stranded once the wallets cross — its bytes can
- *   never be included afterwards — instead of waiting out a TTL for an inclusion that can never happen.
- * @param forkVersion The protocol version this chain forks at.
- * @returns The registry the pending transaction service reads with.
+ *   An epoch that begins where the next one does is empty — ledger-v8's on a chain whose `forks.v9` is the minimum
+ *   supported version, ledger-v9's on one whose `forks.v10` is at `forks.v9` — and gets no entry, the way the proving
+ *   and validation registries leave it out. Ledger-v10's epoch runs from `forks.v10` and is never empty.
  */
-export const finalizedTransactionTraits = (
-  forkVersion: ProtocolVersion.ProtocolVersion,
-): TransactionTraits.VersionedTransactionTrait<FinalizedTx> =>
+const perEpoch = <T>(forks: ProtocolVersion.ForkSchedule, readers: PerLedger<T>): ProtocolVersion.Registry<T> =>
   Either.getOrThrow(
-    ProtocolVersion.makeRegistryFromActivations(
-      forkVersion > ProtocolVersion.MinSupportedVersion
-        ? [
-            {
-              sinceVersion: ProtocolVersion.MinSupportedVersion,
-              value: overHandles(
-                v8FinalizedTransactionTrait,
-                ProtocolVersion.epochOf(ProtocolVersion.MinSupportedVersion, forkVersion),
-              ),
-            },
-            {
-              sinceVersion: forkVersion,
-              value: overHandles(v9FinalizedTransactionTrait, ProtocolVersion.epochOf(forkVersion, forkVersion)),
-            },
-          ]
-        : [
-            {
-              sinceVersion: ProtocolVersion.MinSupportedVersion,
-              value: overHandles(
-                v9FinalizedTransactionTrait,
-                ProtocolVersion.epochOf(ProtocolVersion.MinSupportedVersion, ProtocolVersion.MinSupportedVersion),
-              ),
-            },
-          ],
+    ProtocolVersion.makeRegistry(
+      [
+        { ledger: readers.v8, start: ProtocolVersion.MinSupportedVersion, next: forks.v9 },
+        { ledger: readers.v9, start: forks.v9, next: forks.v10 },
+        { ledger: readers.v10, start: forks.v10, next: ProtocolVersion.MaxSupportedVersion },
+      ]
+        .filter(({ start, next }) => next > start)
+        .map(({ ledger, start }) => {
+          const range = ProtocolVersion.epochIn(start, forks);
+          return { range, value: ledger(range) };
+        }),
     ),
   );
 
+/**
+ * The traits pending transactions are read with, split where the chain hands over to each ledger version.
+ *
+ * @remarks
+ *   One trait per ledger version, each reading the handle it is registered for and refusing the others'. That is what
+ *   lets a transaction authored for one ledger version be recognised as stranded once the wallets cross to the next —
+ *   its bytes can never be included afterwards — instead of waiting out a TTL for an inclusion that can never happen.
+ * @example
+ *   const traits = finalizedTransactionTraits(configuration.forks);
+ *
+ * @param forks Where each ledger version begins on the chain.
+ * @returns The registry the pending transaction service reads with.
+ */
+export const finalizedTransactionTraits = (
+  forks: ProtocolVersion.ForkSchedule,
+): TransactionTraits.VersionedTransactionTrait<FinalizedTx> =>
+  perEpoch(forks, {
+    v8: (epoch) => overHandles(v8FinalizedTransactionTrait, epoch),
+    v9: (epoch) => overHandles(v9FinalizedTransactionTrait, epoch),
+    v10: (epoch) => overHandles(v10FinalizedTransactionTrait, epoch),
+  });
+
 type V8AnyTransaction = ledgerV8.Transaction<ledgerV8.SignatureEnabled, ledgerV8.Proofish, ledgerV8.Bindingish>;
 type V9AnyTransaction = ledgerV9.Transaction<ledgerV9.SignatureEnabled, ledgerV9.Proofish, ledgerV9.Bindingish>;
+type V10AnyTransaction = ledgerV10.Transaction<ledgerV10.SignatureEnabled, ledgerV10.Proofish, ledgerV10.Bindingish>;
+
+/** A transaction of any ledger version the SDK runs, in any proof state. */
+type AnyLedgerTransaction = V8AnyTransaction | V9AnyTransaction | V10AnyTransaction;
 
 /**
  * A transaction as its lifecycle record holds it: the ledger transaction, in whatever proof state the record's state
@@ -274,7 +324,7 @@ type V9AnyTransaction = ledgerV9.Transaction<ledgerV9.SignatureEnabled, ledgerV9
  */
 export type LifecycleTx = Readonly<{
   protocolVersion: ProtocolVersion.ProtocolVersion;
-  transaction: V8AnyTransaction | V9AnyTransaction;
+  transaction: AnyLedgerTransaction;
   /**
    * Which form the record holds it in: `Erased`, the balanced transaction with its proofs erased, which is no finalized
    * transaction; or `Finalized`. Kept beside the bytes because a record that ends while only balanced must not be read
@@ -286,18 +336,22 @@ export type LifecycleTx = Readonly<{
 
 const isV8Transaction = (tx: unknown): tx is V8AnyTransaction => tx instanceof ledgerV8.Transaction;
 const isV9Transaction = (tx: unknown): tx is V9AnyTransaction => tx instanceof ledgerV9.Transaction;
+const isV10Transaction = (tx: unknown): tx is V10AnyTransaction => tx instanceof ledgerV10.Transaction;
+
+/** Whether a transaction is of the ledger version that reads `version` under `forks`. */
+const isOfLedgerAt = (
+  version: ProtocolVersion.ProtocolVersion,
+  forks: ProtocolVersion.ForkSchedule,
+): ((tx: unknown) => tx is AnyLedgerTransaction) =>
+  version >= forks.v10 ? isV10Transaction : version >= forks.v9 ? isV9Transaction : isV8Transaction;
 
 /** The ledger transaction `handle` carries, refused unless it is of the ledger the handle's version names. */
-const carriedIn = (
-  handle: AnyTx,
-  forkVersion: ProtocolVersion.ProtocolVersion,
-): V8AnyTransaction | V9AnyTransaction => {
+const carriedIn = (handle: AnyTx, forks: ProtocolVersion.ForkSchedule): AnyLedgerTransaction => {
   const carried = Either.getOrThrow(
-    WalletTransaction.unwrapWithin<unknown>(handle, ProtocolVersion.epochOf(handle.protocolVersion, forkVersion)),
+    WalletTransaction.unwrapWithin<unknown>(handle, ProtocolVersion.epochIn(handle.protocolVersion, forks)),
   );
-  const isOwnLedger = handle.protocolVersion >= forkVersion ? isV9Transaction : isV8Transaction;
   return Option.getOrThrowWith(
-    Option.liftPredicate(carried, (tx): tx is V8AnyTransaction | V9AnyTransaction => isOwnLedger(tx)),
+    Option.liftPredicate(carried, isOfLedgerAt(handle.protocolVersion, forks)),
     () => new Error(`A transaction stamped ${handle.protocolVersion} does not belong to that version's ledger.`),
   );
 };
@@ -307,15 +361,15 @@ const carriedIn = (
  * erasure, so the record still matches the transaction once it is proven and bound.
  *
  * @example
- *   const held = erasedOf(balancedHandle, configuration.forks.v9);
+ *   const held = erasedOf(balancedHandle, configuration.forks);
  *
  * @param handle The balanced transaction, at any stage.
- * @param forkVersion The protocol version this chain forks at, which says which ledger the handle's bytes are.
+ * @param forks Where each ledger version begins on the chain, which says which ledger the handle's bytes are.
  * @returns The transaction as a balanced record holds it.
  */
-export const erasedOf = (handle: AnyTx, forkVersion: ProtocolVersion.ProtocolVersion): LifecycleTx => ({
+export const erasedOf = (handle: AnyTx, forks: ProtocolVersion.ForkSchedule): LifecycleTx => ({
   protocolVersion: handle.protocolVersion,
-  transaction: carriedIn(handle, forkVersion).eraseProofs(),
+  transaction: carriedIn(handle, forks).eraseProofs(),
   form: 'Erased',
 });
 
@@ -323,15 +377,15 @@ export const erasedOf = (handle: AnyTx, forkVersion: ProtocolVersion.ProtocolVer
  * The finalized transaction `handle` carries, as it is.
  *
  * @example
- *   const held = lifecycleTxOf(finalizedHandle, configuration.forks.v9);
+ *   const held = lifecycleTxOf(finalizedHandle, configuration.forks);
  *
  * @param handle The finalized transaction.
- * @param forkVersion The protocol version this chain forks at, which says which ledger the handle's bytes are.
+ * @param forks Where each ledger version begins on the chain, which says which ledger the handle's bytes are.
  * @returns The transaction as a finalized or submitted record holds it.
  */
-export const lifecycleTxOf = (handle: FinalizedTx, forkVersion: ProtocolVersion.ProtocolVersion): LifecycleTx => ({
+export const lifecycleTxOf = (handle: FinalizedTx, forks: ProtocolVersion.ForkSchedule): LifecycleTx => ({
   protocolVersion: handle.protocolVersion,
-  transaction: carriedIn(handle, forkVersion),
+  transaction: carriedIn(handle, forks),
   form: 'Finalized',
 });
 
@@ -355,7 +409,7 @@ type LedgerTransaction = FactsBearingTransaction & { identifiers(): string[]; se
  * proof-erased; which of the two a record holds is its state's to say, never the bytes', because a simulated prover
  * finalizes a transaction by erasing its proofs.
  */
-const lifecycleTraitOf = <T extends (V8AnyTransaction | V9AnyTransaction) & LedgerTransaction>(
+const lifecycleTraitOf = <T extends AnyLedgerTransaction & LedgerTransaction>(
   isOwn: (tx: unknown) => tx is T,
   readProven: (bytes: Uint8Array) => T,
   readErased: (bytes: Uint8Array) => T,
@@ -415,49 +469,36 @@ const v9LifecycleTrait = (epoch: ProtocolVersion.ProtocolVersion.Range) =>
     epoch,
   );
 
+const v10LifecycleTrait = (epoch: ProtocolVersion.ProtocolVersion.Range) =>
+  lifecycleTraitOf(
+    isV10Transaction,
+    (bytes) => ledgerV10.Transaction.deserialize('signature', 'proof', 'binding', bytes),
+    (bytes) => ledgerV10.Transaction.deserialize('signature', 'no-proof', 'no-binding', bytes),
+    v10DustGracePeriod,
+    epoch,
+  );
+
 /**
- * The traits lifecycle records are read with, split at the protocol version this chain forks at: one per ledger, each
- * reading only its own ledger's transactions, as {@link finalizedTransactionTraits} does for handles.
+ * The traits lifecycle records are read with, split where the chain hands over to each ledger version: one per ledger,
+ * each reading only its own ledger's transactions, as {@link finalizedTransactionTraits} does for handles.
  *
  * @example
- *   const traits = lifecycleTransactionTraits(configuration.forks.v9);
+ *   const traits = lifecycleTransactionTraits(configuration.forks);
  *
- * @param forkVersion The protocol version this chain forks at.
+ * @param forks Where each ledger version begins on the chain.
  * @returns The registry the transaction lifecycle service reads with.
  */
 export const lifecycleTransactionTraits = (
-  forkVersion: ProtocolVersion.ProtocolVersion,
+  forks: ProtocolVersion.ForkSchedule,
 ): TransactionTraits.VersionedTransactionTrait<LifecycleTx> =>
-  Either.getOrThrow(
-    ProtocolVersion.makeRegistryFromActivations(
-      forkVersion > ProtocolVersion.MinSupportedVersion
-        ? [
-            {
-              sinceVersion: ProtocolVersion.MinSupportedVersion,
-              value: v8LifecycleTrait(ProtocolVersion.epochOf(ProtocolVersion.MinSupportedVersion, forkVersion)),
-            },
-            {
-              sinceVersion: forkVersion,
-              value: v9LifecycleTrait(ProtocolVersion.epochOf(forkVersion, forkVersion)),
-            },
-          ]
-        : [
-            {
-              sinceVersion: ProtocolVersion.MinSupportedVersion,
-              value: v9LifecycleTrait(
-                ProtocolVersion.epochOf(ProtocolVersion.MinSupportedVersion, ProtocolVersion.MinSupportedVersion),
-              ),
-            },
-          ],
-    ),
-  );
+  perEpoch(forks, { v8: v8LifecycleTrait, v9: v9LifecycleTrait, v10: v10LifecycleTrait });
 
 /**
  * The transaction a recipe's parts make once merged, each part held as a lifecycle record holds it. Parts of one recipe
  * are all built for one ledger, so a part of another is refused rather than merged.
  *
  * @example
- *   const whole = mergedLifecycleTxs(BalancingRecipe.getTransactions(recipe).map((part) => erasedOf(part, fork)));
+ *   const whole = mergedLifecycleTxs(BalancingRecipe.getTransactions(recipe).map((part) => erasedOf(part, forks)));
  *
  * @param parts The parts, the first of which stamps the result.
  * @returns The merged transaction.
@@ -474,11 +515,13 @@ export const mergedLifecycleTxs = (parts: Arr.NonEmptyReadonlyArray<LifecycleTx>
   }));
 
 const mergedOnOneLedger = (
-  left: V8AnyTransaction | V9AnyTransaction,
-  right: V8AnyTransaction | V9AnyTransaction,
-): Option.Option<V8AnyTransaction | V9AnyTransaction> =>
-  isV9Transaction(left) && isV9Transaction(right)
+  left: AnyLedgerTransaction,
+  right: AnyLedgerTransaction,
+): Option.Option<AnyLedgerTransaction> =>
+  isV10Transaction(left) && isV10Transaction(right)
     ? Option.some(left.merge(right))
-    : isV8Transaction(left) && isV8Transaction(right)
+    : isV9Transaction(left) && isV9Transaction(right)
       ? Option.some(left.merge(right))
-      : Option.none();
+      : isV8Transaction(left) && isV8Transaction(right)
+        ? Option.some(left.merge(right))
+        : Option.none();

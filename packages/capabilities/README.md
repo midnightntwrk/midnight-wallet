@@ -95,7 +95,7 @@ try {
 }
 ```
 
-### Proving, either side of a protocol boundary
+### Proving in every epoch of the fork schedule
 
 A proving backend is written against one ledger version — it drives that version's `Transaction.prove` with that
 version's cost model, and frames its proof-server requests with that version's payload helpers. Backends are therefore
@@ -108,31 +108,32 @@ import { makeDefaultVersionedProvingService } from '@midnightntwrk/wallet-sdk-ca
 // Either<VersionedProvingService<AnyVersionUnboundTransaction, AnyVersionUnprovenTransaction>,
 //        ProvingConfigurationError>
 const service = makeDefaultVersionedProvingService(
-  { provers: { v8: { kind: 'server', url: v8ProofServer }, v9: { kind: 'wasm' } } },
+  { provers: { v8: { kind: 'server', url: v8ProofServer }, v9: { kind: 'wasm' }, v10: { kind: 'wasm' } } },
   forks,
 );
 ```
 
-- `provers` wins over `provingServerUrl`; naming neither is a `ProvingConfigurationError`. `v9` is required and `v8` is
-  optional: a version below `forks.v9` with no `v8` backend fails with `UnsupportedProvingVersionError`.
-- `provingServerUrl` is one server under every key, driven by each ledger version on its own side of `forks.v9`. That is
-  what makes the single-URL form frame correctly on both sides; whether one server can actually prove both is an
+- `provers` wins over `provingServerUrl`; naming neither is a `ProvingConfigurationError`. `v10` is required and `v8`
+  and `v9` are optional: a version in an epoch whose ledger version has no backend fails with
+  `UnsupportedProvingVersionError`. `v8` proves below `forks.v9`, `v9` from it up to `forks.v10`, `v10` from
+  `forks.v10`.
+- `provingServerUrl` is one server under every key, driven by each ledger version in its own epoch. That is what makes
+  the single-URL form frame correctly in each; whether one server can actually prove for every ledger version is an
   operational fact about that server, not something the SDK enforces.
-- Each registered backend refuses the other ledger version's transaction with `ProvingEpochMismatchError` rather than
+- Each registered backend refuses another ledger version's transaction with `ProvingEpochMismatchError` rather than
   handing it to a ledger that cannot read it.
 - A `server` backend takes `maxConcurrentRequests`, the most requests it has waiting at its proof server at once. It
   defaults to 10, the places a proof server has in its queue as released; a server run with a larger `--job-capacity`
   can be given more (`{ kind: 'server', url, maxConcurrentRequests: 32 }`). `provingServerUrl` always uses the default.
-  The cap is per backend, not per proof server: `provingServerUrl` registers its one server as two backends, one per
-  ledger version, each with its own cap, so a wallet proving for both ledger versions at once can have twice the cap
+  The cap is per backend, not per proof server: `provingServerUrl` registers its one server as a backend per ledger
+  version, each with its own cap, so a wallet proving for several ledger versions at once can have a multiple of the cap
   waiting there. A request the server then refuses is sent again.
-- `makeV9ServerProvingServiceEffect` / `makeV9WasmProvingServiceEffect` build a single ledger-v9 backend, a
-  `V9ProvingServiceEffect` over `V9UnprovenTransaction`; `makeV8ServerProvingServiceEffect` /
-  `makeV8WasmProvingServiceEffect` are their ledger-v8 twins (`V8ProvingServiceEffect`, `V8UnprovenTransaction`). The
-  facade's `provingService` takes a prover over both ledger versions; to prove with one ledger version's backend alone,
-  name it in `provers` (`{ v9: { kind: 'wasm' } }`) instead.
-- `makeV9SimulatorProvingServiceEffect` / `makeV8SimulatorProvingServiceEffect` erase proofs instead of proving them,
-  for the in-memory simulator.
+- `makeV10ServerProvingServiceEffect` / `makeV10WasmProvingServiceEffect` build a single ledger-v10 backend, a
+  `V10ProvingServiceEffect` over `V10UnprovenTransaction`; the `V9` and `V8` functions and types are their ledger-v9 and
+  ledger-v8 twins. The facade's `provingService` takes a prover over every ledger version; to prove with one ledger
+  version's backend alone, name it in `provers` (`{ v10: { kind: 'wasm' } }`) instead.
+- `makeV10SimulatorProvingServiceEffect`, `makeV9SimulatorProvingServiceEffect` and
+  `makeV8SimulatorProvingServiceEffect` erase proofs instead of proving them, for the in-memory simulator.
 
 ### Reading a failed submission
 
@@ -197,6 +198,8 @@ record shows.
 
 - `classifySubmissionFailure` - Reads whether a rejected submission proves no block holds the transaction
 - `SubmissionFailure` - Tagged enum `NotIncluded` | `Undetermined` returned by `classifySubmissionFailure`
+- `makeV10SimulatorSubmissionService`, `makeV9SimulatorSubmissionService` - Submit to the in-memory simulator of that
+  ledger version, answering as a node would
 
 ## License
 

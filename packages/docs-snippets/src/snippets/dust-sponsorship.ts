@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import * as v8 from '@midnightntwrk/wallet-sdk/ledger/v8';
+import * as v10 from '@midnightntwrk/wallet-sdk/ledger/v10';
 import * as v9 from '@midnightntwrk/wallet-sdk/ledger/v9';
 import {
   type FacadeState,
@@ -103,7 +104,19 @@ const prepareTransactionToBalance = async (state: FacadeState): Promise<UnboundT
       v9.LedgerParameters.initialParameters().transactionCostModel.runtimeCostModel,
     );
   };
-  const proven = await (authoredFor < configuration.forks.v9 ? authorV8() : authorV9());
+  const authorV10 = () => {
+    const intent = v10.Intent.new(ttl);
+    intent.fallibleUnshieldedOffer = v10.UnshieldedOffer.new([], [output], []);
+    return v10.Transaction.fromParts(configuration.networkId, undefined, undefined, intent).prove(
+      aFakeProvingProvider,
+      v10.LedgerParameters.initialParameters().transactionCostModel.runtimeCostModel,
+    );
+  };
+  const proven = await (authoredFor < configuration.forks.v9
+    ? authorV8()
+    : authoredFor < configuration.forks.v10
+      ? authorV9()
+      : authorV10());
   // A transaction an application built for itself is handed to the wallet as a handle, saying which ledger version
   // made it.
   return WalletTransaction.adopt('Unbound', proven, authoredFor);

@@ -15,13 +15,13 @@
  * The contract every shielded wallet composition fulfils, and the state it emits.
  *
  * @remarks
- *   Shared by the single-variant composition (`SingleVariantShieldedWallet.ts`) and the one that spans a protocol
- *   boundary (`ShieldedWallet.ts`), and kept apart from both so that neither has to import the other to speak the same
- *   API. Nothing here knows how many variants are running: a state emission arrives already bound to the capabilities
- *   of the variant that produced it, and everything below that binding is plain data.
+ *   Shared by the single-variant composition (`SingleVariantShieldedWallet.ts`) and the one that spans the fork schedule
+ *   (`ShieldedWallet.ts`), and kept apart from both so that neither has to import the other to speak the same API.
+ *   Nothing here knows how many variants are running: a state emission arrives already bound to the capabilities of the
+ *   variant that produced it, and everything below that binding is plain data.
  *
  *   Nor does anything here name a ledger version. The data it speaks is declared in `types/ShieldedWalletTypes.ts`, which
- *   both variants are stated in, and a variant's own core state travels sealed, readable only by that variant.
+ *   every variant is stated in, and a variant's own core state travels sealed, readable only by that variant.
  */
 import {
   type AnyTx,
@@ -57,9 +57,9 @@ import {
  *
  * @remarks
  *   Binding is the point. The capabilities that understand a state and the state itself must be chosen together, in the
- *   branch where the producing variant is known; the two variants' capability types are structurally identical, so a
- *   capability of one would type-check against a state of the other and be wrong at runtime. Once bound there is
- *   nothing left to mis-pair, and everything below is version-agnostic plain data.
+ *   branch where the producing variant is known; the variants' capability types are structurally identical, so a
+ *   capability of one would type-check against a state of another and be wrong at runtime. Once bound there is nothing
+ *   left to mis-pair, and everything below is version-agnostic plain data.
  */
 type ShieldedProjections<TSerialized> = Readonly<{
   progress: () => SyncProgress.SyncProgress;
@@ -79,7 +79,7 @@ type ShieldedProjections<TSerialized> = Readonly<{
  * What a variant reads its own state through: the part of its capability set the wallet state projects, and no more.
  *
  * @remarks
- *   Coins, balances and keys are read through the contracts both variants share (`types/ShieldedWalletCapabilities.ts`).
+ *   Coins, balances and keys are read through the contracts every variant shares (`types/ShieldedWalletCapabilities.ts`).
  *   Serialization is each variant's own, because its deserialization fails with that variant's errors, so only the
  *   `serialize` half is asked for here.
  */
@@ -219,7 +219,7 @@ export type ShieldedWalletAPI<TKeys = never, TSerialized = string> = {
    * @example
    *   ```typescript
    *   const wallet = ShieldedWallet(configuration).restore(snapshot);
-   *   await wallet.start({ v8: v8Keys, v9: v9Keys });
+   *   await wallet.start({ v8: v8Keys, v9: v9Keys, v10: v10Keys });
    *   ```;
    *
    * @param keys The ledger keys this wallet synchronizes with.
@@ -339,13 +339,13 @@ export type ShieldedWalletAPI<TKeys = never, TSerialized = string> = {
  * The configuration a default {@link ShieldedWallet} is built from.
  *
  * @remarks
- *   Declared by this package rather than aliased to a variant's configuration. A wallet that spans a protocol boundary is
+ *   Declared by this package rather than aliased to a variant's configuration. A wallet that spans the fork schedule is
  *   built from more than one variant, so no single variant's configuration can be the wallet's public contract: the
  *   package states what it asks an application for, and maps it onto whichever variants it registers.
  *
  *   The field types are still the ones the variants declare, because they are version-agnostic — `configuration.test.ts`
- *   asserts that this type remains interchangeable with what _both_ variants are built from, so a divergence surfaces
- *   as a compile error here instead of as a wallet that cannot be built for one of its variants.
+ *   asserts that this type remains interchangeable with what _every_ variant is built from, so a divergence surfaces as
+ *   a compile error here instead of as a wallet that cannot be built for one of its variants.
  */
 export type DefaultShieldedConfiguration = {
   networkId: NetworkId.NetworkId;
@@ -356,24 +356,24 @@ export type DefaultShieldedConfiguration = {
    * How long after a transaction's details first fail to arrive the wallet keeps asking the indexer for them often,
    * before asking about once a minute; it never gives up. A lookup the indexer refuses, with a 4xx response other than
    * 429 or a GraphQL error, is not asked again until more of the transaction arrives, the wallet starts again, or it
-   * hands over to the V2 variant. Default: 10 minutes.
+   * hands over to a later variant. Default: 10 minutes.
    */
   transactionDetailsRetryWindow?: Duration.DurationInput;
   /**
    * Where each ledger version begins on this chain: under `v9`, the protocol version at which it hands over from
-   * ledger-v8 to ledger-v9.
+   * ledger-v8 to ledger-v9, and under `v10` the one at which it hands over from ledger-v9 to ledger-v10.
    *
    * @remarks
-   *   Required, and deliberately without a default: the wallet registers one variant either side of the boundary, so a
-   *   wrong value does not degrade — it decides which ledger version reads the chain. Below `forks.v9` the ledger-v8
-   *   variant is active; from it, the ledger-v9 one. The SDK cannot guess it, because it is a property of the chain the
-   *   application points at, not of the SDK.
+   *   Required, and deliberately without a default: the wallet registers a variant for each epoch, so a wrong value does
+   *   not degrade — it decides which ledger version reads the chain. Below `forks.v9` the ledger-v8 variant is active;
+   *   from it until `forks.v10`, the ledger-v9 one; from `forks.v10`, the ledger-v10 one. The SDK cannot guess it,
+   *   because it is a property of the chain the application points at, not of the SDK.
    *
-   *   A map keyed by ledger version rather than a single number, so the next hard fork adds a key instead of changing the
-   *   shape of every application's configuration — see {@link ProtocolVersion.ForkSchedule}. A node reporting a 2.x
-   *   runtime version reports protocol version `2000000`, which is therefore the value for a ledger-v9-native chain —
-   *   published as `ProtocolVersion.V9NativeForkVersion`. The final mainnet fork constant is not yet fixed; it will
-   *   join that one once it is, and this field keeps working unchanged.
+   *   A map keyed by ledger version rather than a single number, so a hard fork adds a key instead of changing the shape
+   *   of every application's configuration — see {@link ProtocolVersion.ForkSchedule}. The node lines report protocol
+   *   versions `2000000` and `3000000` at their forks, published together as `ProtocolVersion.NativeForkSchedule`. The
+   *   final mainnet fork constants are not yet fixed; they will join those once they are, and this field keeps working
+   *   unchanged.
    */
   forks: ProtocolVersion.ForkSchedule;
   /**
