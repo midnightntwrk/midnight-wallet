@@ -100,17 +100,21 @@ will return as soon as the release workflow runs again.
 
 ---
 
-## Release Lines: `main` (2.x) and `v1` (1.x)
+## Release Lines: `main` (2.x), `v3` (3.x) and `v1` (1.x)
 
 The SDK had **two release lines**, because the 2.x line migrated from `@midnight-ntwrk/ledger-v8` to
 `@midnightntwrk/ledger-v9` (a breaking change). 2.x was built on a `v2` branch until it merged into `main`; that branch
 is retired. 2.0.0 was released on 2026-11-05, and 2.x owns the `latest` dist-tag. The 1.x line on `v1` is retired too:
-1.x gets no more releases, and only `main` is released from.
+1.x gets no more releases.
 
-| Branch | Line | Ledger                          | Publishes as                                                                |
-| ------ | ---- | ------------------------------- | --------------------------------------------------------------------------- |
-| `main` | 2.x  | v8 below `forks.v9`, v9 from it | `latest` dist-tag, `rc` during a release candidate, canaries under `canary` |
-| `v1`   | 1.x  | v8                              | retired: no more releases; nothing is pushed to `v1`                        |
+The 3.x line adds `@midnightntwrk/ledger-v10` (a breaking change) and is built the same way, on a `v3` branch until it
+merges into `main`. Its release candidates are released from `v3`, so `main` can still ship 2.x releases meanwhile.
+
+| Branch | Line | Ledger                              | Publishes as                                                                |
+| ------ | ---- | ----------------------------------- | --------------------------------------------------------------------------- |
+| `main` | 2.x  | v8 below `forks.v9`, v9 from it     | `latest` dist-tag, `rc` during a release candidate, canaries under `canary` |
+| `v3`   | 3.x  | as `main`, and v10 from `forks.v10` | `rc` dist-tag, canaries under `canary-v3`                                   |
+| `v1`   | 1.x  | v8                                  | retired: no more releases; nothing is pushed to `v1`                        |
 
 How releases work:
 
@@ -125,7 +129,10 @@ How releases work:
 - `v1` is the retired 1.x branch. It is kept as it was, and nothing is pushed to it: its own `.github/workflows/cd.yml`
   still publishes on a push to `v1`, including the retired `@midnight-ntwrk` alias, so a push there would release 1.x
   again.
-- All work targets `main`.
+- `v3` is in `rc` pre-release mode, and its release PR (`changeset-release/v3`) releases `X.Y.Z-rc.N` under `rc`. For
+  `v3` only, `.changeset/config.json` has `"baseBranch": "v3"` and `.github/workflows/cd.yml` lists `v3`, so that CD
+  runs there; both go back to `main` when `v3` merges, with `yarn changeset pre exit` for the stable 3.0.0.
+- All work targets `main`, apart from ledger-v10 work, which targets `v3` until it merges.
 
 ## Known Install Warnings
 
