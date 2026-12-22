@@ -1,5 +1,18 @@
 # @midnightntwrk/wallet-sdk-runtime
 
+## 2.0.2-rc.0
+
+### Patch Changes
+
+- 0e5f095: fix(runtime): make every `stop()` called while the wallet is stopping wait until it has stopped
+
+  A second `stop()` used to resolve at once, before the wallet had stopped.
+
+- Updated dependencies [9be9a24]
+- Updated dependencies [0e5f095]
+  - @midnightntwrk/wallet-sdk-abstractions@4.0.0-rc.0
+  - @midnightntwrk/wallet-sdk-utilities@1.3.2-rc.0
+
 ## 2.0.1
 
 ### Patch Changes
