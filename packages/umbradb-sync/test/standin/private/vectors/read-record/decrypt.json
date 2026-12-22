@@ -1,0 +1,473 @@
+{
+  "about": "The test wallet's half of a read record (docs/private-sync/shielded/read-record.md) for the two wallets of the shielded submodules' fixture chain, from one run of it: each wallet's keys (a fixture wallet's keys, made for the vectors from a fixed stream of 32 bytes: the encryption secret as the scalar the scan takes, the coin public key as the ledger's package gives it), then for each output the scan matched: its entry of file/commitments, its read record, the six pads Poseidon(k, i) of the entry's point (32 bytes little-endian each), elements 1 to 5 rebuilt from the record and the pads, the coin decrypted (nonce, token type, value) and its commitment recomputed with the wallet's coin public key, whose first 16 bytes are the record's. `others`: the other wallet's outputs read as if their entries had matched, with the reason each does not settle.",
+  "wallets": [
+    {
+      "name": "A",
+      "stream": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "secret": "47ac7cd5413691919882b7c33ddb57f7852cbacdfedb76231c51aa191d96f101",
+      "coinPublicKey": "b5a4f571f281f4267a36480a23f6039277a20cf3d11f473c4eaf8619dc44c5fd",
+      "outputs": [
+        {
+          "position": 0,
+          "entry": "50ba4092432439ecd9f5208d116c0b5b6f63a2254e730fd49aa22ee3516564d26ce9e54e",
+          "record": "6db9f0f61b8e1548facbd16fa1e382b43d1ac65ffad0256f13173817d3569d62181b23b20d8ee25a8ef5787d7ae4bee32923cdb812c690c7e2077fc7e2d99f66b61ecac647c9065c7dee2d7660d913f7a644631a72944705f124d25075344de6adf6",
+          "pads": [
+            "6ce9e54ee37b97924a4ac9aedd264ac7ad3d655ad32e71bb932452d6dae6255e",
+            "582c57243eeea8582f2cc9aa414a52a983bba5c0bd1d827d26cdb9110e226c52",
+            "1608d2ceb7639d604929841fd5f3ecd3ca9ec262815935687766ee7fb470e229",
+            "23d22fce499f47118710c5211d5bf2bcbe477f262380a09c8a44f4c850129858",
+            "cdb812c690c7e2077fc7e2d99f66b61ecac647c9065c7dee2d7660d913f7a644",
+            "371972944705f124d25075344de6adf60f81da7b0b01624f3a15253af395e316"
+          ],
+          "elements": [
+            "3d2d57243eeea8582f2cc9aa414a52a983bba5c0bd1d827d26cdb9110e226c52",
+            "1ac65ffad0256f13173817d3569d62181b23b20d8ee25a8ef5787d7ae4bee329",
+            "23d22fce499f47118710c5211d5bf2bcbe477f262380a09c8a44f4c850129858",
+            "cdb812c690c7e2077fc7e2d99f66b61ecac647c9065c7dee2d7660d913f7a644",
+            "631a72944705f124d25075344de6adf60f81da7b0b01624f3a15253af395e316"
+          ],
+          "coin": {
+            "nonce": "04be8d2b19c2d1b2cd0e93b381a975445084efaa0c8925267e128ffa2f4e01e5",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "300"
+          },
+          "commitment": "6db9f0f61b8e1548facbd16fa1e382b48aa9f38b122c52422a04c16482776a8e"
+        },
+        {
+          "position": 1,
+          "entry": "3b833c8670c764531faa56e122b19e064957fd26b8cb4d3e90a934936b9a6b0804b0d263",
+          "record": "9c349ca237579fb67260f2afc0882c4950117afcfaf747dc812bca7f2046a49063ef0646fe76cb8c3c63a9d450988bd25c2b60d9ea921596c976624ba05c00c27ece212e68c5349517ccc57dec848fd748655b3e8f27745f16e2951751c4ec13287b",
+          "pads": [
+            "04b0d2632d702e7945b66ddeb2a18fcc53bd11712d9711dcdda95270a834b059",
+            "c4d03a839732ca2be5ce4224fd9d4de852ee89b4cbf4683ef859dec2b55db557",
+            "4d3e42c194dc480757b9d1d9283d4bcb72f24dc220360215365aae19fe8d745c",
+            "2bdac21bc3bc8f0e6da9626edc084a35a0d3689ef92e207d57fe8d4e71df2734",
+            "60d9ea921596c976624ba05c00c27ece212e68c5349517ccc57dec848fd74865",
+            "f73d8f27745f16e2951751c4ec13287b23c4056d1e64b25fc421d93b3efdf366"
+          ],
+          "elements": [
+            "50d13a839732ca2be5ce4224fd9d4de852ee89b4cbf4683ef859dec2b55db557",
+            "117afcfaf747dc812bca7f2046a49063ef0646fe76cb8c3c63a9d450988bd25c",
+            "2bdac21bc3bc8f0e6da9626edc084a35a0d3689ef92e207d57fe8d4e71df2734",
+            "60d9ea921596c976624ba05c00c27ece212e68c5349517ccc57dec848fd74865",
+            "5b3e8f27745f16e2951751c4ec13287b23c4056d1e64b25fc421d93b3efdf366"
+          ],
+          "coin": {
+            "nonce": "c43bba39636b937ad410ae461d6745987c14f83b56958a272d4f26379afd5d8c",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "100"
+          },
+          "commitment": "9c349ca237579fb67260f2afc0882c493a27f06d8da5eb6ae7bdd8eef1554064"
+        },
+        {
+          "position": 2,
+          "entry": "321fd46746c2bd248e9a70ba245210e13d647c82c930b62d4e281f7f39a849d2ed55959b",
+          "record": "e45d3eaae3a1db658d72a199b9f6d91a1129cb1e3071b8927ea0fbf93911af388f624f2e847c0e1aa8686876f46cefb51e13f3a626490cc6b92ad586ec2192a437dfd24e78675cc2a5da99d251d1f06c126308d1254425ee364afa4b9c08a7c8fdbf",
+          "pads": [
+            "ed55959b9585db56906524987943f2a7bde710ae3646a6677afd4f7dbd65b802",
+            "ebe5d23e7c5bf7b9b2785c8f1dd4b9517fa0db1f63504cc787eb90b7a075ef3c",
+            "e1057fda02d6e152d947174e8c4a535263439ad177ee004da6e7dab262db421e",
+            "13099a3c03939152f04895665828a570bacd5779917e34650ec14784bae40222",
+            "f3a626490cc6b92ad586ec2192a437dfd24e78675cc2a5da99d251d1f06c1263",
+            "40d0254425ee364afa4b9c08a7c8fdbf9a2d10847c9193f26971ed2e7719d138"
+          ],
+          "elements": [
+            "11e6d23e7c5bf7b9b2785c8f1dd4b9517fa0db1f63504cc787eb90b7a075ef3c",
+            "29cb1e3071b8927ea0fbf93911af388f624f2e847c0e1aa8686876f46cefb51e",
+            "13099a3c03939152f04895665828a570bacd5779917e34650ec14784bae40222",
+            "f3a626490cc6b92ad586ec2192a437dfd24e78675cc2a5da99d251d1f06c1263",
+            "08d1254425ee364afa4b9c08a7c8fdbf9a2d10847c9193f26971ed2e7719d138"
+          ],
+          "coin": {
+            "nonce": "48c59f556ee2b02bc7b3e2eb8464e53cff0b94b20420195bc2809b410a147326",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "200"
+          },
+          "commitment": "e45d3eaae3a1db658d72a199b9f6d91a014e6d670f603221d68844de6cf0cc6c"
+        },
+        {
+          "position": 6,
+          "entry": "f245e1ded589f8a5ad7570e8578843dda07197b1230938605e5b59797835f4398d47646b",
+          "record": "e5fa2d959128b890576a9c25a007b8a67428c9c8fd26e635165764789afab84e67afac02b73ba32b917ec22b5dca29da3055bd8f148b7ee2bf318c843780d8c375737caf7665b5d569d38c937a7485f80039e34e692c73d0dc164360d7d379eb3212",
+          "pads": [
+            "8d47646bc5bd311e887c2512c8b6f805e22aebbe34de3b3fb98626d2c1913d20",
+            "8fb0f61cefd12ee4cf5d8b9760351e2508eb91930eea6a7096cf68e3b1f14736",
+            "00ed3a54b2a84b785b9cc1250fd1a8889dab05836fee0cbc46b022748e21db2f",
+            "55912a600184d126f5cdbf8ea4339b960158e9e8645e20e98ca2bbb108809e6f",
+            "bd8f148b7ee2bf318c843780d8c375737caf7665b5d569d38c937a7485f80039",
+            "9d4e692c73d0dc164360d7d379eb3212386872bebfc83ef185d409ab8f5c8802"
+          ],
+          "elements": [
+            "74b1f61cefd12ee4cf5d8b9760351e2508eb91930eea6a7096cf68e3b1f14736",
+            "28c9c8fd26e635165764789afab84e67afac02b73ba32b917ec22b5dca29da30",
+            "55912a600184d126f5cdbf8ea4339b960158e9e8645e20e98ca2bbb108809e6f",
+            "bd8f148b7ee2bf318c843780d8c375737caf7665b5d569d38c937a7485f80039",
+            "e34e692c73d0dc164360d7d379eb3212386872bebfc83ef185d409ab8f5c8802"
+          ],
+          "coin": {
+            "nonce": "28dc8da9743dea9dfbc7b674ebe7a5de1101fd33ccb41ed5371209e93b08ffe5",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "70"
+          },
+          "commitment": "e5fa2d959128b890576a9c25a007b8a6f188cf14d8c2f65a9379351b0a3bb64d"
+        },
+        {
+          "position": 8,
+          "entry": "9e8cbe360b1987bf1945f12646e749ed1276bbe0c2d1aa8171b4141e6b4868609aa73f2c",
+          "record": "96a45b01869e5084275d71c5cf33d9c45a01a227c897959e711061f98737b57437d85d2d20ed223d855f3b32cecb1699601131e3e896b123493364295e99a2d82a9ae1badcb9908759b686027deaffe86b215bd5af269576e0cf22046cc1e9c90585",
+          "pads": [
+            "9aa73f2ce8b35fe4f16161fd4debe13ac5f381ea332a2ec816e0e50d197fb505",
+            "0befef3b5925f00e5c4a65b8518c9c5d8c8e893a9aa76e6073acdfe72eca2403",
+            "19257187d3b7b55d9b6b56a554131a99edfefee41a3dee1f9099adad860f2f60",
+            "113a01f6be443a528d1dcf9dde7b04de91ec4fd4bf01647a4b45b0b2ef91a828",
+            "31e3e896b123493364295e99a2d82a9ae1badcb9908759b686027deaffe86b21",
+            "1fd5af269576e0cf22046cc1e9c905857e9c248fa3358502cfb661b6bb4f6249"
+          ],
+          "elements": [
+            "5aefef3b5925f00e5c4a65b8518c9c5d8c8e893a9aa76e6073acdfe72eca2403",
+            "01a227c897959e711061f98737b57437d85d2d20ed223d855f3b32cecb169960",
+            "113a01f6be443a528d1dcf9dde7b04de91ec4fd4bf01647a4b45b0b2ef91a828",
+            "31e3e896b123493364295e99a2d82a9ae1badcb9908759b686027deaffe86b21",
+            "5bd5af269576e0cf22046cc1e9c905857e9c248fa3358502cfb661b6bb4f6249"
+          ],
+          "coin": {
+            "nonce": "e87cb640c4dde81375f5a2e2e2a15a9eea5e2e3bd2e54e65cfa1842045076a4f",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "60"
+          },
+          "commitment": "96a45b01869e5084275d71c5cf33d9c4e3228bfde7fb380438b159967c207665"
+        },
+        {
+          "position": 9,
+          "entry": "f098a3bc384125ea005d9d6d239722d825a3e8d483531a3ae0b6f679e996c04cb8b23328",
+          "record": "e48f45cdcea169676bc37fe7b43db95f7d5efea10752d31439d69d6c05c20744d536ba79fc81afe5f577a257c09bcd1072e2b501e6f468d3caf9a3a63a4b5f5c6733ba9d7c3eaddc75abb8083ac00644794f6e5cc4c5c95b1bf84b5de6318fef5b85",
+          "pads": [
+            "b8b23328083caf87700bd61e341e9a7afcdbcc051012b6a3d6baf9d7db65883c",
+            "0b054898820e9f79ab8100beb2753304bd24a03e7bd77d4388f2028345c9044e",
+            "319f4363f911f2306e3e17379ddc87ea9354126b7ccf18b6101f4ff854037a71",
+            "e23efe01fd4f1e1ee6456452651b6b3df9243c662bc02368ee1c33f50668ec68",
+            "b501e6f468d3caf9a3a63a4b5f5c6733ba9d7c3eaddc75abb8083ac00644794f",
+            "3c5cc4c5c95b1bf84b5de6318fef5b85e4e2d0917902028055fc9318b5ce0f6a"
+          ],
+          "elements": [
+            "7d054898820e9f79ab8100beb2753304bd24a03e7bd77d4388f2028345c9044e",
+            "5efea10752d31439d69d6c05c20744d536ba79fc81afe5f577a257c09bcd1072",
+            "e23efe01fd4f1e1ee6456452651b6b3df9243c662bc02368ee1c33f50668ec68",
+            "b501e6f468d3caf9a3a63a4b5f5c6733ba9d7c3eaddc75abb8083ac00644794f",
+            "6e5cc4c5c95b1bf84b5de6318fef5b85e4e2d0917902028055fc9318b5ce0f6a"
+          ],
+          "coin": {
+            "nonce": "2d5f5ea458c12208685f55ce242bbceaa265679105e0cc3f678308c846ca9672",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "50"
+          },
+          "commitment": "e48f45cdcea169676bc37fe7b43db95f183ea49e54960cbd455be35b78495ffc"
+        },
+        {
+          "position": 11,
+          "entry": "38ecf33c9fd8b93adbf43fcf654f56daae89a154bcc9480152b3f607f1cb1b047b752fb1",
+          "record": "07a72e5e9b92f5bf8c0965e6078518786b7c6695c74f51451ebee3b17aa49fd994f5a26f1c6b0a5b9120c503a7c854a74c210d99b3bce8ebce21fbf4c6df9961287aea0ccebbdb4811d65b7585afcceebf19f2de065ae7883dc249b0bf42bcc28dea",
+          "pads": [
+            "7b752fb1fab2d3eb586b6fbb3745fde7cb73b0f21a024efa5229c94c55578c72",
+            "535a0eb09c1b29280de0352bdcac263a2fb3900b4bc03218594e696ceb420148",
+            "228e7ebb93dd0e29a3412d186ff2af55409980a010d44dae56b835497a82004c",
+            "21ed343c4362369afba7653dd0e90e2fcd06e940e29feb196319ea4bc378be63",
+            "0d99b3bce8ebce21fbf4c6df9961287aea0ccebbdb4811d65b7585afcceebf19",
+            "ebde065ae7883dc249b0bf42bcc28deaae7cee4f885f720a08cdf4808af72412"
+          ],
+          "elements": [
+            "6b5a0eb09c1b29280de0352bdcac263a2fb3900b4bc03218594e696ceb420148",
+            "7c6695c74f51451ebee3b17aa49fd994f5a26f1c6b0a5b9120c503a7c854a74c",
+            "21ed343c4362369afba7653dd0e90e2fcd06e940e29feb196319ea4bc378be63",
+            "0d99b3bce8ebce21fbf4c6df9961287aea0ccebbdb4811d65b7585afcceebf19",
+            "f2de065ae7883dc249b0bf42bcc28deaae7cee4f885f720a08cdf4808af72412"
+          ],
+          "coin": {
+            "nonce": "5ad8160cbc7336f51aa2846235ad293fb509ef7b5a360de3c90cce5d4ed2a618",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "7"
+          },
+          "commitment": "07a72e5e9b92f5bf8c0965e60785187859ebcc4ed8a5d63d524c53935385cf43"
+        },
+        {
+          "position": 12,
+          "entry": "cd875d60a099d8a54012bd5cf35725dd42540c0b44a96c00ed514895eb4e355c9ac3f3fc",
+          "record": "2836c670e72acecd6bbf236f63032fcf84d037f1e670ab1a3eb0fbcf45745dc76df15f858ad39bf9d27ce1591a6ff3d40930ccfb7c3e52f568ba99a5a2aca569c4656ded59951286a21738dcf18e7a7fcf064b5a1d3cc6cccf7deabde61f09ece86e",
+          "pads": [
+            "9ac3f3fc3f710cb68eb72ef69589985008b925f1cb99407b4af7e1c5ba620962",
+            "6304bfadd31793c6828c17a9793e5e1efdf64ea64935a4f240d04ba84581a91d",
+            "3c725c840fcc6e93ae5139c8a1c4b5c00609050192f8f189bce03ae8d1123e09",
+            "30682e03cd448ccd3a102cf5d3eba1d092b518c47793d45f9d196bf2be576363",
+            "ccfb7c3e52f568ba99a5a2aca569c4656ded59951286a21738dcf18e7a7fcf06",
+            "435a1d3cc6cccf7deabde61f09ece86e9d9eb6d15cbeab0e51b62dbb5984524d"
+          ],
+          "elements": [
+            "8404bfadd31793c6828c17a9793e5e1efdf64ea64935a4f240d04ba84581a91d",
+            "d037f1e670ab1a3eb0fbcf45745dc76df15f858ad39bf9d27ce1591a6ff3d409",
+            "30682e03cd448ccd3a102cf5d3eba1d092b518c47793d45f9d196bf2be576363",
+            "ccfb7c3e52f568ba99a5a2aca569c4656ded59951286a21738dcf18e7a7fcf06",
+            "4b5a1d3cc6cccf7deabde61f09ece86e9d9eb6d15cbeab0e51b62dbb5984524d"
+          ],
+          "coin": {
+            "nonce": "94c5946261dfabaa01aa967dd29811adea56808941a30749c0001f329de09621",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "8"
+          },
+          "commitment": "2836c670e72acecd6bbf236f63032fcfc86c5f7ea6231b1fea58e05ad74dbc20"
+        },
+        {
+          "position": 13,
+          "entry": "796726a8130c396b39f99990aa4edbb213e29884c117230fbaf9795166cf010e0274d534",
+          "record": "729145a810b0820aa23144f26b700e745d3a79aa517d6747416d3d1ccf2036e8df7347b2a12d75d1feeda47b52413d3e191ad8f8aa18226b9455a61cfbab2d16bda9a4c1199a7dfd4c2f0e9ef2fdfeb5583279d7d022a6ad7e227b34d1215b9fad26",
+          "pads": [
+            "0274d53446cb59e0a603d093d5ae15012fccc8d231f81d6195789dd89d52c139",
+            "6d972df6b891b9e5c4b8374702efd7245e04ba49af6fd44aa88f9b4b5d99b81b",
+            "59185a86f0ba91fc373358e5ad523cbb006459f46b510ade1f03d284b3aa9d18",
+            "1a44bb4bc8fdc3433ecf16cb21384b052c6c3710495a5f261f8bd19a16347404",
+            "d8f8aa18226b9455a61cfbab2d16bda9a4c1199a7dfd4c2f0e9ef2fdfeb55832",
+            "70d7d022a6ad7e227b34d1215b9fad267560acb585297e13e67a6ac0b24ab221"
+          ],
+          "elements": [
+            "5d982df6b891b9e5c4b8374702efd7245e04ba49af6fd44aa88f9b4b5d99b81b",
+            "3a79aa517d6747416d3d1ccf2036e8df7347b2a12d75d1feeda47b52413d3e19",
+            "1a44bb4bc8fdc3433ecf16cb21384b052c6c3710495a5f261f8bd19a16347404",
+            "d8f8aa18226b9455a61cfbab2d16bda9a4c1199a7dfd4c2f0e9ef2fdfeb55832",
+            "79d7d022a6ad7e227b34d1215b9fad267560acb585297e13e67a6ac0b24ab221"
+          ],
+          "coin": {
+            "nonce": "e16050cb8cacb544350ac4e972e3ab2473e358adc123c720cea1a9cd8d92a0f0",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "9"
+          },
+          "commitment": "729145a810b0820aa23144f26b700e743cd5d01875904eb9e9f36d5ed4020ae0"
+        }
+      ],
+      "others": [
+        {
+          "position": 3,
+          "entry": "c8c7753a62af5bbce4a52c8d4a7339404bc693fe5ca84a04ab24a43417ad676163f56b5a",
+          "record": "047785a7e89b18620ca055080dbe82fa0d9feb2b2a27db911ecabdafb0e7ec249e6ca1992c74d376eb8c39eb1ef6b9d4430bcb3e05c5fd14797a67ee1b19a6356e87ac51b288e8de56250b74c230cf638a1e8a9c6ac0dceb7a9b892927e14425586c",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 4,
+          "entry": "88eaf1d836ee0e89028f4e3178a38bd75080f70d71a2986f4a2a734e31a76aab6e6e310e",
+          "record": "9fe5482ce957e95baffdb0aa09a5fd3f937cf9e68ac01ac2a3547b3cdd2b31ac0d95334dc6b3eea8ed8c2cc8dcc0fc180c2532636534aab67a06395a9c554d67f502ecb73925ea5ad5b85088ec98ee19165fe553292e96dec36dd2498e4d5ecc2a8b",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 7,
+          "entry": "67d7dde609ed468b88b5a7bb648c08b20901c3147fbc7c551fddc82320afc2d9df31d402",
+          "record": "7aaa03df89ae2477f09474afdf85bfe3d72d9cc0569279ce00cae98a73c3c9ef7d21c53182cc84c6176e9b9f292256de71755465448566e9dc4bfda0fdef298a9fc195ffa104d2e86ac9ab4899e220ce26065255e562181ba2b5958aa97cf2579572",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 10,
+          "entry": "055f788ffe10781fcb04c262f34e2c4b497168a285b63e72efae6855ded4c02951ea1109",
+          "record": "db476dfc702cfc4ee2d082c1a8b3e1f1212e4a9265be4b2df282466c914c07dee8c6b677e9d46b198a3bb3572975771841a78e59bbaa406965254fdd02a0bc1233015e33a1bb77faf5e4511ab6f8a53dcb5f8036a56f8d87cb6673ae0d8a39ecf3db",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 14,
+          "entry": "60ed14bbbd12ad570ca810c601ba5bd92d1959fc6efc6af0afe6d9fde0d64caa13ce9c36",
+          "record": "e982679aa5aa30252fe536cf19e19d9c23480694efd8c2fa6406edf3bcf4aca9f7ae2209900de7c296ba624fa904527002b9728d84625c253584f51d1791982ed3265e3507bb6d65fba373968d61d5c20e3a753437746fb6bf56f30a5eebc5bc80e6",
+          "reason": "the record does not decrypt to a coin"
+        }
+      ]
+    },
+    {
+      "name": "B",
+      "stream": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "secret": "e37c9359f3e6732ea9ee2df635054452cca9df062fd91e9c64bcb30c23619e07",
+      "coinPublicKey": "b1e92fd0fb9948927fd48c8b692118f5620185d294eac271e902e8bd7cd80d54",
+      "outputs": [
+        {
+          "position": 3,
+          "entry": "c8c7753a62af5bbce4a52c8d4a7339404bc693fe5ca84a04ab24a43417ad676163f56b5a",
+          "record": "047785a7e89b18620ca055080dbe82fa0d9feb2b2a27db911ecabdafb0e7ec249e6ca1992c74d376eb8c39eb1ef6b9d4430bcb3e05c5fd14797a67ee1b19a6356e87ac51b288e8de56250b74c230cf638a1e8a9c6ac0dceb7a9b892927e14425586c",
+          "pads": [
+            "63f56b5a551482d3fe8df9443960f31c58e815b4e6be7f6a744e2e9ea681a91c",
+            "01d330d6cfc37fa8c851cd15bdaa607ba139917b959189edb773b9e6a9528759",
+            "3eac71ab8e35f4c402ac7bd39cb03ea0577ba2d2a5855778f6736baaf7ad4f43",
+            "0bbe34401c8ce5c4d69782e15ad410193d560a835f648ba919116ec8c7990e11",
+            "cb3e05c5fd14797a67ee1b19a6356e87ac51b288e8de56250b74c230cf638a1e",
+            "4e9c6ac0dceb7a9b892927e14425586c47d0bbf5c8d5713e284874feae77f315"
+          ],
+          "elements": [
+            "0dd330d6cfc37fa8c851cd15bdaa607ba139917b959189edb773b9e6a9528759",
+            "9feb2b2a27db911ecabdafb0e7ec249e6ca1992c74d376eb8c39eb1ef6b9d443",
+            "0bbe34401c8ce5c4d69782e15ad410193d560a835f648ba919116ec8c7990e11",
+            "cb3e05c5fd14797a67ee1b19a6356e87ac51b288e8de56250b74c230cf638a1e",
+            "8a9c6ac0dceb7a9b892927e14425586c47d0bbf5c8d5713e284874feae77f315"
+          ],
+          "coin": {
+            "nonce": "613fba7e98a59d59c71134dd4a3ce6fd1426f759ce4d1f7396c57f74fe0b850c",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "60"
+          },
+          "commitment": "047785a7e89b18620ca055080dbe82fac05b8e6a5b67b7d82466382ec7647213"
+        },
+        {
+          "position": 4,
+          "entry": "88eaf1d836ee0e89028f4e3178a38bd75080f70d71a2986f4a2a734e31a76aab6e6e310e",
+          "record": "9fe5482ce957e95baffdb0aa09a5fd3f937cf9e68ac01ac2a3547b3cdd2b31ac0d95334dc6b3eea8ed8c2cc8dcc0fc180c2532636534aab67a06395a9c554d67f502ecb73925ea5ad5b85088ec98ee19165fe553292e96dec36dd2498e4d5ecc2a8b",
+          "pads": [
+            "6e6e310e977435c0be89c76e2234959c48f4d3aee33cf71ef37962e6262d1165",
+            "a98754b118a597309529fd4a9fff28703993430c659c9187e28ad495afd06852",
+            "4843ea9d67daf5d442f33db1ef82c6ed6512c0a832400a4b22923e069c67400b",
+            "25bd12d08395961fad869042a62e22f1b0ddcfaffdc91ce6322ddca69189c75f",
+            "32636534aab67a06395a9c554d67f502ecb73925ea5ad5b85088ec98ee19165f",
+            "b353292e96dec36dd2498e4d5ecc2a8b1b59bb9fa8c2a645045aa985a6ae9707"
+          ],
+          "elements": [
+            "938854b118a597309529fd4a9fff28703993430c659c9187e28ad495afd06852",
+            "7cf9e68ac01ac2a3547b3cdd2b31ac0d95334dc6b3eea8ed8c2cc8dcc0fc180c",
+            "25bd12d08395961fad869042a62e22f1b0ddcfaffdc91ce6322ddca69189c75f",
+            "32636534aab67a06395a9c554d67f502ecb73925ea5ad5b85088ec98ee19165f",
+            "e553292e96dec36dd2498e4d5ecc2a8b1b59bb9fa8c2a645045aa985a6ae9707"
+          ],
+          "coin": {
+            "nonce": "34b6fcec5840ccce1188fe2b3caee51f2f218d1d81ae9ea26a9a89d62495d8ea",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "50"
+          },
+          "commitment": "9fe5482ce957e95baffdb0aa09a5fd3f4b5fd2480fcd70238fb42f0f402e6f4f"
+        },
+        {
+          "position": 7,
+          "entry": "67d7dde609ed468b88b5a7bb648c08b20901c3147fbc7c551fddc82320afc2d9df31d402",
+          "record": "7aaa03df89ae2477f09474afdf85bfe3d72d9cc0569279ce00cae98a73c3c9ef7d21c53182cc84c6176e9b9f292256de71755465448566e9dc4bfda0fdef298a9fc195ffa104d2e86ac9ab4899e220ce26065255e562181ba2b5958aa97cf2579572",
+          "pads": [
+            "df31d40208df009848a167ede31ec2bf1f630db44dda6bf1ee535aea5cd4141a",
+            "6b9b2c6750a5f10f8726ae21e05dd9575e5a370b86018e235401931406b65729",
+            "8c4d0459751d3c7facb19cdc222b22575b76a5dbf5de4787b4eeb90492d8c871",
+            "75215abfcbee8ec74686674eb23261e0a1d4c779f715901ec80eb34b8dceaf20",
+            "5465448566e9dc4bfda0fdef298a9fc195ffa104d2e86ac9ab4899e220ce2606",
+            "2a55e562181ba2b5958aa97cf2579572632ba871856b7f359485576cd07dc85d"
+          ],
+          "elements": [
+            "d79b2c6750a5f10f8726ae21e05dd9575e5a370b86018e235401931406b65729",
+            "2d9cc0569279ce00cae98a73c3c9ef7d21c53182cc84c6176e9b9f292256de71",
+            "75215abfcbee8ec74686674eb23261e0a1d4c779f715901ec80eb34b8dceaf20",
+            "5465448566e9dc4bfda0fdef298a9fc195ffa104d2e86ac9ab4899e220ce2606",
+            "5255e562181ba2b5958aa97cf2579572632ba871856b7f359485576cd07dc85d"
+          ],
+          "coin": {
+            "nonce": "a14ebcfd1c5c92811d38ee96a09ecd26c64e8ca6d6a57e90b9ace524907d156c",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "40"
+          },
+          "commitment": "7aaa03df89ae2477f09474afdf85bfe343325bc488625a509a01aff5920d8645"
+        },
+        {
+          "position": 10,
+          "entry": "055f788ffe10781fcb04c262f34e2c4b497168a285b63e72efae6855ded4c02951ea1109",
+          "record": "db476dfc702cfc4ee2d082c1a8b3e1f1212e4a9265be4b2df282466c914c07dee8c6b677e9d46b198a3bb3572975771841a78e59bbaa406965254fdd02a0bc1233015e33a1bb77faf5e4511ab6f8a53dcb5f8036a56f8d87cb6673ae0d8a39ecf3db",
+          "pads": [
+            "51ea110934afee94583966411323f542d4020f1f55e40db196dfc0115f0da356",
+            "8b0068352ba28e0caba2aacbb344e30bee699c6e151d06189d55e7aa3fa7ee0e",
+            "9532606bf303ca06366194186294d167089cfc454d6270877064877527c05f40",
+            "a7613ecdb90ab0b7e1524aa747dc93e09e21fcd6d40fa5013fc71fb3fee81836",
+            "8e59bbaa406965254fdd02a0bc1233015e33a1bb77faf5e4511ab6f8a53dcb5f",
+            "7f36a56f8d87cb6673ae0d8a39ecf3dbcb50661cfd67ac605be52d049aa60d28"
+          ],
+          "elements": [
+            "210168352ba28e0caba2aacbb344e30bee699c6e151d06189d55e7aa3fa7ee0e",
+            "2e4a9265be4b2df282466c914c07dee8c6b677e9d46b198a3bb3572975771841",
+            "a7613ecdb90ab0b7e1524aa747dc93e09e21fcd6d40fa5013fc71fb3fee81836",
+            "8e59bbaa406965254fdd02a0bc1233015e33a1bb77faf5e4511ab6f8a53dcb5f",
+            "8036a56f8d87cb6673ae0d8a39ecf3dbcb50661cfd67ac605be52d049aa60d28"
+          ],
+          "coin": {
+            "nonce": "991732faca4763eb4ce5d778ea720c81be1a7ba38709a902cb4ed0b34db7b896",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "1"
+          },
+          "commitment": "db476dfc702cfc4ee2d082c1a8b3e1f1d6bec35f22f50408822fce4b6b6a0c68"
+        },
+        {
+          "position": 14,
+          "entry": "60ed14bbbd12ad570ca810c601ba5bd92d1959fc6efc6af0afe6d9fde0d64caa13ce9c36",
+          "record": "e982679aa5aa30252fe536cf19e19d9c23480694efd8c2fa6406edf3bcf4aca9f7ae2209900de7c296ba624fa904527002b9728d84625c253584f51d1791982ed3265e3507bb6d65fba373968d61d5c20e3a753437746fb6bf56f30a5eebc5bc80e6",
+          "pads": [
+            "13ce9c36d9450ca05b54e042419d9a5746f6c64f87286928d2d1745f2d3e7825",
+            "877814b9f44197c61e2132b8e8c00ec07ab7d1bb7546e1094eaeec03042ff528",
+            "7eee5f2d5e49c3e5a472a02c22fb4247e471c5dbe41f38b16a2cdd21645c8701",
+            "b9da93bbc4319e6eba29a20e0e5e58ded15adf65a33d0cca3d52734c88313615",
+            "728d84625c253584f51d1791982ed3265e3507bb6d65fba373968d61d5c20e3a",
+            "ad3337746fb6bf56f30a5eebc5bc80e6f1f0cce6f671e914bbf888c12eff6a16"
+          ],
+          "elements": [
+            "237914b9f44197c61e2132b8e8c00ec07ab7d1bb7546e1094eaeec03042ff528",
+            "480694efd8c2fa6406edf3bcf4aca9f7ae2209900de7c296ba624fa904527002",
+            "b9da93bbc4319e6eba29a20e0e5e58ded15adf65a33d0cca3d52734c88313615",
+            "728d84625c253584f51d1791982ed3265e3507bb6d65fba373968d61d5c20e3a",
+            "753437746fb6bf56f30a5eebc5bc80e6f1f0cce6f671e914bbf888c12eff6a16"
+          ],
+          "coin": {
+            "nonce": "ca1734c27a79377f617a5390d2b166b0cab043b428c78ae54f367287a0f5e89c",
+            "type": "0000000000000000000000000000000000000000000000000000000000000000",
+            "value": "200"
+          },
+          "commitment": "e982679aa5aa30252fe536cf19e19d9cf29dd33abb755c4110e12be71a7f38e1"
+        }
+      ],
+      "others": [
+        {
+          "position": 0,
+          "entry": "50ba4092432439ecd9f5208d116c0b5b6f63a2254e730fd49aa22ee3516564d26ce9e54e",
+          "record": "6db9f0f61b8e1548facbd16fa1e382b43d1ac65ffad0256f13173817d3569d62181b23b20d8ee25a8ef5787d7ae4bee32923cdb812c690c7e2077fc7e2d99f66b61ecac647c9065c7dee2d7660d913f7a644631a72944705f124d25075344de6adf6",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 1,
+          "entry": "3b833c8670c764531faa56e122b19e064957fd26b8cb4d3e90a934936b9a6b0804b0d263",
+          "record": "9c349ca237579fb67260f2afc0882c4950117afcfaf747dc812bca7f2046a49063ef0646fe76cb8c3c63a9d450988bd25c2b60d9ea921596c976624ba05c00c27ece212e68c5349517ccc57dec848fd748655b3e8f27745f16e2951751c4ec13287b",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 2,
+          "entry": "321fd46746c2bd248e9a70ba245210e13d647c82c930b62d4e281f7f39a849d2ed55959b",
+          "record": "e45d3eaae3a1db658d72a199b9f6d91a1129cb1e3071b8927ea0fbf93911af388f624f2e847c0e1aa8686876f46cefb51e13f3a626490cc6b92ad586ec2192a437dfd24e78675cc2a5da99d251d1f06c126308d1254425ee364afa4b9c08a7c8fdbf",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 6,
+          "entry": "f245e1ded589f8a5ad7570e8578843dda07197b1230938605e5b59797835f4398d47646b",
+          "record": "e5fa2d959128b890576a9c25a007b8a67428c9c8fd26e635165764789afab84e67afac02b73ba32b917ec22b5dca29da3055bd8f148b7ee2bf318c843780d8c375737caf7665b5d569d38c937a7485f80039e34e692c73d0dc164360d7d379eb3212",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 8,
+          "entry": "9e8cbe360b1987bf1945f12646e749ed1276bbe0c2d1aa8171b4141e6b4868609aa73f2c",
+          "record": "96a45b01869e5084275d71c5cf33d9c45a01a227c897959e711061f98737b57437d85d2d20ed223d855f3b32cecb1699601131e3e896b123493364295e99a2d82a9ae1badcb9908759b686027deaffe86b215bd5af269576e0cf22046cc1e9c90585",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 9,
+          "entry": "f098a3bc384125ea005d9d6d239722d825a3e8d483531a3ae0b6f679e996c04cb8b23328",
+          "record": "e48f45cdcea169676bc37fe7b43db95f7d5efea10752d31439d69d6c05c20744d536ba79fc81afe5f577a257c09bcd1072e2b501e6f468d3caf9a3a63a4b5f5c6733ba9d7c3eaddc75abb8083ac00644794f6e5cc4c5c95b1bf84b5de6318fef5b85",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 11,
+          "entry": "38ecf33c9fd8b93adbf43fcf654f56daae89a154bcc9480152b3f607f1cb1b047b752fb1",
+          "record": "07a72e5e9b92f5bf8c0965e6078518786b7c6695c74f51451ebee3b17aa49fd994f5a26f1c6b0a5b9120c503a7c854a74c210d99b3bce8ebce21fbf4c6df9961287aea0ccebbdb4811d65b7585afcceebf19f2de065ae7883dc249b0bf42bcc28dea",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 12,
+          "entry": "cd875d60a099d8a54012bd5cf35725dd42540c0b44a96c00ed514895eb4e355c9ac3f3fc",
+          "record": "2836c670e72acecd6bbf236f63032fcf84d037f1e670ab1a3eb0fbcf45745dc76df15f858ad39bf9d27ce1591a6ff3d40930ccfb7c3e52f568ba99a5a2aca569c4656ded59951286a21738dcf18e7a7fcf064b5a1d3cc6cccf7deabde61f09ece86e",
+          "reason": "the record does not decrypt to a coin"
+        },
+        {
+          "position": 13,
+          "entry": "796726a8130c396b39f99990aa4edbb213e29884c117230fbaf9795166cf010e0274d534",
+          "record": "729145a810b0820aa23144f26b700e745d3a79aa517d6747416d3d1ccf2036e8df7347b2a12d75d1feeda47b52413d3e191ad8f8aa18226b9455a61cfbab2d16bda9a4c1199a7dfd4c2f0e9ef2fdfeb5583279d7d022a6ad7e227b34d1215b9fad26",
+          "reason": "the record does not decrypt to a coin"
+        }
+      ]
+    }
+  ]
+}

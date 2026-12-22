@@ -1,0 +1,7 @@
+dist/
+coverage/
+reports/
+
+# Vendored byte for byte (vendor/*/COMMIT, test/vendored.test.ts)
+src/vendor/
+vendor/

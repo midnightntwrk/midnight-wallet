@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "./src",
+    "outDir": "./dist"
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/vendor/**/*.ts", "src/**/test/**/*.ts", "src/**/*.test.ts"],
+  "references": [{ "path": "./tsconfig.vendor.json" }]
+}

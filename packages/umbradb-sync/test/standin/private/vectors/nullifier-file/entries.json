@@ -1,0 +1,95 @@
+{
+  "about": "Shielded nullifiers with their entry of file/nullifiers (bytes 0 to 6) and their 33-byte record (bytes 7 to 31, height and transaction index, u32 little-endian); the file of those entries in chain order; and a wallet's coins: every position whose entry matches the coin's nullifier, and where the records at all of them settle it spent (null: no record completes it, a clean read; the coin is shown unspent only after two clean reads at different heights). Written by test/private-sync/tables/nullifier-matches.test.ts.",
+  "stream": "nullifier entries",
+  "spent": [
+    {
+      "label": "a",
+      "nullifier": "6ecde9b3406b6a7f38897c8632dd9bf011708d9a7e2b102ebd3e4750d9e608b7",
+      "height": 3,
+      "transactionIndex": 0,
+      "entry": "6ecde9b3406b6a",
+      "record": "7f38897c8632dd9bf011708d9a7e2b102ebd3e4750d9e608b70300000000000000"
+    },
+    {
+      "label": "another nullifier with the spent coin's 7 bytes",
+      "nullifier": "ca10ef0ff84bc821b1a544a4192c27a51b03b47e1623789426eb4b7ceed48342",
+      "height": 3,
+      "transactionIndex": 1,
+      "entry": "ca10ef0ff84bc8",
+      "record": "21b1a544a4192c27a51b03b47e1623789426eb4b7ceed483420300000001000000"
+    },
+    {
+      "label": "b",
+      "nullifier": "0f851af6ea2069cf33411efc93009b19a575f07cd86b643521a8b168939ddeab",
+      "height": 5,
+      "transactionIndex": 0,
+      "entry": "0f851af6ea2069",
+      "record": "cf33411efc93009b19a575f07cd86b643521a8b168939ddeab0500000000000000"
+    },
+    {
+      "label": "the wallet's spent coin",
+      "nullifier": "ca10ef0ff84bc80712670d135dce06150333bd93a43f5775438aa83c59c5b353",
+      "height": 8,
+      "transactionIndex": 2,
+      "entry": "ca10ef0ff84bc8",
+      "record": "0712670d135dce06150333bd93a43f5775438aa83c59c5b3530800000002000000"
+    },
+    {
+      "label": "c",
+      "nullifier": "783c04dfad785e54379e038ba25121fabed4dd21ead732a2f50a075fbfbd4565",
+      "height": 8,
+      "transactionIndex": 2,
+      "entry": "783c04dfad785e",
+      "record": "54379e038ba25121fabed4dd21ead732a2f50a075fbfbd45650800000002000000"
+    },
+    {
+      "label": "one of two nullifiers with an unspent coin's 7 bytes",
+      "nullifier": "c256df02d2d99d82eb6d4356bb4efdb14b6ba491e4e20511852a7718e0049051",
+      "height": 9,
+      "transactionIndex": 0,
+      "entry": "c256df02d2d99d",
+      "record": "82eb6d4356bb4efdb14b6ba491e4e20511852a7718e00490510900000000000000"
+    },
+    {
+      "label": "two of two nullifiers with an unspent coin's 7 bytes",
+      "nullifier": "c256df02d2d99db31706b67b555ccdf95d4c281e1fefbaaa16eb9d5e421266a0",
+      "height": 12,
+      "transactionIndex": 4294967295,
+      "entry": "c256df02d2d99d",
+      "record": "b31706b67b555ccdf95d4c281e1fefbaaa16eb9d5e421266a00c000000ffffffff"
+    },
+    {
+      "label": "d",
+      "nullifier": "c661bcd31919e26a5acdef0be5268290065dfbb1ba49e57fb6484d954a774330",
+      "height": 4294967295,
+      "transactionIndex": 0,
+      "entry": "c661bcd31919e2",
+      "record": "6a5acdef0be5268290065dfbb1ba49e57fb6484d954a774330ffffffff00000000"
+    }
+  ],
+  "file": "6ecde9b3406b6aca10ef0ff84bc80f851af6ea2069ca10ef0ff84bc8783c04dfad785ec256df02d2d99dc256df02d2d99dc661bcd31919e2",
+  "coins": [
+    {
+      "label": "spent, its 7 bytes shared with an earlier entry",
+      "nullifier": "ca10ef0ff84bc80712670d135dce06150333bd93a43f5775438aa83c59c5b353",
+      "matches": [1, 3],
+      "spent": {
+        "position": 3,
+        "height": 8,
+        "transactionIndex": 2
+      }
+    },
+    {
+      "label": "unspent, its 7 bytes in two entries of other nullifiers",
+      "nullifier": "c256df02d2d99d292e8b6c3acc3d358007afecd84bcc1fa7c427633e8b42718f",
+      "matches": [5, 6],
+      "spent": null
+    },
+    {
+      "label": "unspent, no entry",
+      "nullifier": "833e251621e532bffe949d6657429be1cc5040e22602b48403f0dda14c480bc9",
+      "matches": [],
+      "spent": null
+    }
+  ]
+}
