@@ -122,6 +122,8 @@ describe.each(['shielded', 'dust'] as const)('the readiness of the %s part', (ar
     // The usual limit for the node's answer: a busy machine is not a node that does not answer.
     const timing = { silenceMs: defaultTiming.silenceMs };
     const { world, part } = await inStep({ options: { maxBehindBlocks: 5 }, timing });
+    // The node's head moves on between the two answers a read of it takes.
+    world.standIn.node.fault('chain_getFinalizedHead', { kind: 'slow', until: 60 });
     world.standIn.node.finalizedHeight = world.chain.last.height + 5;
     await aWhile();
     expect(part.isSynced()).toBe(true);

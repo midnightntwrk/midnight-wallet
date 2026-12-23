@@ -15,6 +15,7 @@ import type { AddressInfo, Socket } from 'node:net';
 import { hash32, type StandInChain } from './chain.js';
 import { type Fault, Faults, send } from './faults.js';
 import { allowedPorts } from './guard.js';
+import type { StandInBlock } from './types.js';
 
 interface Call {
   readonly id: number;
@@ -32,6 +33,8 @@ export class StandInNode {
   readonly calls: string[] = [];
 
   readonly #chain: StandInChain;
+  /** Every block given as the finalized one: its header can be asked for after `finalizedHeight` moved on. */
+  readonly #named = new Map<string, StandInBlock>();
   readonly #faults = new Faults();
   readonly #server: Server;
   readonly #connections = new Set<Socket>();
@@ -93,6 +96,7 @@ export class StandInNode {
       case 'system_chain':
         return { result: this.chainName };
       case 'chain_getFinalizedHead':
+        this.#named.set(finalized.hash, finalized);
         return { result: `0x${finalized.hash}` };
       case 'chain_getBlockHash': {
         const block = blocks[Number(params[0] ?? height)];
@@ -100,7 +104,7 @@ export class StandInNode {
       }
       case 'chain_getHeader': {
         const named = params[0] ?? `0x${finalized.hash}`;
-        const block = [...blocks, finalized].find(({ hash }) => `0x${hash}` === named);
+        const block = [...blocks, ...this.#named.values(), finalized].find(({ hash }) => `0x${hash}` === named);
         const zeros = `0x${'00'.repeat(32)}`;
         return {
           result:
