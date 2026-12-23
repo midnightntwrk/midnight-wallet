@@ -199,6 +199,43 @@ describe('an output that comes while the wallet does not follow', () => {
     expect(part.core().state.pendingOutputs.has(commitment)).toBe(true);
   });
 
+  it.each([
+    ['holds its coin', 2],
+    ['cannot read it', 1],
+  ])('should wait, once found after its end, for the next pass, which %s', async (_, coins) => {
+    const paying = await started();
+    const { world } = paying;
+    const [commitment = ''] = await paid(paying, 10 * MINUTE_MS);
+    const { again } = await restored(paying);
+    included(paying, commitment);
+    world.standIn.append({ timeMs: world.chain.last.timeMs + HOUR_MS });
+    append(world, 3);
+    const missed = Promise.withResolvers<void>();
+    const { part } = await again(() => {
+      world.standIn.umbradb.fault('/chain/blocks', { kind: 'slow', until: missed.promise });
+    });
+    const pass = part.ledger.pass(world.chain.last);
+    part.port.give({ ...pass, coins: pass.coins.slice(0, 1) });
+    await until(() => part.port.accepted.length === 1);
+
+    const head = Promise.withResolvers<void>();
+    world.standIn.node.fault('chain_getFinalizedHead', { kind: 'slow', until: head.promise });
+    part.port.follow({ reached: world.chain.last.height, waiting: false });
+    const { length } = world.standIn.node.calls;
+    await until(() => world.standIn.node.calls.length > length);
+    missed.resolve();
+    await until(() => part.port.foundOutputs.length > 0);
+    head.resolve();
+    await aWhile();
+    expect(part.core().state.pendingOutputs.has(commitment)).toBe(true);
+
+    const next = part.ledger.pass(world.chain.last);
+    part.port.give({ ...next, coins: next.coins.slice(0, coins) });
+    await until(() => part.port.accepted.length === 2);
+    expect(part.core().state.pendingOutputs.has(commitment)).toBe(false);
+    expect(part.core().state.coins.size).toBe(coins);
+  });
+
   it('should cost no request when the wallet waits for none', async () => {
     const paying = await started();
     const { again } = await restored(paying);

@@ -186,10 +186,13 @@ export class ShieldedReservations {
     if (pass.complete) this.#forget(pass.height, pass.blockTimeMs);
   }
 
-  /** The wallet without the outputs whose transaction is over at `height`, a block of `timeMs` that was applied. */
+  /**
+   * The wallet without the outputs whose transaction is over at `height`, a block of `timeMs` that was applied. One
+   * that was found in a block is not among them: the pass that reads it decides.
+   */
   expire(wallet: CoreWallet, keys: ZswapSecretKeys, height: number, timeMs: number): CoreWallet {
     const over = [...wallet.state.pendingOutputs]
-      .filter(([commitment]) => this.#isOver(commitment, height, timeMs))
+      .filter(([commitment]) => !this.#found.has(commitment) && this.#isOver(commitment, height, timeMs))
       .map(([, [coin]]) => coin);
     this.#forget(height, timeMs);
     if (over.length === 0) return wallet;
@@ -223,9 +226,12 @@ export class ShieldedReservations {
     );
   }
 
-  /** Forgets the transactions that are over at a height. */
+  /** Forgets the transactions that are over at a height, but for those of a found output that no pass has read yet. */
   #forget(height: number, timeMs: number): void {
-    if ((this.#lookedTo ?? -1) >= height) this.#built = this.#built.filter(({ untilMs }) => untilMs >= timeMs);
+    if ((this.#lookedTo ?? -1) < height) return;
+    this.#built = this.#built.filter(
+      ({ outputs, untilMs }) => untilMs >= timeMs || outputs.some((commitment) => this.#found.has(commitment)),
+    );
   }
 
   #release(transaction: AnyTransaction, offers: readonly (AnyTransaction['guaranteedOffer'] | undefined)[]): void {
