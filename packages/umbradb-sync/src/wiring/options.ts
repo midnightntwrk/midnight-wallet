@@ -58,5 +58,6 @@ export const resolveOptions = (options: ConnectOptions, platform: Platform): Res
     maxBehindBlocks: wholeNumber('maxBehindBlocks', options.maxBehindBlocks ?? 5, 0),
     history: options.history ?? true,
     historyBeforeSession: options.historyBeforeSession ?? false,
+    shielded: options.shielded ?? true,
   };
 };

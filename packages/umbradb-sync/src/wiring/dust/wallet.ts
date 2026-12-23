@@ -88,14 +88,14 @@ export const dustWalletClass = (
   openPort: DustPortFactory,
   saved?: SavedDustPart,
 ): DustPart => {
-  const { client, options, protocolVersion } = connection;
+  const { options, protocolVersion } = connection;
   const gate = makeUpdateGate();
   const directory = new TransactionDirectory(saved?.state.directory);
   const built = new BuiltSpends(saved?.state.built);
   const owner = { publicKey: 0n };
   const history = new DustHistory(connection, directory, built, () => owner.publicKey, saved?.state);
   const held = lastBlock(saved?.state.block);
-  const blockData = blockDataSource({ client }, held.get);
+  const blockData = blockDataSource(connection, held.get);
   const feed: DustFeed = new PartFeed({
     area: 'dust',
     connection,

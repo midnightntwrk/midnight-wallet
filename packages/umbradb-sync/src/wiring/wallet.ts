@@ -24,6 +24,7 @@ import { openEnvelope, type WalletParts } from './save/envelope.js';
 import { refusePlainSnapshots } from './save/plain-snapshots.js';
 import { withPreparedWallets } from './save/instances.js';
 import { saveWallet } from './save/save-wallet.js';
+import { withoutShielded } from './shielded/absent.js';
 import { NothingToSaveError, type ShieldedPart, shieldedWalletClass } from './shielded/wallet.js';
 import type { UmbraConnection } from './types.js';
 import { type UnshieldedPart, unshieldedWalletClass } from './unshielded/wallet.js';
@@ -36,14 +37,15 @@ type DustWalletClass = DustPart['walletClass'];
 interface UmbraServices {
   /** Reads the outcome of the wallet's own transactions from UmbraDB. */
   readonly transactionLifecycleService: NonNullable<InitParams<DefaultConfiguration>['transactionLifecycleService']>;
-  /** The newest block both private-sync modules serve, for the facade's validation. */
+  /** The newest block the private-sync modules serve, for the facade's validation. */
   readonly fetchBlockData: NonNullable<InitParams<DefaultConfiguration>['fetchBlockData']>;
   /**
    * The whole wallet as one value: the three parts, the transactions on their way, the history, and all that
    * `restoreUmbraWallet` needs to resume from the saved height. It asks no server anything. The value holds the
    * wallet's coins: keep it as private as its keys.
    *
-   * @throws NothingToSaveError Before the first pass of the shielded and of the Dust part was applied.
+   * @throws NothingToSaveError Before the first pass of the shielded and of the Dust part was applied, and for a wallet
+   *   without its shielded part.
    */
   readonly save: () => Promise<Uint8Array>;
 }
@@ -132,11 +134,15 @@ export const umbraWallet = (connection: UmbraConnection): UmbraWallet => {
  * @returns The facade's factories, and `save`.
  * @throws EnvelopeError When the value is damaged, or of another network, chain or format; it names the reason. The
  *   application then starts a new wallet from its keys.
+ * @throws RangeError When the connection leaves the shielded part out.
  */
 export const restoreUmbraWallet = async (
   connection: UmbraConnection,
   saved: Uint8Array,
 ): Promise<RestoredUmbraWallet> => {
+  if (!connection.options.shielded) {
+    throw new RangeError('a saved wallet has its shielded part: connect without `shielded: false` to restore it');
+  }
   const parts = await openEnvelope(saved, connection);
   const { shielded, unshielded, dust, ...services } = assemble(connection, parts);
   const { snapshots } = parts;
@@ -201,7 +207,9 @@ const assemble = (connection: UmbraConnection, saved?: WalletParts) => {
 
   return {
     shielded: once('shielded', (configuration: DefaultShieldedConfiguration) => {
-      const part = shieldedWalletClass(connection, configuration, openShieldedPort, saved?.shielded);
+      const part = connection.options.shielded
+        ? shieldedWalletClass(connection, configuration, openShieldedPort, saved?.shielded)
+        : withoutShielded(connection, configuration);
       return guarded(part, (snapshot) => void (assembled.shielded = { part, snapshot }));
     }),
     unshielded: once('unshielded', (configuration: DefaultUnshieldedConfiguration) => {

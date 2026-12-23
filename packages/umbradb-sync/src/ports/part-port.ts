@@ -18,7 +18,7 @@ import type { GenerationMessage, SyncArea, TopicEvent } from '../umbradb/types.j
 import { withSignals } from '../umbradb/wait.js';
 import { Bell } from './bell.js';
 import { PassDue } from './pass-due.js';
-import type { Following, PassReason, PortContext, PortStats } from './types.js';
+import type { Following, PassReason, PassReport, PortContext, PortStats } from './types.js';
 
 /** Messages kept while a pass runs. An older one is let go, and what it held is read from the files. */
 const MESSAGES_KEPT = 64;
@@ -109,7 +109,10 @@ export class PartPort<Pass extends PassHead, Sync extends AreaSync<Pass>> {
       } catch (error) {
         const ms = Math.round(this.#context.platform.monotonic() - started);
         // Ended by who asked, or by `close`: nothing failed.
-        if (!own.aborted) this.#log(`pass (${reason}) failed after ${ms} ms: ${messageOf(error)}`);
+        if (!own.aborted) {
+          this.#log(`pass (${reason}) failed after ${ms} ms: ${messageOf(error)}`);
+          this.#report({ area: this.#options.area, reason, outcome: 'failed', ms });
+        }
         this.#counts.failedPasses += 1;
         this.noteRefusal(error);
         this.passEnded(() => this.due.failed());
@@ -122,6 +125,7 @@ export class PartPort<Pass extends PassHead, Sync extends AreaSync<Pass>> {
     // The state went with the port.
     if (this.#closed.signal.aborted) return;
     this.sync.accept(pass);
+    this.#reportAnswer(pass, 'taken');
     // Heights above the pass's were compared while it was asked for, with the state before it: once more, then.
     this.#isGap = this.#compared !== undefined && this.#compared > pass.height;
     this.#isGapUnread = false;
@@ -138,6 +142,7 @@ export class PartPort<Pass extends PassHead, Sync extends AreaSync<Pass>> {
   async reject(pass: Pass): Promise<void> {
     if (this.#closed.signal.aborted) return;
     await this.sync.reject(pass);
+    this.#reportAnswer(pass, 'refused');
     this.#counts.failedPasses += 1;
     this.passEnded(() => this.due.failed());
   }
@@ -229,6 +234,15 @@ export class PartPort<Pass extends PassHead, Sync extends AreaSync<Pass>> {
 
   #log(line: string): void {
     this.#context.onLog?.(`${this.#options.area} ${line}`);
+  }
+
+  #reportAnswer({ height, blockTimeMs, ms }: Pass, outcome: 'taken' | 'refused'): void {
+    if (this.#lastReason === undefined) return;
+    this.#report({ area: this.#options.area, reason: this.#lastReason, outcome, height, blockTimeMs, ms });
+  }
+
+  #report(report: PassReport): void {
+    this.#context.onPass?.(report);
   }
 
   async #untilDue(signal: AbortSignal): Promise<PassReason> {

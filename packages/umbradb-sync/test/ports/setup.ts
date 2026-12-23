@@ -27,7 +27,9 @@ export const settle = (ms = 80): Promise<void> => new Promise((resolve) => setTi
 
 /** A world with topics, whose ports read after a match at once and retry after 50 ms unless told otherwise. */
 export const openPorts = async (
-  over: Partial<Pick<PortContext, 'privacyBlocks' | 'retrySeconds' | 'dustAutoRead' | 'onChainChanged' | 'onLog'>> = {},
+  over: Partial<
+    Pick<PortContext, 'privacyBlocks' | 'retrySeconds' | 'dustAutoRead' | 'onChainChanged' | 'onLog' | 'onPass'>
+  > = {},
   options: Parameters<typeof openWorld>[0] = {},
 ): Promise<PortWorld> => {
   const world = await openWorld(options);

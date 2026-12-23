@@ -60,6 +60,18 @@ describe('block data', () => {
     expect(data.ledgerParameters.toString()).toBe(LedgerParameters.initialParameters().toString());
   });
 
+  it('should be of the newest block of the Dust module alone without the shielded part', async () => {
+    const { world, part, block } = await payingWallet({ options: { shielded: false } });
+    const newest = later(world, MINUTE_MS);
+    world.areas.shielded.newest = block.height;
+    // The SDK gives the end of the shielded tree to nobody; its own simulator has the same 1 for it.
+    expect(await part.part.blockData.newest()).toMatchObject({ height: newest.height, zswapEndIndex: 1 });
+    expect(await part.part.blockData.at(block.height)).toMatchObject({ height: block.height, zswapEndIndex: 1 });
+    world.areas.dust.oldest = newest.height;
+    expect(await part.part.blockData.at(block.height)).toMatchObject({ height: block.height, zswapEndIndex: 1 });
+    expect(world.standIn.umbradb.requestsOf(/^\/shielded\//)).toEqual([]);
+  });
+
   it('should be there for the block of the last Dust pass after UmbraDB dropped its manifests', async () => {
     const { world, part, block, expected } = await passed();
     later(world, MINUTE_MS);

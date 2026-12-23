@@ -18,8 +18,9 @@ import {
 } from '@midnightntwrk/wallet-sdk-facade';
 import { afterEach, describe, expect, it } from 'vitest';
 import { indexerPlaceholder } from '../../src/wiring/placeholder.js';
+import type { PassReport } from '../../src/ports/types.js';
 import { NothingToSaveError } from '../../src/wiring/shielded/wallet.js';
-import type { UmbraConnection } from '../../src/wiring/types.js';
+import { ConnectError, type UmbraConnection } from '../../src/wiring/types.js';
 import { type RestoredUmbraWallet, restoreUmbraWallet, umbraWallet } from '../../src/wiring/wallet.js';
 import { hash32, NIGHT, onlyLoopback } from '../standin/index.js';
 import { ledgerMs } from '../standin/chain.js';
@@ -249,6 +250,56 @@ describe('a wallet of the SDK’s facade on UmbraDB', () => {
     await facade.start({ shielded: SEED, unshielded: SEED, dust: SEED });
     await until(() => connection.ended !== undefined);
     expect(connection.ended?.code).toBe('wrong-chain');
+  });
+
+  it('should hold NIGHT and Dust, pay a fee, and ask nothing shielded without the shielded part', async () => {
+    const passes: PassReport[] = [];
+    const world = await startWorld({ options: { shielded: false, onPass: (pass) => void passes.push(pass) } });
+    const wallet = await startNew(world.connection);
+    expect(holdings(wallet.state())).toEqual({ night: 70n, token: undefined, dustCoins: 1 });
+    expect(wallet.state().shielded.totalCoins).toEqual([]);
+    expect(passes).toMatchObject([{ area: 'dust', reason: 'first', outcome: 'taken' }]);
+
+    payBoth(world);
+    await until(() => wallet.state().unshielded.balances[NIGHT] === 100n && wallet.state().isSynced);
+    const receiverAddress = await wallet.facade.unshielded.getAddress();
+    const recipe = await wallet.facade.transferTransaction(
+      [{ type: 'unshielded', outputs: [{ amount: 10n, type: NIGHT, receiverAddress }] }],
+      { ttl: new Date(world.chain.last.timeMs + HOUR_MS) },
+    );
+    await until(() => wallet.state().dust.pendingCoins.length === 1);
+    await wallet.facade.revert(recipe satisfies BalancingRecipe);
+    await until(() => wallet.state().dust.pendingCoins.length === 0);
+    expect(holdings(wallet.state())).toEqual({ night: 100n, token: undefined, dustCoins: 1 });
+    expect(world.standIn.umbradb.requestsOf(/^\/shielded\//)).toEqual([]);
+  });
+
+  it('should read disconnected without the shielded part when the connection ended', async () => {
+    const world = await startWorld({ options: { shielded: false } });
+    const wallet = await startNew(world.connection);
+    expect(wallet.state().shielded.progress.isConnected).toBe(true);
+    world.connection.end(new ConnectError('wrong-chain', 'another chain'));
+    await until(() => !wallet.state().shielded.progress.isConnected && !wallet.state().isSynced);
+  });
+
+  it('should have the shielded address of its keys without the shielded part', async () => {
+    const world = await startWorld();
+    const whole = await startNew(world.connection);
+    const { connection } = await openConnection(world.standIn, { shielded: false }, {}, world.connection.platform);
+    const wallet = await startNew(connection);
+    expect(await wallet.facade.shielded.getAddress()).toEqual(await whole.facade.shielded.getAddress());
+  });
+
+  it('should be neither saved nor restored without the shielded part', async () => {
+    const world = await startWorld();
+    const saved = await (await startNew(world.connection)).save();
+    const { connection } = await openConnection(world.standIn, { shielded: false }, {}, world.connection.platform);
+    await expect(restoreUmbraWallet(connection, saved)).rejects.toBeInstanceOf(RangeError);
+    const wallet = await startNew(connection);
+    await expect(wallet.save()).rejects.toBeInstanceOf(NothingToSaveError);
+    // The refusal leaves the wallet as it was: what comes next still reaches it.
+    payBoth(world);
+    await until(() => wallet.state().unshielded.balances[NIGHT] === 100n && wallet.state().isSynced);
   });
 
   it('should give the facade the newest block both modules serve', async () => {

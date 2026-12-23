@@ -88,7 +88,7 @@ export class BlockNotHeldError extends Error {
 }
 
 export interface BlockDataSource {
-  /** The newest block both private-sync modules serve: also the facade's `fetchBlockData`. */
+  /** The newest block every private-sync module the wallet reads serves: also the facade's `fetchBlockData`. */
   readonly newest: () => Promise<BlockData>;
   /**
    * The data of one height: the last Dust pass's, or one still in UmbraDB's window.
@@ -102,8 +102,14 @@ export interface BlockDataSource {
   readonly zswapSizeAt: (height: number) => Promise<number>;
 }
 
+/**
+ * What stands for the number of shielded outputs where the shielded part is left out. The SDK's Dust wallet and facade
+ * do not read it, and the SDK's own simulator gives the same.
+ */
+const NO_ZSWAP_SIZE = 1;
+
 export const blockDataSource = (
-  { client }: Pick<UmbraConnection, 'client'>,
+  { client, options }: Pick<UmbraConnection, 'client' | 'options'>,
   held: () => HeldDustBlock | undefined,
 ): BlockDataSource => {
   const tells = 'the wallet prepares a transaction';
@@ -130,16 +136,20 @@ export const blockDataSource = (
   const manifestAt = (area: AreaClient, height: number, newest?: Manifest): Promise<Manifest> =>
     newest?.height === height ? Promise.resolve(newest) : area.manifestAt(height, { tells });
 
+  const servedTrees = async (height: number, newestShielded?: Manifest, newestDust?: Manifest): Promise<Trees> =>
+    treesOf(
+      options.shielded ? await manifestAt(shielded, height, newestShielded) : undefined,
+      await manifestAt(dust, height, newestDust),
+    );
+
   return {
     newest: async () => {
       const [ofShielded, ofDust] = await Promise.all([
-        shielded.latestManifest({ tells }),
+        options.shielded ? shielded.latestManifest({ tells }) : undefined,
         dust.latestManifest({ tells }),
       ]);
-      const height = Math.min(ofShielded.height, ofDust.height);
-      return dataOf(height, async () =>
-        treesOf(await manifestAt(shielded, height, ofShielded), await manifestAt(dust, height, ofDust)),
-      );
+      const height = Math.min(ofShielded?.height ?? ofDust.height, ofDust.height);
+      return dataOf(height, () => servedTrees(height, ofShielded, ofDust));
     },
     at: async (height) => {
       const kept = held();
@@ -147,15 +157,18 @@ export const blockDataSource = (
         const { hash, zswapSize, commitments, generations } = kept;
         return dataOf(height, () => Promise.resolve(blockTrees(hash, zswapSize, commitments, generations)));
       }
-      const served = async (): Promise<Trees> =>
-        treesOf(await manifestAt(shielded, height), await manifestAt(dust, height));
-      return dataOf(height, served).catch((error: unknown) => {
+      return dataOf(height, () => servedTrees(height)).catch((error: unknown) => {
         throw error instanceof UmbraRefusalError ? new BlockNotHeldError(height, { cause: error }) : error;
       });
     },
     holds: async ({ height, hash }) => (await client.block(height, tells)).hash === hash,
     zswapSizeAt: async (height) =>
-      entriesOf(await shielded.manifestAt(height, { tells: 'a private pass was made, and its height' }), 'commitments'),
+      options.shielded
+        ? entriesOf(
+            await shielded.manifestAt(height, { tells: 'a private pass was made, and its height' }),
+            'commitments',
+          )
+        : NO_ZSWAP_SIZE,
   };
 };
 
@@ -183,13 +196,13 @@ const blockTrees = (hash: string, zswapSize: number, commitments: TreeAt, genera
   dustGenerationMerkleTreeRoot: scaleRoot(generations.root),
 });
 
-const treesOf = (shielded: Manifest, dust: Manifest): Trees => {
-  if (shielded.blockHash !== dust.blockHash) {
+const treesOf = (shielded: Manifest | undefined, dust: Manifest): Trees => {
+  if (shielded !== undefined && shielded.blockHash !== dust.blockHash) {
     throw new UmbraAnswerError(`the manifests of height ${dust.height} name two blocks`);
   }
   return blockTrees(
     dust.blockHash,
-    entriesOf(shielded, 'commitments'),
+    shielded === undefined ? NO_ZSWAP_SIZE : entriesOf(shielded, 'commitments'),
     { size: fieldOf(dust, 'paths', 'leaves'), root: fieldOf(dust, 'paths', 'root') },
     { size: entriesOf(dust, 'first-coins'), root: fieldOf(dust, 'generation-paths', 'root') },
   );

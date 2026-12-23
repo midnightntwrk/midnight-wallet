@@ -14,7 +14,7 @@
 import type { Timing } from '../../umbradb/timing.js';
 import { wait } from '../../umbradb/wait.js';
 
-/** The pass a caller waited for did not come. */
+/** The private read a payment waited for failed or did not come: the payment can be tried again. */
 export class PassFailedError extends Error {
   override readonly name = 'PassFailedError';
 }

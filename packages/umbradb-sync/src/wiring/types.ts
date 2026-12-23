@@ -13,7 +13,7 @@
 /** What the wiring layer's parts share: the options, the open connection, and the errors of `connect`. */
 import type { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import type { Platform } from '../platform/platform.js';
-import type { PortContext, PrivacyBlocks } from '../ports/types.js';
+import type { PassReport, PortContext, PrivacyBlocks } from '../ports/types.js';
 import type { PrivateCallReport } from '../private/types.js';
 import type { ChainHead } from '../umbradb/chain.js';
 import type { Timing } from '../umbradb/timing.js';
@@ -42,10 +42,16 @@ export interface ConnectOptions {
   readonly history?: boolean;
   /** Also writes entries for movements from before the first pass. Default false. */
   readonly historyBeforeSession?: boolean;
+  /**
+   * False for a wallet of NIGHT and Dust alone: it holds no shielded coin, asks UmbraDB nothing shielded, and is
+   * neither saved nor restored. Default true.
+   */
+  readonly shielded?: boolean;
   /** Every HTTP request goes through it: for a call log. */
   readonly fetch?: typeof fetch;
   readonly onRequest?: (request: RequestRecord) => void;
   readonly onPrivateCall?: (call: PrivateCallReport) => void;
+  readonly onPass?: (pass: PassReport) => void;
   readonly onLog?: (line: string) => void;
 }
 
@@ -61,6 +67,7 @@ export interface ResolvedOptions {
   readonly maxBehindBlocks: number;
   readonly history: boolean;
   readonly historyBeforeSession: boolean;
+  readonly shielded: boolean;
 }
 
 export type ConnectErrorCode =

@@ -83,18 +83,25 @@ the wallet from its keys then. The three wallets refuse the SDK's own `serialize
 
 ## Options
 
-| Option                                         | Default | Meaning                                                                                                           |
-| ---------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
-| `threads`                                      | 8       | Threads of the first shielded scan                                                                                |
-| `privacyBlocks`                                | `"0 0"` | `"<blocks> <spread>"`: how long a private read waits after something of the wallet's was seen on chain            |
-| `retrySeconds`                                 | 30      | Wait before a failed read is made again                                                                           |
-| `dustAutoRead`                                 | `false` | Reads Dust again about every 1 h 45 min, so a fee never needs a read right before it                              |
-| `maxBehindBlocks`                              | 5       | Distance from the node's finalized head within which the wallet reads synced                                      |
-| `history`                                      | `true`  | Finds the transaction of each movement seen while the wallet runs                                                 |
-| `historyBeforeSession`                         | `false` | Also finds those from before the first sync; this tells UmbraDB which blocks and days the wallet has them in      |
-| `fetch`, `onRequest`, `onPrivateCall`, `onLog` | –       | Every request, private call and log line, for an application's own report. None carries a key, nonce or nullifier |
+| Option                                                   | Default | Meaning                                                                                                                         |
+| -------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `threads`                                                | 8       | Threads of the first shielded scan                                                                                              |
+| `privacyBlocks`                                          | `"0 0"` | `"<blocks> <spread>"`: how long a private read waits after something of the wallet's was seen on chain                          |
+| `retrySeconds`                                           | 30      | Wait before a failed read is made again                                                                                         |
+| `dustAutoRead`                                           | `false` | Reads Dust again about every 1 h 45 min, so a fee never needs a read right before it                                            |
+| `maxBehindBlocks`                                        | 5       | Distance from the node's finalized head within which the wallet reads synced                                                    |
+| `history`                                                | `true`  | Finds the transaction of each movement seen while the wallet runs                                                               |
+| `historyBeforeSession`                                   | `false` | Also finds those from before the first sync; this tells UmbraDB which blocks and days the wallet has them in                    |
+| `shielded`                                               | `true`  | `false` for a wallet of NIGHT and Dust alone                                                                                    |
+| `fetch`, `onRequest`, `onPrivateCall`, `onPass`, `onLog` | –       | Every request, private call, private read and log line, for an application's own report. None carries a key, nonce or nullifier |
 
 In Node, `PRIVACY_BLOCKS` in the environment sets `privacyBlocks`.
+
+### Without the shielded part
+
+A service that only pays fees needs NIGHT and Dust. With `shielded: false`, `connect` and the wallet ask UmbraDB nothing
+shielded, so its shielded module need not run. The facade is built as above. The wallet does not see shielded coins sent
+to it, and it is not saved: start it from its keys.
 
 ## What each server is told
 

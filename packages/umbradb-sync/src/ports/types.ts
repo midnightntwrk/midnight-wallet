@@ -15,8 +15,15 @@
  * it; the wiring decides what the wallet does with it.
  */
 import type { DustLocalState, DustSecretKey, ZswapLocalState, ZswapSecretKeys } from '@midnightntwrk/ledger-v9';
-import type { DustPass, FoundOutput, PrivateClientContext, SavedArea, ShieldedPass } from '../private/types.js';
-import type { Topics } from '../umbradb/types.js';
+import type {
+  DustPass,
+  FoundOutput,
+  PassHead,
+  PrivateClientContext,
+  SavedArea,
+  ShieldedPass,
+} from '../private/types.js';
+import type { SyncArea, Topics } from '../umbradb/types.js';
 
 /**
  * `"<blocks> <spread>"` parsed: a read after a match waits a whole number of blocks from blocks − spread to blocks +
@@ -34,6 +41,7 @@ export interface PortContext extends PrivateClientContext {
   readonly retrySeconds: number;
   /** A Dust pass before the held state stops covering a new transaction. */
   readonly dustAutoRead: boolean;
+  readonly onPass?: ((pass: PassReport) => void) | undefined;
   /** Hears that UmbraDB answers of another chain than the one the wallet's state is of: the connection is over. */
   readonly onChainChanged?: ((error: Error) => void) | undefined;
 }
@@ -59,6 +67,17 @@ export interface Following {
 /** Why the port made a pass, for a report and a log line. */
 export type PassReason =
   'first' | 'match' | 'found output' | 'more to read' | 'unsettled' | 'another try' | 'failed' | 'spend' | 'auto read';
+
+interface EndedPass {
+  readonly area: SyncArea;
+  readonly reason: PassReason;
+  readonly ms: number;
+}
+
+/** What a hook is told of one pass, once it is known whether the wallet took it. It says nothing of what the pass found. */
+export type PassReport =
+  | (EndedPass & Pick<PassHead, 'height' | 'blockTimeMs'> & { readonly outcome: 'taken' | 'refused' })
+  | (EndedPass & { readonly outcome: 'failed' });
 
 export interface PortStats {
   readonly passes: number;

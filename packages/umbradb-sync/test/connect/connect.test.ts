@@ -81,6 +81,7 @@ describe('connect', () => {
       maxBehindBlocks: 5,
       history: true,
       historyBeforeSession: false,
+      shielded: true,
     });
     expect(connection.genesis).toBe(standIn.umbradb.chain.at(0).hash);
     expect(connection.head.height).toBe(1);
@@ -208,6 +209,21 @@ describe('connect', () => {
 
     expect(await refused()).toBe(code);
     expect(standIn.umbradb.sockets.opened).toBe(0);
+  });
+
+  it('asks nothing shielded without the shielded part, which UmbraDB then need not serve', async () => {
+    standIn.umbradb.fault(/^\/shielded\//, answer(404, 'not-found'));
+    expect(await refused()).toBe('module-not-served');
+
+    const before = standIn.umbradb.requestsOf(/^\/shielded\//).length;
+    const connection = await connected({ shielded: false });
+    expect(connection.options.shielded).toBe(false);
+    expect(standIn.umbradb.requestsOf(/^\/shielded\//)).toHaveLength(before);
+  });
+
+  it('still needs the Dust files without the shielded part', async () => {
+    standIn.umbradb.fault('/dust/manifest', answer(404, 'not-found'));
+    expect(await refused({ shielded: false })).toBe('module-not-served');
   });
 
   it('refuses a chain before ledger 9, and asks no private-sync route', async () => {

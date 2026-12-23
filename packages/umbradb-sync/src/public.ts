@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 /** What both builds give besides `connect`. */
+export type { PassReason, PassReport } from './ports/types.js';
 export type { PrivateCallReport } from './private/types.js';
 export type { Disclosure, MeterTotals, RequestRecord } from './umbradb/types.js';
 export { type BlockData, BlockNotHeldError } from './wiring/block-data.js';
@@ -18,6 +19,7 @@ export { DustTooOldError, TtlNotCoveredError } from './wiring/dust/dating.js';
 export { indexerPlaceholder } from './wiring/placeholder.js';
 export { EnvelopeError, type EnvelopeRefusal } from './wiring/save/envelope.js';
 export { PlainSnapshotError } from './wiring/save/plain-snapshots.js';
+export { PassFailedError } from './wiring/shielded/pass-waiters.js';
 export { ShieldedRootTooOldError } from './wiring/shielded/spend-root.js';
 export { NothingToSaveError } from './wiring/shielded/wallet.js';
 export {

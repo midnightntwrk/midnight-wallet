@@ -161,9 +161,12 @@ export const connectOn =
         throw new ConnectError('wrong-chain', `the node runs another network than ${networkId}`);
       }
       const [shielded, dust] = await atUmbraDb(
-        together([client.area('shielded').latestManifest(), client.area('dust').latestManifest()]),
+        together([
+          options.shielded ? client.area('shielded').latestManifest() : Promise.resolve(undefined),
+          client.area('dust').latestManifest(),
+        ]),
       );
-      checkManifest('shielded', shielded, genesis);
+      if (shielded !== undefined) checkManifest('shielded', shielded, genesis);
       checkManifest('dust', dust, genesis);
       const { eraFirstHeight } = dust;
       if (eraFirstHeight === undefined) {
@@ -183,6 +186,7 @@ export const connectOn =
         eraFirstHeight,
         parameters,
         onPrivateCall: given.onPrivateCall === undefined ? undefined : hook(given.onPrivateCall),
+        onPass: hook(given.onPass),
         log,
         stopRequests: close,
       });

@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { describe, expect, it, vi } from 'vitest';
-import type { Following, ShieldedPort } from '../../src/ports/types.js';
+import type { Following, PassReport, ShieldedPort } from '../../src/ports/types.js';
 import { ConnectionClosedError } from '../../src/umbradb/errors.js';
 import { onlyLoopback } from '../standin/index.js';
 import { dustKey, later, passed, zswapKeys } from '../private/setup.js';
@@ -589,6 +589,47 @@ describe("the Dust part's own clock", () => {
     void port.pass().catch(() => undefined);
     await settle();
     expect(port.stats().passes).toBe(1);
+  });
+});
+
+describe('the report of a pass', () => {
+  it('says why it was made, for which block, and what the wallet did with it', async () => {
+    const reports: PassReport[] = [];
+    const world = await openPorts({ onPass: (report) => void reports.push(report) });
+    world.append();
+    const port = await world.openDustPort();
+    const first = await port.pass();
+    expect(reports).toEqual([]);
+    port.accept(first);
+    const { height, blockTimeMs, ms } = first;
+    expect(reports).toEqual([{ area: 'dust', reason: 'first', outcome: 'taken', height, blockTimeMs, ms }]);
+
+    world.append();
+    port.demand('spend');
+    const second = await port.pass();
+    await port.reject(second);
+    expect(reports[1]).toMatchObject({ reason: 'spend', outcome: 'refused', height: second.height });
+  });
+
+  it('is made for one that failed, and not for one that its caller ended', async () => {
+    const reports: PassReport[] = [];
+    const world = await openPorts({ onPass: (report) => void reports.push(report) });
+    world.append();
+    world.dust.intercept = () => ({ status: 400, body: '' });
+    const port = await world.openDustPort();
+    await expect(port.pass()).rejects.toThrow();
+    expect(reports).toEqual([
+      // Type cast required because: vitest types its matchers as `any`.
+      { area: 'dust', reason: 'first', outcome: 'failed', ms: expect.any(Number) as number },
+    ]);
+
+    world.dust.intercept = () => new Promise(() => undefined);
+    const leaving = new AbortController();
+    const left = expect(port.pass(leaving.signal)).rejects.toThrow('nobody waits');
+    await settle();
+    leaving.abort(new Error('nobody waits'));
+    await left;
+    expect(reports).toHaveLength(1);
   });
 });
 

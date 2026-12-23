@@ -33,6 +33,7 @@ export interface Opened {
   readonly eraFirstHeight: number;
   readonly parameters: ChainParameters;
   readonly onPrivateCall: PortContext['onPrivateCall'];
+  readonly onPass: PortContext['onPass'];
   readonly log: (line: string) => void;
   /** Fails every request from now on, with the reason. */
   readonly stopRequests: (reason?: Error) => void;
@@ -87,6 +88,7 @@ export class OpenConnection implements UmbraConnection {
       genesis,
       threads: options.threads,
       onPrivateCall: opened.onPrivateCall,
+      onPass: opened.onPass,
       onLog: log,
       topics: this.topics,
       privacyBlocks: options.privacyBlocks,
