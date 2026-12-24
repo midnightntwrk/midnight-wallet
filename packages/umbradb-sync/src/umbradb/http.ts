@@ -51,6 +51,8 @@ export interface HttpOptions {
 /** One request and the times it is sent again. */
 const ATTEMPTS = 4;
 const ERROR_BYTES = 65_536;
+/** A private call the server has no room for: the first is sent again as it was, the second at a newer height. */
+const NO_ROOM: readonly (string | undefined)[] = ['server-busy', 'height-busy'];
 
 /** A failure that asking again may mend, and how long the server asks to wait. */
 class Retryable {
@@ -67,7 +69,7 @@ const NAMES = { umbradb: 'UmbraDB', node: 'the node' } as const;
 /**
  * The HTTP requests of a connection to one server. A request ends within `requestMs`, its body included; a redirect is
  * never followed; a failure that may pass (no connection, a cut body, a 5xx, 429, a height not published yet) is asked
- * again a few times. Every attempt is recorded.
+ * again a few times. A private call the server has no room for is left to its caller. Every attempt is recorded.
  */
 export class HttpClient {
   readonly baseUrl: string;
@@ -152,7 +154,7 @@ export class HttpClient {
     const seconds = response.headers.get('retry-after');
     const retryAfterSeconds = seconds !== null && /^\d{1,6}$/.test(seconds) ? Number(seconds) : undefined;
     const afterMs = (retryAfterSeconds ?? 0) * 1_000;
-    if (status >= 500 || (status === 429 && code !== 'answer-too-large')) {
+    if ((status >= 500 && !NO_ROOM.includes(code)) || (status === 429 && code !== 'answer-too-large')) {
       const said = code === undefined ? '' : ` (${code})`;
       return new Retryable(
         new UmbraUnreachableError(`${name} answered ${route} with ${status}${said}`, status),

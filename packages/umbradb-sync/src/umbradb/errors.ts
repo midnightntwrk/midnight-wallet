@@ -25,7 +25,10 @@ export class UmbraUnreachableError extends Error {
   }
 }
 
-/** UmbraDB answered with a refusal of its own: a status of 4xx and a code its documents name. */
+/**
+ * UmbraDB answered with a refusal of its own: a code its documents name, and a status of 4xx, or 503 for a private call
+ * it has no room for.
+ */
 export class UmbraRefusalError extends Error {
   override readonly name = 'UmbraRefusalError';
   readonly status: number;

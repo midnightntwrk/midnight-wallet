@@ -11,9 +11,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { UmbraAnswerError, UmbraRefusalError, UmbraUnreachableError } from '../umbradb/errors.js';
+import type { Timing } from '../umbradb/timing.js';
 import type { AreaClient, SyncArea } from '../umbradb/types.js';
 import { wait } from '../umbradb/wait.js';
-import { describeName, fileLength, type Manifest } from '../vendor/umbradb/private-sync/tables/index.js';
+import { cryptoRandom, describeName, fileLength, type Manifest } from '../vendor/umbradb/private-sync/tables/index.js';
 import { fromHex, joined, sha256, toHex } from './bytes.js';
 import { ChainChangedError } from './errors.js';
 import type { PrivateClientContext } from './types.js';
@@ -26,6 +27,22 @@ const FILES = {
 
 /** Requests of one pass open at a time. */
 const SIDE_BY_SIDE = 8;
+
+/**
+ * Times a private call refused `server-busy` is sent again: 20 to 40 seconds of waits at the server's own 2. The three
+ * calls of a pass can each wait so long within `passWatchdogMs`.
+ */
+const BUSY_RETRIES = 10;
+
+/** The wait before such a call is sent again. Its random part spreads out the wallets refused at the same moment. */
+export const busyWaitMs = (
+  { busyRetryMs, busyRetryMaxMs }: Pick<Timing, 'busyRetryMs' | 'busyRetryMaxMs'>,
+  retryAfterSeconds: number | undefined,
+): number => {
+  const asked = retryAfterSeconds === undefined ? busyRetryMs : retryAfterSeconds * 1_000;
+  const least = Math.min(asked, busyRetryMaxMs);
+  return least + cryptoRandom(least + 1);
+};
 
 /** Runs `work` over every item, a few at a time, and gives the results in the items' order. */
 export const sideBySide = async <A, B>(items: readonly A[], work: (item: A) => Promise<B>): Promise<B[]> => {
@@ -62,7 +79,7 @@ export const fileTag = async (
   return toHex(await sha256(joined([...parts, await sha256(bytes)])));
 };
 
-/** The reads of one pass or probe of an area. A server that is busy is asked again until the signal aborts. */
+/** The reads of one pass or probe of an area. A server that limits requests is asked again until the signal aborts. */
 export class PassReads {
   readonly context: PrivateClientContext;
   readonly area: AreaClient;
@@ -74,7 +91,7 @@ export class PassReads {
     this.signal = signal;
   }
 
-  /** One read. `429` says the server is busy, not that the height is gone: the same read is made again. */
+  /** One read. `429` says that too many requests came, not that the height is gone: the same read is made again. */
   async patiently<A>(read: () => Promise<A>): Promise<A> {
     for (;;) {
       try {
@@ -84,6 +101,28 @@ export class PassReads {
       } catch (error) {
         if (!(error instanceof UmbraUnreachableError && error.status === 429)) throw error;
         await wait(this.context.timing.requestRetryMaxMs, this.signal);
+      }
+    }
+  }
+
+  /**
+   * One private call. `server-busy` says that the server made no answer and has no room at any height: the same bytes
+   * are sent again at the same height, `BUSY_RETRIES` times at most.
+   */
+  async call(name: string, height: number, body: Uint8Array, counts?: string): Promise<Uint8Array> {
+    const { area, context, signal } = this;
+    for (let refusals = 1; ; refusals += 1) {
+      try {
+        return await this.patiently(() => area.query(name, height, body, counts, { signal }));
+      } catch (error) {
+        if (!(error instanceof UmbraRefusalError && error.code === 'server-busy')) throw error;
+        if (refusals > BUSY_RETRIES) {
+          const said = `UmbraDB is busy: it refused a private call of ${name} ${refusals} times (server-busy)`;
+          throw new UmbraUnreachableError(said, error.status);
+        }
+        const ms = busyWaitMs(context.timing, error.retryAfterSeconds);
+        context.onLog?.(`${area.area} call of ${name}: UmbraDB is busy (server-busy), sent again in ${ms} ms`);
+        await wait(ms, signal);
       }
     }
   }
@@ -147,3 +186,7 @@ const EMPTY = new Uint8Array();
 /** Whether a read failed because the server moved on while the files were read: a newer height is taken. */
 export const isHeightLost = (error: unknown): boolean =>
   error instanceof UmbraRefusalError && (error.code === 'height-gone' || error.code === 'file-changed');
+
+/** Whether a private call was refused because the server has no room to prepare its height again: the newest needs none. */
+export const isHeightBusy = (error: unknown): boolean =>
+  error instanceof UmbraRefusalError && error.code === 'height-busy';

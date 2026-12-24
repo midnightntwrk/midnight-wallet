@@ -79,7 +79,7 @@ export const readRecords = async (
   name: string,
   keys: readonly number[],
 ): Promise<ReadonlyMap<number, Uint8Array>> => {
-  const { context, area, signal } = reads;
+  const { context, area } = reads;
   const { profile } = manifest;
   const { tables, geometry, rows, cols, records } = tablesOf(manifest, name);
   if (records === 0) return new Map();
@@ -111,9 +111,7 @@ export const readRecords = async (
     }
 
     const started = context.platform.monotonic();
-    const answer = await reads.patiently(() =>
-      area.query(name, manifest.height, body, countsParameter(layout), { signal }),
-    );
+    const answer = await reads.call(name, manifest.height, body, countsParameter(layout));
     context.onPrivateCall?.({
       area: area.area,
       table: name,

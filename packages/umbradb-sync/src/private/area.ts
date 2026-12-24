@@ -15,7 +15,7 @@ import type { AreaClient, SyncArea } from '../umbradb/types.js';
 import { orAborted, withSignals } from '../umbradb/wait.js';
 import type { Manifest } from '../vendor/umbradb/private-sync/tables/index.js';
 import { PassOrderError } from './errors.js';
-import { isHeightLost, PassReads } from './reads.js';
+import { isHeightBusy, isHeightLost, PassReads } from './reads.js';
 import { Turns } from './turns.js';
 import type { AreaSync, PassHead, PrivateClientContext, Probe, SavedArea, WaitsFor } from './types.js';
 
@@ -54,6 +54,8 @@ export interface AreaWork<State extends HeldState, Pass extends PassHead> {
 
 /** Newer heights taken when the server moves on while a pass reads the files, before any private call. */
 const FILE_TRIES = 3;
+/** Heights a pass makes its private calls at while the server has no room to prepare an older one. */
+const CALL_TRIES = 3;
 
 /** One area's private sync: turns, atomic passes and closing, over the area's own work. */
 export class PrivateArea<State extends HeldState, Pass extends PassHead> implements AreaSync<Pass> {
@@ -176,7 +178,7 @@ export class PrivateArea<State extends HeldState, Pass extends PassHead> impleme
     let state = await this.#grown(reads, held, Math.max(after ?? -1, read));
     // The first scan can take most of the time a height is served for: its calls are made at a newer one.
     if (held === undefined) state = await this.#grown(reads, state, state.manifest.height - 1);
-    state = await this.#work.read(reads, state);
+    state = await this.#called(reads, state);
     signal.throwIfAborted();
     return { state, pass: this.#work.passOf(state, monotonic() - started) };
   }
@@ -189,6 +191,23 @@ export class PrivateArea<State extends HeldState, Pass extends PassHead> impleme
       const kept = held !== undefined && isSameEra(held.manifest, manifest) ? held : undefined;
       return this.#work.grow(reads, kept, manifest);
     });
+  }
+
+  /**
+   * The state with what its private calls read. When the server has no room to prepare the state's height again, the
+   * state grows to the newest one, for which only what the files gained is read and scanned, and every call is made
+   * there.
+   */
+  async #called(reads: PassReads, grown: State): Promise<State> {
+    let state = grown;
+    for (let tries = 1; ; tries += 1) {
+      try {
+        return await this.#work.read(reads, state);
+      } catch (error) {
+        if (!isHeightBusy(error) || tries === CALL_TRIES) throw error;
+        state = await this.#grown(reads, state, state.manifest.height);
+      }
+    }
   }
 
   /** Reads files at the server's newest height, and again at a newer one when the server moved on meanwhile. */
