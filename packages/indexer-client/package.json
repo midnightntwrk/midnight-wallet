@@ -47,7 +47,7 @@
     "@effect/workflow": "0.19.1",
     "@graphql-codegen/cli": "7.4.6",
     "@graphql-codegen/client-preset": "6.2.3",
-    "tsx": "4.23.15",
+    "tsx": "4.23.16",
     "yaml": "2.9.1"
   },
   "scripts": {
