@@ -78,7 +78,7 @@
     "@midnightntwrk/wallet-sdk-prover-client": "^2.0.1",
     "tar-stream": "3.3.0",
     "testcontainers": "11.14.0",
-    "tsx": "4.23.15"
+    "tsx": "4.23.16"
   },
   "scripts": {
     "typecheck-script": "tsc -b ./tsconfig.script.json --noEmit",
