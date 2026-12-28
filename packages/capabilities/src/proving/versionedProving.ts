@@ -106,9 +106,14 @@ const isV8Transaction = (transaction: AnyVersionUnprovenTransaction): transactio
 const isV9Transaction = (transaction: AnyVersionUnprovenTransaction): transaction is V9UnprovenTransaction =>
   transaction instanceof ledgerV9.Transaction;
 
-/** The in-process backend's configuration, with a key material override only when one was named. */
-const wasmConfigurationOf = (backend: Extract<ProvingBackend, { kind: 'wasm' }>): WasmProvingConfiguration =>
-  backend.keyMaterialProvider === undefined ? {} : { keyMaterialProvider: backend.keyMaterialProvider };
+/** The in-process backend's configuration, with only the overrides that were named. */
+const wasmConfigurationOf = ({
+  keyMaterialProvider,
+  startWorker,
+}: Extract<ProvingBackend, { kind: 'wasm' }>): WasmProvingConfiguration => ({
+  ...(keyMaterialProvider === undefined ? {} : { keyMaterialProvider }),
+  ...(startWorker === undefined ? {} : { startWorker }),
+});
 
 /** The proof server backend's configuration, with a cap on its requests only when one was named. */
 const serverConfigurationOf = (backend: Extract<ProvingBackend, { kind: 'server' }>): ServerProvingConfiguration =>

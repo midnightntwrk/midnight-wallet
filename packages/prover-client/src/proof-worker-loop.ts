@@ -18,9 +18,11 @@ import {
   ProveOperationSchema,
   LookupKeyOperationResultSchema,
   ResponseFromWorkerSchema,
+  WorkerFailureSchema,
+  WorkerReadySchema,
   LookupKeyRequestSchema,
   GetParamsRequestSchema,
-} from './effect/WasmProver.js';
+} from './proof-worker-messages.js';
 
 /**
  * The part of a zkir runtime a proof worker drives. Each ZKIR version has its own runtime package, and they share this
@@ -81,9 +83,19 @@ const MessageDataSchema = Schema.Union(
 
 type MessageData = Schema.Schema.Type<typeof MessageDataSchema>;
 
+/** Tells the main thread why its request could not be completed. */
+const reportFailure = (reason: unknown): void =>
+  postMessage(
+    Schema.encodeSync(WorkerFailureSchema)({
+      op: 'failure',
+      message: reason instanceof Error ? reason.message : String(reason),
+    }),
+  );
+
 /**
  * Answers the check and prove requests sent to this worker with the given runtime, asking the main thread for key
- * material and public parameters as the runtime needs them.
+ * material and public parameters as the runtime needs them. Tells the main thread once it is listening, which is when
+ * the main thread sends its request.
  *
  * @param runtime The runtime for the ZKIR version of the circuits this worker is sent.
  */
@@ -104,9 +116,7 @@ export const serveProofs = ({ check, prove }: ZkirRuntime): void => {
             }),
           );
         })
-        .catch((e) => {
-          throw e;
-        });
+        .catch(reportFailure);
     } else if (op === 'prove') {
       const [a, b] = decoded.args;
 
@@ -119,9 +129,9 @@ export const serveProofs = ({ check, prove }: ZkirRuntime): void => {
             }),
           );
         })
-        .catch((e) => {
-          throw e;
-        });
+        .catch(reportFailure);
     }
   });
+
+  postMessage(Schema.encodeSync(WorkerReadySchema)({ op: 'ready' }));
 };

@@ -109,6 +109,10 @@
       "types": "./dist/prover-client/index.d.ts",
       "import": "./dist/prover-client/index.js"
     },
+    "./prover-client/browser": {
+      "types": "./dist/prover-client/browser.d.ts",
+      "import": "./dist/prover-client/browser.js"
+    },
     "./prover-client/effect": {
       "types": "./dist/prover-client/effect.d.ts",
       "import": "./dist/prover-client/effect.js"

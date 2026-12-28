@@ -10,13 +10,34 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import Worker from 'web-worker';
+import NodeWorker from 'web-worker';
 import { type Context, Effect, Layer, Schema, pipe } from 'effect';
 import { type InvalidProtocolSchemeError, ClientError } from '@midnightntwrk/wallet-sdk-utilities/networking';
 import type * as ledger from '@midnightntwrk/ledger-v9';
 import { type KeyMaterialProvider, type ProvingKeyMaterial } from '@midnightntwrk/zkir-v2';
 import { DefaultKeyMaterialSource, makeKeyMaterialProvider, V8KeyMaterial, V9KeyMaterial } from './KeyMaterial.js';
 import { ProverClient } from './ProverClient.js';
+import {
+  CheckOperationSchema,
+  GetParamsOperationResultSchema,
+  GetParamsRequestSchema,
+  LookupKeyOperationResultSchema,
+  LookupKeyRequestSchema,
+  ProveOperationSchema,
+  ResponseFromWorkerSchema,
+  WorkerFailureSchema,
+  WorkerReadySchema,
+} from '../proof-worker-messages.js';
+
+export {
+  CheckOperationSchema,
+  GetParamsOperationResultSchema,
+  GetParamsRequestSchema,
+  LookupKeyOperationResultSchema,
+  LookupKeyRequestSchema,
+  ProveOperationSchema,
+  ResponseFromWorkerSchema,
+} from '../proof-worker-messages.js';
 
 /**
  * Creates a layer for a {@link ProverClient} that sends requests to a Wasm Prover.
@@ -26,67 +47,26 @@ import { ProverClient } from './ProverClient.js';
  */
 export const layer: (config: ProverClient.WasmConfig) => Layer.Layer<ProverClient, InvalidProtocolSchemeError> = (
   config,
-) => Layer.effect(ProverClient, Effect.succeed(new WasmProverImpl(config.keyMaterialProvider)));
+) => Layer.effect(ProverClient, Effect.succeed(new WasmProverImpl(config)));
 
 export const create = (
   config: ProverClient.WasmConfig,
 ): Effect.Effect<ProverClient.Service, InvalidProtocolSchemeError> => {
-  return Effect.succeed(new WasmProverImpl(config.keyMaterialProvider));
+  return Effect.succeed(new WasmProverImpl(config));
 };
 
 const MAX_TIME_TO_PROCESS = 10 * 60 * 1000;
 
-export const CheckOperationSchema = Schema.Struct({
-  op: Schema.Literal('check'),
-  args: Schema.Tuple(Schema.Uint8Array),
-});
-type CheckOperationSchema = Schema.Schema.Type<typeof CheckOperationSchema>;
-
-export const ProveOperationSchema = Schema.Struct({
-  op: Schema.Literal('prove'),
-  args: Schema.Tuple(Schema.Uint8Array, Schema.Union(Schema.BigIntFromSelf, Schema.Undefined)),
-});
-type ProveOperationSchema = Schema.Schema.Type<typeof ProveOperationSchema>;
-
-export const LookupKeyRequestSchema = Schema.Struct({
-  op: Schema.Literal('lookupKey'),
-  keyLocation: Schema.String,
-});
-
-export const GetParamsRequestSchema = Schema.Struct({
-  op: Schema.Literal('getParams'),
-  k: Schema.Number,
-});
-
-export const ResponseFromWorkerSchema = Schema.Struct({
-  op: Schema.Literal('result'),
-  value: Schema.Union(Schema.Uint8Array, Schema.Array(Schema.Union(Schema.BigIntFromSelf, Schema.Undefined))),
-});
-
-const ProvingKeyMaterialSchema = Schema.Struct({
-  proverKey: Schema.Uint8Array,
-  verifierKey: Schema.Uint8Array,
-  ir: Schema.Uint8Array,
-});
-
-export const LookupKeyOperationResultSchema = Schema.Struct({
-  op: Schema.Literal('lookupKey'),
-  keyLocation: Schema.String,
-  result: Schema.optional(ProvingKeyMaterialSchema),
-});
-
-export const GetParamsOperationResultSchema = Schema.Struct({
-  op: Schema.Literal('getParams'),
-  k: Schema.Number,
-  result: Schema.Uint8Array,
-});
-
-const MessageDataSchema = Schema.Union(LookupKeyRequestSchema, GetParamsRequestSchema, ResponseFromWorkerSchema);
-
-type MessageData = Schema.Schema.Type<typeof MessageDataSchema>;
+const MessageDataSchema = Schema.Union(
+  WorkerReadySchema,
+  LookupKeyRequestSchema,
+  GetParamsRequestSchema,
+  ResponseFromWorkerSchema,
+  WorkerFailureSchema,
+);
 
 /** The ZKIR version a circuit was compiled to, which decides the runtime that can read it. */
-type ZkirVersion = 'v2' | 'v3';
+type ZkirVersion = Parameters<ProverClient.StartWorker>[0];
 
 /** The header a serialized ZKIR v3 circuit begins with; a ZKIR v2 circuit's header names `ir-source[v2]` instead. */
 const zkirV3Header = new TextEncoder().encode('midnight:ir-source[v3-generic]:');
@@ -103,9 +83,10 @@ const zkirVersionOf = (keyMaterial: ProvingKeyMaterial | undefined): ZkirVersion
     : 'v2';
 
 type CallProverWorker = {
+  startWorker: ProverClient.StartWorker;
   kmProvider: KeyMaterialProvider;
   zkir: ZkirVersion;
-  /** When the operation times out, in milliseconds since the epoch; it started before the key material was looked up. */
+  /** When the operation times out, in milliseconds since the epoch. */
   deadline: number;
 } & (ProveOperationSchema | CheckOperationSchema);
 
@@ -116,7 +97,41 @@ const beforeDeadline = <A>(promise: Promise<A>, deadline: number, op: CallProver
     void promise.finally(() => clearTimeout(timer)).then(resolve, reject);
   });
 
+/** The worker script for each ZKIR version. */
+const installedWorkers: Readonly<Record<ZkirVersion, string>> = {
+  v2: 'proof-worker.js',
+  v3: 'proof-worker-zkir-v3.js',
+};
+
+/**
+ * Starts the worker scripts that lie next to this module, as in Node.
+ *
+ * @remarks
+ *   `import.meta.url` is named through a variable so that bundlers leave these workers alone. They would otherwise build
+ *   both for every app, whether or not it proves in process.
+ */
+const startInstalledWorker: ProverClient.StartWorker = (zkir) => {
+  const currentFile = import.meta.url;
+  return new NodeWorker(new URL(`../../dist/${installedWorkers[zkir]}`, currentFile), { type: 'module' });
+};
+
+/** The failure of a worker that never ran, which a browser reports without saying why. */
+const workerDidNotStart = (options?: ErrorOptions): Error =>
+  new Error(
+    "The proof worker could not be started, because its script did not load. An app built with a bundler has to set `startWorker` to `startProofWorker` from '@midnightntwrk/wallet-sdk-prover-client/browser'.",
+    options,
+  );
+
+const started = (startWorker: ProverClient.StartWorker, zkir: ZkirVersion): ProverClient.ProofWorker => {
+  try {
+    return startWorker(zkir);
+  } catch (cause) {
+    throw workerDidNotStart({ cause });
+  }
+};
+
 const callProverWorker = <RResponse>({
+  startWorker,
   kmProvider,
   zkir,
   deadline,
@@ -124,24 +139,19 @@ const callProverWorker = <RResponse>({
   args,
 }: CallProverWorker): Promise<RResponse> => {
   return new Promise((resolve, reject) => {
-    const currentFile = import.meta.url;
-    const worker =
-      zkir === 'v3'
-        ? new Worker(new URL(`../../dist/proof-worker-zkir-v3.js`, currentFile), { type: 'module' })
-        : new Worker(new URL(`../../dist/proof-worker.js`, currentFile), { type: 'module' });
-
-    // initialize worker
-    worker.postMessage(
+    const worker = started(startWorker, zkir);
+    const request =
       op === 'check'
         ? Schema.encodeSync(CheckOperationSchema)({ op, args: [args[0]] })
-        : Schema.encodeSync(ProveOperationSchema)({ op, args: [args[0], args[1]] }),
-    );
+        : Schema.encodeSync(ProveOperationSchema)({ op, args: [args[0], args[1]] });
 
     // a message from the worker
-    worker.addEventListener('message', ({ data }: MessageEvent<MessageData>) => {
+    worker.addEventListener('message', ({ data }) => {
       const decoded = Schema.decodeUnknownSync(MessageDataSchema)(data);
       const { op } = decoded;
-      if (op === 'lookupKey') {
+      if (op === 'ready') {
+        worker.postMessage(request);
+      } else if (op === 'lookupKey') {
         const { keyLocation } = decoded;
         kmProvider
           .lookupKey(keyLocation)
@@ -167,11 +177,14 @@ const callProverWorker = <RResponse>({
         const { value } = decoded;
         worker.terminate();
         resolve(value as RResponse);
+      } else if (op === 'failure') {
+        worker.terminate();
+        reject(new Error(decoded.message));
       }
     });
-    worker.addEventListener('error', (e: ErrorEvent) => {
+    worker.addEventListener('error', ({ message }) => {
       worker.terminate();
-      reject(Error(e.message));
+      reject(message === undefined || message === '' ? workerDidNotStart() : new Error(message));
     });
     setTimeout(
       () => {
@@ -183,39 +196,59 @@ const callProverWorker = <RResponse>({
   });
 };
 
+/** The turn that every prover on a page shares. */
+const pageTurn = Effect.unsafeMakeSemaphore(1);
+
 /**
- * Looks the circuit at `keyLocation` up to learn which ZKIR version it was compiled to, then runs `run` with that
- * version and a provider that answers the same lookup from what was read, so the key material is fetched once.
+ * Runs `operation` straight away in Node, and in a browser once the operations before it have settled.
  *
- * The operation's deadline starts before the lookup, so a lookup that never settles is refused at it, and `run` is
- * handed what is left of it.
+ * @remarks
+ *   In a browser every worker draws on the memory of its page, and a shielded transfer typically needs four proofs.
+ *   Started together, they take more than Chrome allows a tab, and the tab crashes.
+ */
+const inTurn = <A>(operation: () => Promise<A>): Promise<A> => {
+  if (typeof Worker === 'undefined') return operation();
+  const untilSettled = Effect.promise(async () => {
+    const running = operation();
+    await Promise.allSettled([running]);
+    return { running };
+  });
+  return Effect.runPromise(pageTurn.withPermits(1)(untilSettled)).then(({ running }) => running);
+};
+
+/**
+ * Looks up the circuit to learn its ZKIR version, then takes a turn to run `run`, which gets the key material already
+ * read. The lookup comes before the turn so that a slow one does not hold up other operations, and `run`'s deadline
+ * starts with its turn so that waiting does not count.
  */
 const withCircuitRuntime = <A>(
   kmProvider: KeyMaterialProvider,
   keyLocation: string,
   op: CallProverWorker['op'],
   run: (kmProvider: KeyMaterialProvider, zkir: ZkirVersion, deadline: number) => Promise<A>,
-): Promise<A> => {
-  const deadline = Date.now() + MAX_TIME_TO_PROCESS;
-  return beforeDeadline(kmProvider.lookupKey(keyLocation), deadline, op).then((keyMaterial) =>
-    run(
-      {
-        lookupKey: (location) =>
-          location === keyLocation ? Promise.resolve(keyMaterial) : kmProvider.lookupKey(location),
-        getParams: (k) => kmProvider.getParams(k),
-      },
-      zkirVersionOf(keyMaterial),
-      deadline,
+): Promise<A> =>
+  beforeDeadline(kmProvider.lookupKey(keyLocation), Date.now() + MAX_TIME_TO_PROCESS, op).then((keyMaterial) =>
+    inTurn(() =>
+      run(
+        {
+          // async, so that a provider that throws refuses the proof instead of holding its turn until the deadline
+          lookupKey: async (location) => (location === keyLocation ? keyMaterial : kmProvider.lookupKey(location)),
+          getParams: async (k) => kmProvider.getParams(k),
+        },
+        zkirVersionOf(keyMaterial),
+        Date.now() + MAX_TIME_TO_PROCESS,
+      ),
     ),
   );
-};
 
 class WasmProverImpl implements Context.Tag.Service<ProverClient> {
-  constructor(keyMaterialProvider: KeyMaterialProvider) {
+  constructor({ keyMaterialProvider, startWorker = startInstalledWorker }: ProverClient.WasmConfig) {
     this.keyMaterialProvider = keyMaterialProvider;
+    this.startWorker = startWorker;
   }
 
   protected readonly keyMaterialProvider: KeyMaterialProvider;
+  protected readonly startWorker: ProverClient.StartWorker;
 
   private wasmProverProvider = (keyMaterialProvider?: KeyMaterialProvider): ledger.ProvingProvider => ({
     check: async (serializedPreimage: Uint8Array, keyLocation: string): Promise<(bigint | undefined)[]> =>
@@ -225,6 +258,7 @@ class WasmProverImpl implements Context.Tag.Service<ProverClient> {
         'check',
         (kmProvider, zkir, deadline) =>
           callProverWorker<Array<bigint | undefined>>({
+            startWorker: this.startWorker,
             kmProvider,
             zkir,
             deadline,
@@ -243,6 +277,7 @@ class WasmProverImpl implements Context.Tag.Service<ProverClient> {
         'prove',
         (kmProvider, zkir, deadline) =>
           callProverWorker<Uint8Array>({
+            startWorker: this.startWorker,
             kmProvider,
             zkir,
             deadline,

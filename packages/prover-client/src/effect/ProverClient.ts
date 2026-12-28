@@ -56,6 +56,23 @@ export declare namespace ProverClient {
   interface WasmConfig {
     /** The Key Material Provider. */
     readonly keyMaterialProvider: KeyMaterialProvider;
+    /**
+     * How to start a proof worker. Only an app that a bundler builds for a browser has to set it, to `startProofWorker`
+     * from `@midnightntwrk/wallet-sdk-prover-client/browser`. Left out, the prover starts the worker scripts it finds
+     * next to itself, as in Node.
+     */
+    readonly startWorker?: StartWorker;
+  }
+
+  /** Starts a worker that serves proofs for circuits compiled to the given ZKIR version. */
+  type StartWorker = (zkir: 'v2' | 'v3') => ProofWorker;
+
+  /** The part of a `Worker` the in-process prover uses. */
+  interface ProofWorker {
+    postMessage(message: unknown): void;
+    addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void;
+    addEventListener(type: 'error', listener: (event: { readonly message?: string | undefined }) => void): void;
+    terminate(): void;
   }
 
   interface Service {
