@@ -138,12 +138,13 @@ export const makeV9ServerProvingServiceEffect = (configuration: ServerProvingCon
  * @remarks
  *   The ledger-v9 twin of `makeV8WasmProvingServiceEffect`: the same bundled prover, with ledger-v9's key material —
  *   circuit generation 10 ({@link WasmProver.makeV9KeyMaterialProvider}) — unless it is given key material of its own.
- * @param configuration Optional key material override.
+ * @param configuration Optional overrides of the key material and of how proof workers are started.
  * @returns A backend that proves ledger-v9 transactions in-process.
  */
 export const makeV9WasmProvingServiceEffect = (configuration?: WasmProvingConfiguration): V9ProvingServiceEffect => {
   return pipe(
     WasmProver.create({
+      ...configuration,
       keyMaterialProvider: configuration?.keyMaterialProvider ?? WasmProver.makeV9KeyMaterialProvider(),
     }),
     Effect.map((prover) => prover.asProvingProvider()),
@@ -198,7 +199,7 @@ export const makeV9ServerProvingService = (configuration: ServerProvingConfigura
  *   const unbound = await proving.prove(unprovenTransaction);
  *   ```;
  *
- * @param configuration Optional key material override.
+ * @param configuration Optional overrides of the key material and of how proof workers are started.
  * @returns A backend that proves ledger-v9 transactions in-process.
  */
 export const makeV9WasmProvingService = (configuration?: WasmProvingConfiguration): V9ProvingService =>

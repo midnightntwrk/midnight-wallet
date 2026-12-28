@@ -262,6 +262,59 @@ describe('Reading which backend proves for which ledger version', () => {
   });
 });
 
+describe('Proving in process with workers the app starts itself', () => {
+  /** Key material that lets a circuit be looked up; it is never proved, because no worker starts. */
+  const emptyKeyMaterial: NonNullable<WasmProvingConfiguration['keyMaterialProvider']> = {
+    lookupKey: () => Promise.resolve(undefined),
+    getParams: () => Promise.reject(new Error('no parameters are read in this test')),
+  };
+
+  /** A transaction with one shielded output, which takes a proof, for each ledger version. */
+  const aV8TransactionToProve = (): ledgerV8.UnprovenTransaction => {
+    const coin = ledgerV8.createShieldedCoinInfo(ledgerV8.shieldedToken().raw, 1n);
+    const output = ledgerV8.ZswapOutput.new(
+      coin,
+      0,
+      ledgerV8.sampleCoinPublicKey(),
+      ledgerV8.sampleEncryptionPublicKey(),
+    );
+    return ledgerV8.Transaction.fromParts('undeployed', ledgerV8.ZswapOffer.fromOutput(output, coin.type, coin.value));
+  };
+  const aV9TransactionToProve = (): ledgerV9.UnprovenTransaction => {
+    const coin = ledgerV9.createShieldedCoinInfo(ledgerV9.shieldedToken().raw, 1n);
+    const output = ledgerV9.ZswapOutput.new(
+      coin,
+      0,
+      ledgerV9.sampleCoinPublicKey(),
+      ledgerV9.sampleEncryptionPublicKey(),
+    );
+    return ledgerV9.Transaction.fromParts('undeployed', ledgerV9.ZswapOffer.fromOutput(output, coin.type, coin.value));
+  };
+
+  it.each([
+    { key: 'v8', transaction: aV8TransactionToProve, stamp: V8_VERSION },
+    { key: 'v9', transaction: aV9TransactionToProve, stamp: FORK },
+  ] as const)('starts the workers named for $key when it proves', async ({ key, transaction, stamp }) => {
+    const started: string[] = [];
+    const backendFor = (name: string): ProvingBackend => ({
+      kind: 'wasm',
+      keyMaterialProvider: emptyKeyMaterial,
+      startWorker: (zkir) => {
+        started.push(`${name}: ${zkir}`);
+        throw new Error('no worker starts in this test');
+      },
+    });
+    const router = makeDefaultVersionedProvingServiceEffect(
+      { provers: { v8: backendFor('v8'), v9: backendFor('v9') } },
+      FORKS,
+    ).pipe(Either.getOrThrow);
+
+    await failureOf(router.prove(transaction(), stamp));
+
+    expect(new Set(started)).toEqual(new Set([`${key}: v2`]));
+  });
+});
+
 describe("Registering ledger-v9's in-process prover on its own", () => {
   /** Key material nothing here reads: a transaction from the other ledger version is refused before any proving. */
   const noKeyMaterial: NonNullable<WasmProvingConfiguration['keyMaterialProvider']> = {

@@ -64,7 +64,8 @@ const configuration = {
   provers: {
     // Below `forks.v9`: a proof server built against ledger-v8.
     v8: { kind: 'server', url: new URL('http://localhost:6301') },
-    // From `forks.v9`: proving in this process, with ledger-v9's published key material.
+    // From `forks.v9`: proving in this process, with ledger-v9's published key material. An app that a bundler builds
+    // for a browser also needs `startWorker`; see the prover client's README.
     v9: { kind: 'wasm' },
   },
 };

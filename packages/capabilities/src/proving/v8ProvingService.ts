@@ -119,12 +119,13 @@ export const makeV8ServerProvingServiceEffect = (configuration: ServerProvingCon
  *   about the proving loop — but there is about the key material. Ledger-v8's circuits are generation 9 and ledger-v9's
  *   generation 10, and a node rejects a Dust spend proved with the other version's, so this backend reads ledger-v8's
  *   own ({@link WasmProver.makeV8KeyMaterialProvider}) unless it is given key material of its own.
- * @param configuration Optional key material override.
+ * @param configuration Optional overrides of the key material and of how proof workers are started.
  * @returns A backend that proves ledger-v8 transactions in-process.
  */
 export const makeV8WasmProvingServiceEffect = (configuration?: WasmProvingConfiguration): V8ProvingServiceEffect =>
   pipe(
     WasmProver.create({
+      ...configuration,
       keyMaterialProvider: configuration?.keyMaterialProvider ?? WasmProver.makeV8KeyMaterialProvider(),
     }),
     Effect.map((prover) => prover.asProvingProvider()),

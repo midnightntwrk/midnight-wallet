@@ -12,6 +12,7 @@
 // limitations under the License.
 import type { KeyMaterialProvider } from '@midnightntwrk/zkir-v2';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import type { ProverClient } from '@midnightntwrk/wallet-sdk-prover-client/effect';
 import { Data, Effect, Either, Option } from 'effect';
 
 export class ProvingError extends Data.TaggedError('Wallet.Proving')<{
@@ -146,6 +147,11 @@ export type ServerProvingConfiguration = {
 
 export type WasmProvingConfiguration = {
   keyMaterialProvider?: KeyMaterialProvider;
+  /**
+   * How to start a proof worker. An app that a bundler builds for a browser has to set it, to `startProofWorker` from
+   * `@midnightntwrk/wallet-sdk-prover-client/browser`; Node needs nothing here.
+   */
+  startWorker?: ProverClient.ProverClient.StartWorker;
 };
 
 /**
@@ -166,7 +172,7 @@ export type ProvingBackend =
        */
       maxConcurrentRequests?: number;
     }>
-  | Readonly<{ kind: 'wasm'; keyMaterialProvider?: KeyMaterialProvider }>;
+  | Readonly<{ kind: 'wasm' } & WasmProvingConfiguration>;
 
 /**
  * Which proving backend proves the transactions each ledger version authors.

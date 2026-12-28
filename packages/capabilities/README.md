@@ -126,6 +126,8 @@ const service = makeDefaultVersionedProvingService(
   The cap is per backend, not per proof server: `provingServerUrl` registers its one server as two backends, one per
   ledger version, each with its own cap, so a wallet proving for both ledger versions at once can have twice the cap
   waiting there. A request the server then refuses is sent again.
+- A `wasm` backend in an app that a bundler builds for a browser needs `startWorker`, set to `startProofWorker` from
+  `@midnightntwrk/wallet-sdk-prover-client/browser`. In Node it finds its workers by itself.
 - `makeV9ServerProvingServiceEffect` / `makeV9WasmProvingServiceEffect` build a single ledger-v9 backend, a
   `V9ProvingServiceEffect` over `V9UnprovenTransaction`; `makeV8ServerProvingServiceEffect` /
   `makeV8WasmProvingServiceEffect` are their ledger-v8 twins (`V8ProvingServiceEffect`, `V8UnprovenTransaction`). The

@@ -109,6 +109,32 @@ WasmProver.makeV9KeyMaterialProvider({ source: 'https://example.com/midnight-key
 
 Checking needs Web Crypto (`crypto.subtle`): Node 19 or later, or a browser page served from a secure context.
 
+### Proving in a browser
+
+`WasmProver` proves in a worker of its own. In Node it finds the worker by itself. An app that Vite or webpack builds
+for a browser has to pass the worker in, so that the bundler ships it:
+
+```typescript
+import { startProofWorker } from '@midnightntwrk/wallet-sdk-prover-client/browser';
+
+WasmProver.create({ keyMaterialProvider, startWorker: startProofWorker });
+```
+
+In a wallet's configuration, name it next to `kind: 'wasm'`: `{ kind: 'wasm', startWorker: startProofWorker }`. Without
+it, a production build leaves the worker out, and proving fails with an error that says so.
+
+The worker is an ES module that loads WebAssembly, so the bundler has to build workers that way too. Only an app that
+imports `/browser` needs these settings:
+
+- **Vite**: set `worker.format` to `'es'`, add a WebAssembly plugin such as `vite-plugin-wasm` to `worker.plugins` as
+  well as `plugins`, and list this package, the ledger packages and the zkir packages in `optimizeDeps.exclude`.
+- **webpack**: turn on `experiments.asyncWebAssembly`.
+
+Wherever there is a global `Worker`, as in a browser and in Bun, proofs run one at a time, across every prover, because
+the workers share the memory of the page. A shielded transfer typically needs four proofs, so expect it to take minutes.
+Node runs them together. If a transaction is interrupted, or one of its proofs fails, the proofs it has already asked
+for still take their turns, ahead of anything proved afterwards.
+
 > This package depends on both ledger runtimes, `@midnightntwrk/ledger-v8` and `@midnightntwrk/ledger-v9`. Both are WASM
 > modules, so a direct consumer bundling this package ships both.
 
@@ -125,6 +151,10 @@ Effect.ts-based implementation:
 ```typescript
 import { ProverClient, HttpProverClient } from '@midnightntwrk/wallet-sdk-prover-client/effect';
 ```
+
+### Browser Submodule (`/browser`)
+
+- `startProofWorker` - starts the proof workers of `WasmProver` in an app built with a bundler
 
 ## Error Handling
 
