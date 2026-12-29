@@ -249,8 +249,11 @@ export class ShieldedAddress {
       if (bytes.length != ShieldedCoinPublicKey.keyLength + ShieldedEncryptionPublicKey.keyLength) {
         throw new Error('Shielded address needs to be 64 bytes long');
       }
-      const coinPublicKey = new ShieldedCoinPublicKey(bytes.subarray(0, ShieldedCoinPublicKey.keyLength));
-      const encryptionPublicKey = new ShieldedEncryptionPublicKey(bytes.subarray(ShieldedCoinPublicKey.keyLength));
+      // On Hermes, `subarray` gives back a plain Uint8Array, which would print each key as decimal numbers, not hex.
+      const coinPublicKey = new ShieldedCoinPublicKey(Buffer.from(bytes.subarray(0, ShieldedCoinPublicKey.keyLength)));
+      const encryptionPublicKey = new ShieldedEncryptionPublicKey(
+        Buffer.from(bytes.subarray(ShieldedCoinPublicKey.keyLength)),
+      );
       return new ShieldedAddress(coinPublicKey, encryptionPublicKey);
     },
   );
