@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { ShieldedWallet } from '@midnightntwrk/wallet-sdk-shielded';
-import * as ledger from '@midnightntwrk/ledger-v9';
+import * as ledger from '@midnightntwrk/ledger-v10';
 import * as crypto from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -91,7 +91,7 @@ describe('Dust Registration', () => {
         `ws://127.0.0.1:${startedEnvironment.getContainer(`node_${environmentId}`).getMappedPort(9944)}`,
       ),
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      forks: ProtocolVersion.NativeForkSchedule,
       costParameters: {
         feeBlocksMargin: 5,
       },

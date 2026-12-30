@@ -235,9 +235,9 @@ describe('a dust wallet crossing a hard fork', () => {
         expect(v8Balance).toBeGreaterThan(0n);
 
         // --- the fork: the indexer's first ledger-v9 event reaches the still-open ledger-v8 subscription ------------
-        // It is the replay's own opening event, delivered in the encoding the V1 variant can read. The ledger-v8
-        // variant will not apply it — it is past the end of that variant's range — so all that reaches the wallet from
-        // it is the version it was reported under.
+        // It is the replay's own opening event, framed as ledger-v9 frames it, which the V1 variant cannot read. The
+        // ledger-v8 variant will not apply it — it is past the end of that variant's range — so all that reaches the
+        // wallet from it is the version it was reported under.
         yield* Queue.offer(wire, [replay[0]]);
         yield* Deferred.succeed(replayed, replay);
 

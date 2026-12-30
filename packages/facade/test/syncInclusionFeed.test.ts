@@ -131,7 +131,7 @@ describe('a sync-reported inclusion', () => {
     txHistoryStorage: TransactionHistoryStorage.TransactionHistoryStorage<WalletEntry>,
   ): ResolvedConfiguration => ({
     networkId: NetworkId.NetworkId.Undeployed,
-    forks: { v9: ProtocolVersion.V9NativeForkVersion },
+    forks: { v9: ProtocolVersion.V9NativeForkVersion, v10: ProtocolVersion.V10NativeForkVersion },
     relayURL: new URL('http://localhost:9944'),
     indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
     provingServerUrl: new URL('http://localhost:6300'),

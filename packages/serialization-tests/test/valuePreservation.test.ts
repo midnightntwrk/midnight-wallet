@@ -37,7 +37,7 @@ import { rewriteWithCurrentCode } from './rewrite.js';
  * So this asks about values, against the frozen fixture, which re-recording cannot touch and CI will not let anyone
  * edit.
  *
- * The premise is not an assumption. Across every frozen fixture and both writers, every leaf value survives a read and
+ * The premise is not an assumption. Across every frozen fixture and every writer, every leaf value survives a read and
  * write byte-identically, with exactly one exception — so there is no allowlist of fields that "may drift", and
  * anything that starts drifting is a finding rather than noise. The one exception is declared below and is itself
  * asserted, rather than merely skipped.
@@ -99,13 +99,13 @@ const contentOf = (payload: unknown, key: string | undefined = contentKeyOf(payl
 /**
  * The one value a writer is allowed to change, because changing it is the format upgrade.
  *
- * The V2 unshielded writer retypes the verifying key from the bare string the V1 writer stored to `{ tag, value }`.
- * That is `v1 → v2`, and it is the only value difference anywhere in the corpus. It is exempted from the comparison
+ * The V2 and V3 unshielded writers retype the verifying key from the bare string the V1 writer stored to `{ tag, value
+ * }`. That is `v1 → v2`, and it is the only value difference anywhere in the corpus. It is exempted from the comparison
  * below only so that the dedicated case beneath it can make the stronger claim: the value inside the tag is the very
  * string that was stored, not something re-derived.
  */
 const isTheUnshieldedKeyUpgrade = (writer: Writer, surface: Surface, path: string): boolean =>
-  writer === 'v2' && surface === 'unshielded' && path === 'publicKey.publicKey';
+  writer !== 'v1' && surface === 'unshielded' && path === 'publicKey.publicKey';
 
 /**
  * Paths whose values differ between a stored payload and what this build writes back for it, each path an upgrade
@@ -165,8 +165,12 @@ describe('the one value a writer may change carries the value it replaced', () =
     expect(unshieldedFixtures.length).toBeGreaterThan(0);
   });
 
-  it.each(unshieldedFixtures)('v2 ← $id', async (fixture: Fixture) => {
-    const rewritten = await rewriteWithCurrentCode('v2', 'unshielded', fixture.serialized);
+  const cases = (['v2', 'v3'] as const).flatMap((writer) =>
+    unshieldedFixtures.map((fixture) => ({ writer, fixture, id: `${writer} ← ${fixture.id}` })),
+  );
+
+  it.each(cases)('$id', async ({ writer, fixture }) => {
+    const rewritten = await rewriteWithCurrentCode(writer, 'unshielded', fixture.serialized);
 
     const stored = (JSON.parse(fixture.serialized) as { publicKey: { publicKey: unknown } }).publicKey.publicKey;
     const written = (JSON.parse(rewritten) as { publicKey: { publicKey: unknown } }).publicKey.publicKey;

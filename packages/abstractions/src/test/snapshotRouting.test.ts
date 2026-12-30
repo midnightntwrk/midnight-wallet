@@ -35,7 +35,7 @@ describe('reading a snapshot envelope', () => {
   });
 
   it('reads the version whatever the writer field holds, so an unknown or malformed writer cannot blind it', () => {
-    ['v3', null, 7, {}, [], ''].forEach((writtenBy) => {
+    ['v4', null, 7, {}, [], ''].forEach((writtenBy) => {
       expect(readEnvelope(envelope({ protocolVersion: '4000', writtenBy }))).toStrictEqual({
         protocolVersion: Option.some(version(4000n)),
         writer: Option.none(),
@@ -72,7 +72,7 @@ describe('reading a snapshot envelope', () => {
       Option.some('v1'),
     );
     expect(
-      readEnvelope(envelope({ protocolVersion: '100', writtenBy: 'v3', bareKey: true }), inferV1).writer,
+      readEnvelope(envelope({ protocolVersion: '100', writtenBy: 'v4', bareKey: true }), inferV1).writer,
     ).toStrictEqual(Option.some('v1'));
     expect(readEnvelope(envelope({ protocolVersion: '100' }), inferV1).writer).toStrictEqual(Option.none());
     expect(readEnvelope('not json at all', inferV1).writer).toStrictEqual(Option.none());

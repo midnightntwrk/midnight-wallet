@@ -22,7 +22,7 @@
 // unshielded spends (ECDSA-SPEND-03) stay covered by tokenTransfer.undeployed.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import * as rx from 'rxjs';
-import * as ledger from '@midnightntwrk/ledger-v9';
+import * as ledger from '@midnightntwrk/ledger-v10';
 import { ArrayOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { createKeystore } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
 import { type CombinedTokenTransfer } from '@midnightntwrk/wallet-sdk-facade';

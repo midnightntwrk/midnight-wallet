@@ -12,6 +12,7 @@
 // limitations under the License.
 import { Duration, Effect, Either, Option, Predicate, Scope, type Types } from 'effect';
 import { type Expect, type ItemType } from '@midnightntwrk/wallet-sdk-utilities/types';
+import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
 import {
   type DustParameters,
   DustSecretKey,
@@ -637,8 +638,11 @@ export class V2Builder<
       // this replaces handed its own argument back, so it could only ever have returned `null`. Anything else —
       // carrying dust within a ledger version, or projecting a wallet's identity across one — is the injected
       // strategy's business, and its failures are reported on the runtime's state stream rather than thrown.
+      // Held to the same rule as a restored snapshot below: a migrated state carries a position too, and a sync that
+      // misreads it fails as quietly.
       migrateState: (previousState: TPreviousState) =>
         migration.migrate(previousState).pipe(
+          Effect.flatMap((wallet) => EitherOps.toEffect(resumableBy(wallet, v2Context.syncService.resumesFrom))),
           Effect.mapError(
             (error) =>
               new WalletRuntimeError({

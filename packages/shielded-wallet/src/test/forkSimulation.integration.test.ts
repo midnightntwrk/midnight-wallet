@@ -35,7 +35,7 @@
  *
  *   **Integration tier because of a build step, not infra.** The translation is a WASM artifact built from
  *   `packages/state-translation/wasm`, so it has to be compiled first; this package's `turbo.json` declares
- *   `test:integration` dependent on that package's `build:wasm`, exactly as `capabilities` does. Nothing here needs
+ *   `test:integration` dependent on that package's `artifacts` gate, exactly as `capabilities` does. Nothing here needs
  *   Docker or a network, and nothing is skipped — if the artifact were missing these tests would fail rather than pass
  *   vacuously.
  */
@@ -49,12 +49,12 @@ import {
   ShieldedEncryptionPublicKey,
 } from '@midnightntwrk/wallet-sdk-address-format';
 import { ForkSimulator, V8, translatorFromAsync, V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
-import { translateLedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
+import { translateV8ToV9LedgerState } from '@midnightntwrk/wallet-sdk-state-translation';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { V1Tag } from '../v1/index.js';
 import { V2Tag } from '../v2/index.js';
-import { type MintedCoin, mintable, v8Payment, simulatedChainRoot } from './translationStub.js';
+import { crossingV9Only, type MintedCoin, mintable, v8Payment, simulatedChainRoot } from './translationStub.js';
 import { makeForkWallet } from './forkHarness.js';
 import {
   awaitingCoinHashes,
@@ -114,13 +114,15 @@ const chainCoins = (): readonly MintedCoin[] => {
 
 const baseConfig = {
   networkId,
-  forkBlock,
-  forkVersion,
   // Genesis strictness throughout: the transfer below pays no fees, which a fee-enforcing chain would reject for
   // reasons that have nothing to do with the fork.
   v8BlockProducer: V8.immediateBlockProducer(undefined, V8.genesisStrictness),
   v9BlockProducer: V9.immediateBlockProducer(undefined, V9.genesisStrictness),
-  translator: translatorFromAsync(translateLedgerState),
+  forks: crossingV9Only({
+    block: forkBlock,
+    version: forkVersion,
+    translator: translatorFromAsync(translateV8ToV9LedgerState),
+  }),
 };
 
 describe('the two ledger versions agree on what the wallet owns', () => {
@@ -174,7 +176,7 @@ describe('a shielded wallet crossing a byte-faithful hard fork', () => {
       expect(v8Root).toBeDefined();
 
       // --- the chain forks: its ledger goes through the real v8-to-v9 translation --------------------------------
-      const translated = yield* fork.advanceToFork();
+      const translated = yield* fork.advanceToFork('v9');
       const translatedRoot = yield* translated.query(simulatedChainRoot);
 
       // The translation preserved the tree the V1 wallet was looking at. Asserted before the wallet is involved

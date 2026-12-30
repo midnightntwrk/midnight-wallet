@@ -55,7 +55,7 @@ const NETWORK: NetworkId.NetworkId = 'undeployed';
 export const DUST_EVENT_COUNT = 4;
 
 /** The dust HD key for {@link SEED} — the same derivation the wallet itself uses. */
-const dustSeed = (): Uint8Array => {
+export const dustSeed = (): Uint8Array => {
   const result = HDWallet.fromSeed(Buffer.from(SEED, 'hex'));
   const { hdWallet } = result as { type: 'seedOk'; hdWallet: HDWallet };
   const derived = hdWallet.selectAccount(0).selectRole(Roles.Dust).deriveKeyAt(0);

@@ -12,27 +12,29 @@
 // limitations under the License.
 
 /**
- * An unshielded wallet that registers a variant either side of a protocol boundary and follows the chain across it.
+ * An unshielded wallet that registers a variant for each epoch of the fork schedule and follows the chain across them.
  *
  * @remarks
- *   One wallet, two ledger versions. Before the boundary the V1 variant reads the chain with the ledger version that
- *   produced it; from the boundary the V2 variant does, having been handed everything the ledger-v8 one held — which
- *   for unshielded is everything, because its UTXOs are public ledger data the wallet keeps as plain records. Nothing
- *   is re-earned from a replay, so the wallet never passes through a state in which it has forgotten what it owns;
- *   `test/forkSimulation.test.ts` proves that, and proves the boundary transaction is applied exactly once, by the new
- *   variant. Which variant is running is the runtime's business, not the application's: the wallet's public API speaks
- *   the SDK's own types (`UnshieldedWalletTypes`) throughout.
+ *   One wallet, three ledger versions. Below `forks.v9` the V1 variant reads the chain with the ledger version that
+ *   produced it; from `forks.v9` the V2 variant does, and from `forks.v10` the V3 variant, each having been handed
+ *   everything the one before held — which for unshielded is everything, because its UTXOs are public ledger data the
+ *   wallet keeps as plain records. Nothing is re-earned from a replay, so the wallet never passes through a state in
+ *   which it has forgotten what it owns; `test/forkSimulation.test.ts` and `test/v10Crossing.test.ts` prove that, and
+ *   prove the boundary transaction is applied exactly once, by the new variant. Which variant is running is the
+ *   runtime's business, not the application's: the wallet's public API speaks the SDK's own types
+ *   (`UnshieldedWalletTypes`) throughout.
  *
  *   This wallet retains nothing, and that is the honest difference from the shielded and dust wallets. Unshielded
  *   synchronization is watch-only — the address is public and signing is supplied per call by the caller — so
- *   `startSyncInBackground` takes no argument on either variant and there is no key material for a migration to strand.
- *   The one place the two ledger versions genuinely disagree is the _shape_ of a verifying key, and that is resolved
- *   once, at start, by {@link asV1PublicKey}.
+ *   `startSyncInBackground` takes no argument on any variant and there is no key material for a migration to strand.
+ *   The one place the ledger versions genuinely disagree is the _shape_ of a ledger-v8 verifying key, and that is
+ *   resolved once, at start, by {@link asV1PublicKey}.
  *
  *   `UnshieldedWallet(configuration)` at the bottom is how this package ships it. `CustomForkingUnshieldedWallet` is the
  *   same wallet over builders the caller chooses, and `SingleVariantUnshieldedWallet.ts` is the composition that gives
  *   up the crossing to run one variant only.
  */
+import type * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import type * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import type * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
@@ -65,11 +67,14 @@ import {
 import { CoreWallet as V1CoreWallet, V1Builder, V1Tag, type V1Variant } from './v1/index.js';
 import { type PublicKey as V1PublicKey } from './v1/KeyStore.js';
 import { type SyncUpdate as V1SyncUpdate } from './v1/SyncSchema.js';
-import { CoreWallet, Migration, V2Builder, V2Tag, type V2Variant } from './v2/index.js';
+import { CoreWallet as V2CoreWallet, Migration as V2Migration, V2Builder, V2Tag, type V2Variant } from './v2/index.js';
 import { type SignSegment as V1SignSegment } from './v1/Signing.js';
 import { type UnboundTransaction as V1UnboundTransaction } from './v1/TransactionOps.js';
 import { type SyncUpdate as V2SyncUpdate } from './v2/SyncSchema.js';
-import { type UnboundTransaction } from './v2/TransactionOps.js';
+import { type UnboundTransaction as V2UnboundTransaction } from './v2/TransactionOps.js';
+import { CoreWallet as V3CoreWallet, Migration as V3Migration, V3Builder, V3Tag, type V3Variant } from './v3/index.js';
+import { type SyncUpdate as V3SyncUpdate } from './v3/SyncSchema.js';
+import { type UnboundTransaction as V3UnboundTransaction } from './v3/TransactionOps.js';
 import {
   type PublicKey,
   type SignSegment,
@@ -81,7 +86,8 @@ import {
 } from './types/UnshieldedWalletTypes.js';
 import { createKeystore as createV2Keystore } from './v2/KeyStore.js';
 import { type WalletError as V1WalletError } from './v1/WalletError.js';
-import { type WalletError } from './v2/WalletError.js';
+import { type WalletError as V2WalletError } from './v2/WalletError.js';
+import { type WalletError as V3WalletError } from './v3/WalletError.js';
 
 /**
  * What restoring a unshielded wallet from a snapshot can fail with.
@@ -92,37 +98,53 @@ import { type WalletError } from './v2/WalletError.js';
  *   be unable to make sense of the bytes, which is a fact about the snapshot. Either is an ordinary thing to meet when
  *   restoring something a user supplied, which is why `tryRestore` reports them rather than throwing.
  */
-export type UnshieldedRestoreError = UnsupportedSnapshotVersionError | V1WalletError | WalletError;
+export type UnshieldedRestoreError = UnsupportedSnapshotVersionError | V1WalletError | V2WalletError | V3WalletError;
 
 /**
  * What a transacting call can fail with.
  *
  * @remarks
- *   Two failures beyond the variant's own: a transaction handed in may have been built on the other side of the boundary,
- *   and a signature the caller's signer returns may name a scheme ledger-v8 does not have.
+ *   Two failures beyond the variant's own: a transaction handed in may have been built in another epoch than the current
+ *   variant's, and a signature the caller's signer returns may name a scheme ledger-v8 does not have.
  */
-type TransactingError = WalletError | WalletTransactionUnwrapError | Signatures.UnsupportedSignatureKindError;
+type TransactingError =
+  V2WalletError | V3WalletError | WalletTransactionUnwrapError | Signatures.UnsupportedSignatureKindError;
 
-/** The V1 variant a forking unshielded wallet registers: the one that reads the chain before the boundary. */
+/** What reverting can fail with, on whichever variant is running. */
+type RevertingError = V2WalletError | V3WalletError;
+
+/** The V1 variant a forking unshielded wallet registers: the one that reads the chain below `forks.v9`. */
 export type V1UnshieldedVariant<TSyncUpdate> = V1Variant<string, TSyncUpdate>;
 
-/** The V2 variant a forking unshielded wallet registers: the one the V1 wallet is migrated into. */
-export type V2UnshieldedVariant<TSyncUpdate> = V2Variant<string, TSyncUpdate, Migration.PreviousLedgerWallet>;
+/** The V2 variant a forking unshielded wallet registers: the one the V1 wallet is migrated into at `forks.v9`. */
+export type V2UnshieldedVariant<TSyncUpdate> = V2Variant<string, TSyncUpdate, V2Migration.PreviousLedgerWallet>;
 
-/** The two variants a forking unshielded wallet runs, in registration order. */
-export type ForkingUnshieldedVariants<TV1SyncUpdate, TV2SyncUpdate> = [
-  Variant.VersionedVariant<V1UnshieldedVariant<TV1SyncUpdate>>,
-  Variant.VersionedVariant<V2UnshieldedVariant<TV2SyncUpdate>>,
+/** The V3 variant a forking unshielded wallet registers: the one the V2 wallet is migrated into at `forks.v10`. */
+export type V3UnshieldedVariant<TSyncUpdate> = V3Variant<string, TSyncUpdate, V3Migration.PreviousLedgerWallet>;
+
+/**
+ * The sync update each variant of a forking unshielded wallet reads the chain with, keyed by variant.
+ *
+ * @remarks
+ *   A record rather than one type parameter per variant, keyed the way the variants are handed to
+ *   {@link CustomForkingUnshieldedWallet}, so a variant added at a later fork adds a key rather than a position.
+ */
+export type ForkingUnshieldedSyncUpdates = Readonly<{ v1: unknown; v2: unknown; v3: unknown }>;
+
+/** The variants a forking unshielded wallet runs, in registration order. */
+export type ForkingUnshieldedVariants<TSyncUpdates extends ForkingUnshieldedSyncUpdates> = [
+  Variant.VersionedVariant<V1UnshieldedVariant<TSyncUpdates['v1']>>,
+  Variant.VersionedVariant<V2UnshieldedVariant<TSyncUpdates['v2']>>,
+  Variant.VersionedVariant<V3UnshieldedVariant<TSyncUpdates['v3']>>,
 ];
 
 /**
  * A variant builder registered together with the configuration it alone is built from.
  *
  * @remarks
- *   Per-variant rather than shared, because two variants either side of a protocol boundary can mean different and
- *   mutually unassignable things by the same configuration key — a simulator or a transaction-history service belonging
- *   to one ledger version or the other. A wallet-wide intersection of those is a configuration no single variant can
- *   consume.
+ *   Per-variant rather than shared, because variants in different epochs can mean different and mutually unassignable
+ *   things by the same configuration key — a simulator or a transaction-history service belonging to one ledger version
+ *   or another. A wallet-wide intersection of those is a configuration no single variant can consume.
  */
 export type SelfConfiguredUnshieldedVariant<
   TVariant extends Variant.AnyVariant,
@@ -142,13 +164,14 @@ export type ForkingUnshieldedConfiguration = {
    *
    * @remarks
    *   Optional, and best-effort where present: a wallet with no probe — or one whose probe does not answer in time —
-   *   starts on the V1 variant and learns the version from the first message it sees, which is what a wallet with no
-   *   history has always done. What a probe buys is the two things that guess costs: a hand-over per start on a chain
-   *   entirely past the boundary, and, on a chain that has shown this wallet no messages at all, an epoch that never
-   *   gets corrected.
+   *   starts on the lowest variant that can hold its identity, the V1 variant for a schnorr key and the V2 variant for
+   *   an ecdsa one, and learns the version from the first message it sees, which is what a wallet with no history has
+   *   always done. What a probe buys is the two things that guess costs: a hand-over per fork on every start on a chain
+   *   already past it, and, on a chain that has shown this wallet no messages at all, an epoch that never gets
+   *   corrected.
    *
-   *   It resolves where a wallet may start, never where it can: an identity only ledger-v9 can hold starts there whatever
-   *   the chain reports, because there is no decision left to inform.
+   *   It resolves where a wallet may start, never where it can: an identity ledger-v8 cannot hold never starts on the V1
+   *   variant, so a chain reported below `forks.v9` starts it on the V2 variant, exactly as no answer would.
    *
    *   Nothing about it can make a start fail. A rejection, a timeout, a version no registered variant covers: each leaves
    *   the wallet exactly where a wallet that never asked would be.
@@ -156,16 +179,15 @@ export type ForkingUnshieldedConfiguration = {
   chainVersionProbe?: ChainVersionProbe;
 };
 
-/** A running unshielded wallet that spans a protocol boundary. */
-export type ForkingUnshieldedWallet<TV1SyncUpdate, TV2SyncUpdate> = UnshieldedWalletAPI<string> &
-  WalletLike.WalletLike<ForkingUnshieldedVariants<TV1SyncUpdate, TV2SyncUpdate>>;
+/** A running unshielded wallet that spans the epochs of a fork schedule. */
+export type ForkingUnshieldedWallet<TSyncUpdates extends ForkingUnshieldedSyncUpdates> = UnshieldedWalletAPI<string> &
+  WalletLike.WalletLike<ForkingUnshieldedVariants<TSyncUpdates>>;
 
 /** The class a forking unshielded wallet is started from. */
 export interface ForkingUnshieldedWalletClass<
-  TV1SyncUpdate,
-  TV2SyncUpdate,
+  TSyncUpdates extends ForkingUnshieldedSyncUpdates,
   TConfiguration extends ForkingUnshieldedConfiguration = ForkingUnshieldedConfiguration,
-> extends WalletLike.BaseWalletClass<ForkingUnshieldedVariants<TV1SyncUpdate, TV2SyncUpdate>, TConfiguration> {
+> extends WalletLike.BaseWalletClass<ForkingUnshieldedVariants<TSyncUpdates>, TConfiguration> {
   /**
    * Builds a wallet that watches the chain for an identity.
    *
@@ -173,18 +195,18 @@ export interface ForkingUnshieldedWalletClass<
    *   There is no secret here and none is wanted: an unshielded wallet reads public UTXO data addressed to an address
    *   anybody could compute, and signing is supplied per call by the caller. What the wallet does have to settle is
    *   which variant can _hold_ the identity, and that turns on the signature scheme — see {@link asV1PublicKey}. An
-   *   ecdsa identity begins on the V2 variant, because ledger-v8 has no way to express it.
+   *   ecdsa identity never begins on the V1 variant, because ledger-v8 has no way to express it.
    *
-   *   A schnorr identity can be held by either, so for it the second question is where the chain is. Asynchronous because
-   *   answering that can mean asking: with a {@link ForkingUnshieldedConfiguration.chainVersionProbe} configured, such a
-   *   wallet starts at the variant that owns the version the chain reports, which on a chain already past the boundary
-   *   is the ledger-v9 one from the first moment. Without one, or when the question goes unanswered, it begins on the
-   *   V1 variant and follows the chain across.
+   *   The second question is where the chain is. Asynchronous because answering that can mean asking: with a
+   *   {@link ForkingUnshieldedConfiguration.chainVersionProbe} configured, the wallet starts at the variant that owns
+   *   the version the chain reports, from the first moment. Without one, or when the question goes unanswered, a
+   *   schnorr identity begins on the V1 variant and an ecdsa one on the V2 variant at `forks.v9`, and each follows the
+   *   chain across every later fork.
    * @param publicKey The identity to watch, in ledger-v9's shape, which is the one this wallet's public API speaks.
    * @returns A started wallet, on the variant that can hold the identity and — where both can — the one the chain says
    *   it is on.
    */
-  startWithPublicKey(publicKey: PublicKey): Promise<ForkingUnshieldedWallet<TV1SyncUpdate, TV2SyncUpdate>>;
+  startWithPublicKey(publicKey: PublicKey): Promise<ForkingUnshieldedWallet<TSyncUpdates>>;
   /**
    * Restores a wallet from a snapshot, into whichever registered variant wrote it.
    *
@@ -192,7 +214,7 @@ export interface ForkingUnshieldedWalletClass<
    * @returns A wallet started from that state, on the variant that owns its protocol version.
    * @throws UnsupportedSnapshotVersionError if the snapshot declares a version no registered variant reads.
    */
-  restore(serializedState: string): ForkingUnshieldedWallet<TV1SyncUpdate, TV2SyncUpdate>;
+  restore(serializedState: string): ForkingUnshieldedWallet<TSyncUpdates>;
   /**
    * Restores a wallet from a snapshot, reporting what it could not read rather than throwing.
    *
@@ -205,9 +227,7 @@ export interface ForkingUnshieldedWalletClass<
    * @returns A wallet started from that state, or the reason the snapshot could not be read. See
    *   {@link UnshieldedRestoreError}.
    */
-  tryRestore(
-    serializedState: string,
-  ): Either.Either<ForkingUnshieldedWallet<TV1SyncUpdate, TV2SyncUpdate>, UnshieldedRestoreError>;
+  tryRestore(serializedState: string): Either.Either<ForkingUnshieldedWallet<TSyncUpdates>, UnshieldedRestoreError>;
 }
 
 /**
@@ -237,12 +257,12 @@ export const asV1PublicKey = (publicKey: PublicKey): Option.Option<V1PublicKey> 
     : Option.none();
 
 /**
- * Makes the keystore an unshielded wallet signs with, on either side of `forks.v9`, from a secret key.
+ * Makes the keystore an unshielded wallet signs with, in every epoch of the fork schedule, from a secret key.
  *
  * @remarks
- *   The keys are derived by ledger-v9, whose keys name their signature scheme: the V2 variant reads them as they are, and
- *   the V1 variant reaches the same identity through {@link asV1PublicKey}. The keystore is stated in the SDK's own
- *   shapes, so neither ledger version's key type reaches the package root.
+ *   The keys are derived by ledger-v9, whose keys name their signature scheme as ledger-v10's do: the V2 and V3 variants
+ *   read them as they are, and the V1 variant reaches the same identity through {@link asV1PublicKey}. The keystore is
+ *   stated in the SDK's own shapes, so no ledger version's key type reaches the package root.
  * @example
  *   ```typescript
  *   const keystore = createKeystore({ kind: 'schnorr', secret }, NetworkId.NetworkId.Undeployed);
@@ -257,75 +277,98 @@ export const createKeystore = (secretKey: UnshieldedSecretKey, networkId: Networ
   createV2Keystore(secretKey, networkId);
 
 /**
- * Builds an unshielded wallet class over a variant either side of a protocol boundary.
+ * Builds an unshielded wallet class over a variant for each epoch of the fork schedule.
  *
  * @remarks
- *   The boundary is `configuration.forks.v9` and nothing else: the V1 variant is registered from the minimum supported
- *   version and the ledger-v9 one from the fork version, so the version at which the runtime hands over and the version
- *   at which each variant stops applying are the same number, taken from one place.
+ *   The epochs are `configuration.forks` and nothing else: the V1 variant is registered from the minimum supported
+ *   version, the V2 variant from `forks.v9` and the V3 variant from `forks.v10`, so the version at which the runtime
+ *   hands over and the version at which each variant stops applying are the same number, taken from one place.
  *
- *   Each variant is built from its own configuration — see {@link SelfConfiguredUnshieldedVariant}.
+ *   The variants are handed in as a record keyed by variant, the way `forks` is keyed by ledger version, so a variant
+ *   added at a later fork adds a key rather than a position. Each is built from its own configuration — see
+ *   {@link SelfConfiguredUnshieldedVariant}.
  * @example
  *   ```typescript
  *   const Wallet = CustomForkingUnshieldedWallet(
  *     { networkId, forks },
- *     { builder: new V1Builder().withDefaults(), configuration: v1Configuration },
- *     { builder: new V2Builder().withDefaults().withMigration(...), configuration: v2Configuration },
+ *     {
+ *       v1: { builder: new V1Builder().withDefaults(), configuration: v1Configuration },
+ *       v2: { builder: new V2Builder().withDefaults().withMigration(...), configuration: v2Configuration },
+ *       v3: { builder: new V3Builder().withDefaults().withMigration(...), configuration: v3Configuration },
+ *     },
  *   );
  *   const wallet = await Wallet.startWithPublicKey(publicKey);
  *   ```;
  *
- * @param configuration What the wallet layer needs: the network, and where the boundary lies.
- * @param v1 The variant that reads the chain below the boundary, with the configuration it is built from.
- * @param v2 The variant that reads it from the boundary, with the configuration it is built from.
+ * @param configuration What the wallet layer needs: the network, and where the forks lie.
+ * @param variants Each variant, keyed by variant, with the configuration it is built from.
  * @returns The wallet class.
  */
 export function CustomForkingUnshieldedWallet<
   TV1SyncUpdate,
   TV2SyncUpdate,
+  TV3SyncUpdate,
   TV1Config extends object,
   TV2Config extends object,
+  TV3Config extends object,
   TConfiguration extends ForkingUnshieldedConfiguration = ForkingUnshieldedConfiguration,
 >(
   configuration: TConfiguration,
-  v1: SelfConfiguredUnshieldedVariant<V1UnshieldedVariant<TV1SyncUpdate>, TV1Config>,
-  v2: SelfConfiguredUnshieldedVariant<V2UnshieldedVariant<TV2SyncUpdate>, TV2Config>,
-): ForkingUnshieldedWalletClass<TV1SyncUpdate, TV2SyncUpdate, TConfiguration> {
-  type Variants = ForkingUnshieldedVariants<TV1SyncUpdate, TV2SyncUpdate>;
+  variants: Readonly<{
+    /** The variant that reads the chain below `forks.v9`, on ledger-v8. */
+    v1: SelfConfiguredUnshieldedVariant<V1UnshieldedVariant<TV1SyncUpdate>, TV1Config>;
+    /** The variant that reads it from `forks.v9` until `forks.v10`, on ledger-v9. */
+    v2: SelfConfiguredUnshieldedVariant<V2UnshieldedVariant<TV2SyncUpdate>, TV2Config>;
+    /** The variant that reads it from `forks.v10`, on ledger-v10. */
+    v3: SelfConfiguredUnshieldedVariant<V3UnshieldedVariant<TV3SyncUpdate>, TV3Config>;
+  }>,
+): ForkingUnshieldedWalletClass<Readonly<{ v1: TV1SyncUpdate; v2: TV2SyncUpdate; v3: TV3SyncUpdate }>, TConfiguration> {
+  // One type parameter per variant rather than the record the result is keyed by, because each is inferred from the
+  // builder handed in under its key, and TypeScript does not infer a type parameter through an indexed access into it.
+  type SyncUpdates = Readonly<{ v1: TV1SyncUpdate; v2: TV2SyncUpdate; v3: TV3SyncUpdate }>;
+  type Variants = ForkingUnshieldedVariants<SyncUpdates>;
 
   // Registered through the shape the builder states rather than through the one this function was handed. The two are
   // the same builder; what is dropped is the configuration *type*, which the parameter types have already paired with
   // its builder — and which, left generic, keeps `build`'s "nothing further is owed" argument list unresolvable.
-  const v1Builder: VariantBuilder.VariantBuilder<V1UnshieldedVariant<TV1SyncUpdate>, object> = v1.builder;
-  const v2Builder: VariantBuilder.VariantBuilder<V2UnshieldedVariant<TV2SyncUpdate>, object> = v2.builder;
+  const v1Builder: VariantBuilder.VariantBuilder<V1UnshieldedVariant<TV1SyncUpdate>, object> = variants.v1.builder;
+  const v2Builder: VariantBuilder.VariantBuilder<V2UnshieldedVariant<TV2SyncUpdate>, object> = variants.v2.builder;
+  const v3Builder: VariantBuilder.VariantBuilder<V3UnshieldedVariant<TV3SyncUpdate>, object> = variants.v3.builder;
 
   const BaseWallet: WalletLike.BaseWalletClass<Variants> = WalletBuilder.init()
-    .withVariant(ProtocolVersion.MinSupportedVersion, v1Builder, v1.configuration)
-    .withVariant(configuration.forks.v9, v2Builder, v2.configuration)
+    .withVariant(ProtocolVersion.MinSupportedVersion, v1Builder, variants.v1.configuration)
+    .withVariant(configuration.forks.v9, v2Builder, variants.v2.configuration)
+    .withVariant(configuration.forks.v10, v3Builder, variants.v3.configuration)
     .build();
 
-  const variants = BaseWallet.allVariantsRecord();
+  const registered = BaseWallet.allVariantsRecord();
 
   /**
    * The protocol versions each variant owns, and the version a transaction it builds is stamped with.
    *
    * @remarks
-   *   The stamp is the floor of the variant's epoch: every decision it is later read for asks which side of the boundary
-   *   the bytes belong to, and the floor answers that the same way as any other version in the same epoch. It is only
-   *   for transactions this wallet builds; one it is handed and changes in place keeps its own (see `resealAs`).
+   *   The stamp is the floor of the variant's epoch: every decision it is later read for asks which epoch the bytes
+   *   belong to, and the floor answers that the same way as any other version in the same epoch. It is only for
+   *   transactions this wallet builds; one it is handed and changes in place keeps its own (see `resealAs`).
    */
-  const v8Epoch = ProtocolVersion.epochOf(ProtocolVersion.MinSupportedVersion, configuration.forks.v9);
-  const v9Epoch = ProtocolVersion.epochOf(configuration.forks.v9, configuration.forks.v9);
+  const v8Epoch = ProtocolVersion.epochIn(ProtocolVersion.MinSupportedVersion, configuration.forks);
+  const v9Epoch = ProtocolVersion.epochIn(configuration.forks.v9, configuration.forks);
+  const v10Epoch = ProtocolVersion.epochIn(configuration.forks.v10, configuration.forks);
   const [v8Stamp] = v8Epoch;
   const [v9Stamp] = v9Epoch;
+  const [v10Stamp] = v10Epoch;
 
-  /** Reads a transaction built before the boundary, refusing one built after it. */
+  /** Reads a transaction built below `forks.v9`, refusing one built in any other epoch. */
   const v8Tx = <T>(handle: AnyTx): Effect.Effect<T, WalletTransactionUnwrapError> =>
     EitherOps.toEffect(WalletTransaction.unwrapWithin<T>(handle, v8Epoch));
 
-  /** Reads a transaction built from the boundary, refusing one built before it. */
+  /** Reads a transaction built from `forks.v9` until `forks.v10`, refusing one built in any other epoch. */
   const v9Tx = <T>(handle: AnyTx): Effect.Effect<T, WalletTransactionUnwrapError> =>
     EitherOps.toEffect(WalletTransaction.unwrapWithin<T>(handle, v9Epoch));
+
+  /** Reads a transaction built from `forks.v10`, refusing one built in any other epoch. */
+  const v10Tx = <T>(handle: AnyTx): Effect.Effect<T, WalletTransactionUnwrapError> =>
+    EitherOps.toEffect(WalletTransaction.unwrapWithin<T>(handle, v10Epoch));
 
   /** Seals a balancing result, which is absent when the wallet had nothing of its own to add. */
   const sealV8 = (result: ledgerV8.UnprovenTransaction | undefined): UnprovenTx | undefined =>
@@ -333,6 +376,9 @@ export function CustomForkingUnshieldedWallet<
 
   const sealV9 = (result: ledgerV9.UnprovenTransaction | undefined): UnprovenTx | undefined =>
     result === undefined ? undefined : WalletTransaction.adopt('Unproven', result, v9Stamp);
+
+  const sealV10 = (result: ledgerV10.UnprovenTransaction | undefined): UnprovenTx | undefined =>
+    result === undefined ? undefined : WalletTransaction.adopt('Unproven', result, v10Stamp);
 
   /**
    * Re-seals a transaction this wallet changed in place, at the stamp of the handle it was handed.
@@ -402,7 +448,8 @@ export function CustomForkingUnshieldedWallet<
         );
 
   /**
-   * A fresh state of the variant a probed start begins at, recording the version the chain reported.
+   * A fresh state of the variant a probed start begins at, recording the version the chain reported, or nothing when
+   * that variant cannot hold the identity.
    *
    * @remarks
    *   Built exactly as the head-variant boot path builds its own — the identity, in the shape that variant holds it — and
@@ -410,68 +457,82 @@ export function CustomForkingUnshieldedWallet<
    *   range and signalling backwards on sight.
    * @param variant The variant the chain's version resolved to.
    * @param publicKey The identity in the shape this wallet's API speaks.
-   * @param v1PublicKey The same identity as ledger-v8 has it, which is only reached when that variant is the one chosen
-   *   — and only a schnorr identity ever gets here at all.
+   * @param v1PublicKey The same identity as ledger-v8 has it, which only a schnorr identity has.
+   * @param version The version the chain reported.
    */
   const freshStateAt = (
     variant: HList.Each<Variants>,
     publicKey: PublicKey,
-    v1PublicKey: V1PublicKey,
+    v1PublicKey: Option.Option<V1PublicKey>,
     version: ProtocolVersion.ProtocolVersion,
-  ): V1CoreWallet | CoreWallet =>
-    Variant.getVersionedVariantTag(variant) === V2Tag
-      ? CoreWallet.withProtocolVersion(CoreWallet.init(publicKey, configuration.networkId), version)
-      : V1CoreWallet.withProtocolVersion(V1CoreWallet.init(v1PublicKey, configuration.networkId), version);
+  ): Option.Option<V1CoreWallet | V2CoreWallet | V3CoreWallet> =>
+    Match.value(Variant.getVersionedVariantTag(variant)).pipe(
+      Match.when(V3Tag, () =>
+        Option.some(V3CoreWallet.withProtocolVersion(V3CoreWallet.init(publicKey, configuration.networkId), version)),
+      ),
+      Match.when(V2Tag, () =>
+        Option.some(V2CoreWallet.withProtocolVersion(V2CoreWallet.init(publicKey, configuration.networkId), version)),
+      ),
+      Match.orElse(() =>
+        Option.map(v1PublicKey, (key) =>
+          V1CoreWallet.withProtocolVersion(V1CoreWallet.init(key, configuration.networkId), version),
+        ),
+      ),
+    );
 
   return class ForkingUnshieldedWalletImplementation
     extends BaseWallet
-    implements ForkingUnshieldedWallet<TV1SyncUpdate, TV2SyncUpdate>
+    implements ForkingUnshieldedWallet<SyncUpdates>
   {
     static readonly configuration: TConfiguration = configuration;
 
     static startWithPublicKey(publicKey: PublicKey): Promise<ForkingUnshieldedWalletImplementation> {
-      return Option.match(asV1PublicKey(publicKey), {
-        // The identity both ledger versions can express, so where it begins is a question about the chain rather than
-        // about the key: at the variant that owns the version the chain reports, or — when the chain was not asked or
-        // did not answer — below the boundary, where a wallet with no history belongs, letting the runtime hand over
-        // when the chain says so.
-        onSome: (v1PublicKey) =>
+      const v1PublicKey = asV1PublicKey(publicKey);
+      return pipe(
+        probedStart,
+        Effect.map((probed) =>
           pipe(
-            probedStart,
-            Effect.map(
-              Option.match({
-                onNone: () =>
-                  ForkingUnshieldedWalletImplementation.startFirst(
-                    ForkingUnshieldedWalletImplementation,
-                    V1CoreWallet.init(v1PublicKey, configuration.networkId),
-                  ),
-                onSome: ({ version, variant }) =>
-                  ForkingUnshieldedWalletImplementation.startAtVariant(
-                    ForkingUnshieldedWalletImplementation,
-                    variant,
-                    freshStateAt(variant, publicKey, v1PublicKey, version),
-                  ),
-              }),
+            probed,
+            // Where the chain says it is, provided the variant there can hold the identity: one the chain places below
+            // `forks.v9` is no start for an identity ledger-v8 cannot express.
+            Option.flatMap(({ version, variant }) =>
+              Option.map(freshStateAt(variant, publicKey, v1PublicKey, version), (state) => ({ variant, state })),
             ),
-            Effect.runPromise,
+            Option.match({
+              onSome: ({ variant, state }) =>
+                ForkingUnshieldedWalletImplementation.startAtVariant(
+                  ForkingUnshieldedWalletImplementation,
+                  variant,
+                  state,
+                ),
+              onNone: () =>
+                Option.match(v1PublicKey, {
+                  // The chain was not asked or did not answer: below `forks.v9`, where a wallet with no history
+                  // belongs, letting the runtime hand over each time the chain says so.
+                  onSome: (key) =>
+                    ForkingUnshieldedWalletImplementation.startFirst(
+                      ForkingUnshieldedWalletImplementation,
+                      V1CoreWallet.init(key, configuration.networkId),
+                    ),
+                  // An identity ledger-v8 cannot express starts on the V2 variant, the lowest that can hold it, and
+                  // follows the chain from there. Stamped with `forks.v9` rather than left at the minimum: a variant
+                  // that starts from a state outside its own activation range reports that on sight and would migrate
+                  // away from itself. The state does belong to this variant, so it says so.
+                  onNone: () =>
+                    ForkingUnshieldedWalletImplementation.startAtVariant(
+                      ForkingUnshieldedWalletImplementation,
+                      registered[V2Tag],
+                      V2CoreWallet.withProtocolVersion(
+                        V2CoreWallet.init(publicKey, configuration.networkId),
+                        configuration.forks.v9,
+                      ),
+                    ),
+                }),
+            }),
           ),
-        // An identity only ledger-v9 can express, so it starts on that variant and stays there —
-        // and the chain is not asked, because there is nothing its answer could decide. Stamped with the boundary
-        // version rather than left at the minimum: a variant that starts from a state outside its own activation range
-        // reports that on sight, which is how a stranded snapshot heals — and here there is no variant above this one
-        // to hand over to. The state does belong to this variant, so it says so.
-        onNone: () =>
-          Promise.resolve(
-            ForkingUnshieldedWalletImplementation.startAtVariant(
-              ForkingUnshieldedWalletImplementation,
-              variants[V2Tag],
-              CoreWallet.withProtocolVersion(
-                CoreWallet.init(publicKey, configuration.networkId),
-                configuration.forks.v9,
-              ),
-            ),
-          ),
-      });
+        ),
+        Effect.runPromise,
+      );
     }
 
     /**
@@ -491,6 +552,7 @@ export function CustomForkingUnshieldedWallet<
       const tag = Match.value(writer).pipe(
         Match.when(SnapshotFormat.V1_SNAPSHOT_WRITER, () => V1Tag),
         Match.when(SnapshotFormat.V2_SNAPSHOT_WRITER, () => V2Tag),
+        Match.when(SnapshotFormat.V3_SNAPSHOT_WRITER, () => V3Tag),
         Match.exhaustive,
       );
       return Option.fromNullable(
@@ -512,14 +574,11 @@ export function CustomForkingUnshieldedWallet<
         // Each variant's activation as registered here, so a writer never takes a snapshot from below its own range.
         (variant) => variant.sinceVersion,
       ).pipe(
-        // Stated with its result type because the resolved variant is either of the two, so its deserializer is
-        // either of theirs: what comes back is a state of whichever one wrote the snapshot, which is what
+        // Stated with its result type because the resolved variant is any of the registered ones, so its deserializer
+        // is any of theirs: what comes back is a state of whichever one wrote the snapshot, which is what
         // `startAtVariant` takes.
         Either.flatMap((variant): Either.Either<ForkingUnshieldedWalletImplementation, UnshieldedRestoreError> => {
-          // Annotated rather than inferred because the resolved variant is either of the two, so its deserializer is
-          // either of theirs: what comes back is a state of whichever one wrote the snapshot, which is what
-          // `startAtVariant` takes.
-          const deserialized: Either.Either<V1CoreWallet | CoreWallet, UnshieldedRestoreError> =
+          const deserialized: Either.Either<V1CoreWallet | V2CoreWallet | V3CoreWallet, UnshieldedRestoreError> =
             variant.variant.deserializeState(serializedState);
           return Either.map(deserialized, (state) =>
             ForkingUnshieldedWalletImplementation.startAtVariant(ForkingUnshieldedWalletImplementation, variant, state),
@@ -561,11 +620,13 @@ export function CustomForkingUnshieldedWallet<
       this.state = this.rawState.pipe(
         rx.map((emission) =>
           // The capabilities that understand a state and the state itself are chosen together, in the branch where
-          // the producing variant is known. The two variants' capability types are structurally identical, so a
-          // capability of one would type-check against a state of the other and be wrong at runtime.
-          emission.variantTag === V2Tag
-            ? UnshieldedWalletState.fromVariant(variants[V2Tag].variant, emission)
-            : UnshieldedWalletState.fromVariant(variants[V1Tag].variant, emission),
+          // the producing variant is known. The variants' capability types are structurally identical, so a capability
+          // of one would type-check against a state of another and be wrong at runtime.
+          emission.variantTag === V3Tag
+            ? UnshieldedWalletState.fromVariant(registered[V3Tag].variant, emission)
+            : emission.variantTag === V2Tag
+              ? UnshieldedWalletState.fromVariant(registered[V2Tag].variant, emission)
+              : UnshieldedWalletState.fromVariant(registered[V1Tag].variant, emission),
         ),
         rx.shareReplay({ refCount: true, bufferSize: 1 }),
       );
@@ -575,9 +636,9 @@ export function CustomForkingUnshieldedWallet<
      * Starts background synchronization on whichever variant is current.
      *
      * @remarks
-     *   Takes no argument, on either side of the boundary, and that is the shape of the whole wallet: an unshielded
-     *   wallet watches an address, and an address is public. A migration therefore strands nothing — the new variant is
-     *   simply told to start, exactly as the old one was.
+     *   Takes no argument, in any epoch, and that is the shape of the whole wallet: an unshielded wallet watches an
+     *   address, and an address is public. A migration therefore strands nothing — the new variant is simply told to
+     *   start, exactly as the old one was.
      */
     start(): Promise<void> {
       return Effect.gen(this, function* () {
@@ -590,12 +651,14 @@ export function CustomForkingUnshieldedWallet<
           yield* this.runtime.onVariantActivation({
             [V1Tag]: (v1) => this.#resumeSyncOn(v1),
             [V2Tag]: (v2) => this.#resumeSyncOn(v2),
+            [V3Tag]: (v3) => this.#resumeSyncOn(v3),
           });
         }
 
         yield* this.runtime.dispatch({
           [V1Tag]: (v1) => v1.startSyncInBackground(),
           [V2Tag]: (v2) => v2.startSyncInBackground(),
+          [V3Tag]: (v3) => v3.startSyncInBackground(),
         });
       }).pipe(Effect.runPromise);
     }
@@ -627,6 +690,11 @@ export function CustomForkingUnshieldedWallet<
               Effect.flatMap((unwrapped) => v2.balanceFinalizedTransaction(unwrapped)),
               Effect.map(sealV9),
             ),
+          [V3Tag]: (v3) =>
+            v10Tx<ledgerV10.FinalizedTransaction>(tx).pipe(
+              Effect.flatMap((unwrapped) => v3.balanceFinalizedTransaction(unwrapped)),
+              Effect.map(sealV10),
+            ),
         })
         .pipe(Effect.runPromise);
     }
@@ -645,8 +713,13 @@ export function CustomForkingUnshieldedWallet<
               Effect.map((result) => (result === undefined ? undefined : resealAs(tx, 'Unbound')(result))),
             ),
           [V2Tag]: (v2) =>
-            v9Tx<UnboundTransaction>(tx).pipe(
+            v9Tx<V2UnboundTransaction>(tx).pipe(
               Effect.flatMap((unwrapped) => v2.balanceUnboundTransaction(unwrapped)),
+              Effect.map((result) => (result === undefined ? undefined : resealAs(tx, 'Unbound')(result))),
+            ),
+          [V3Tag]: (v3) =>
+            v10Tx<V3UnboundTransaction>(tx).pipe(
+              Effect.flatMap((unwrapped) => v3.balanceUnboundTransaction(unwrapped)),
               Effect.map((result) => (result === undefined ? undefined : resealAs(tx, 'Unbound')(result))),
             ),
         })
@@ -671,6 +744,11 @@ export function CustomForkingUnshieldedWallet<
               Effect.flatMap((unwrapped) => v2.balanceUnprovenTransaction(unwrapped)),
               Effect.map((result) => (result === undefined ? undefined : resealAs(tx, 'Unproven')(result))),
             ),
+          [V3Tag]: (v3) =>
+            v10Tx<ledgerV10.UnprovenTransaction>(tx).pipe(
+              Effect.flatMap((unwrapped) => v3.balanceUnprovenTransaction(unwrapped)),
+              Effect.map((result) => (result === undefined ? undefined : resealAs(tx, 'Unproven')(result))),
+            ),
         })
         .pipe(Effect.runPromise);
     }
@@ -686,6 +764,10 @@ export function CustomForkingUnshieldedWallet<
             v2
               .transferTransaction(outputs, ttl)
               .pipe(Effect.map((tx) => WalletTransaction.adopt('Unproven', tx, v9Stamp))),
+          [V3Tag]: (v3) =>
+            v3
+              .transferTransaction(outputs, ttl)
+              .pipe(Effect.map((tx) => WalletTransaction.adopt('Unproven', tx, v10Stamp))),
         })
         .pipe(Effect.runPromise);
     }
@@ -707,6 +789,10 @@ export function CustomForkingUnshieldedWallet<
             v2
               .rotateUtxos(guaranteedUtxos, fallibleUtxos, nightVerifyingKey, ttl)
               .pipe(Effect.map((tx) => WalletTransaction.adopt('Unproven', tx, v9Stamp))),
+          [V3Tag]: (v3) =>
+            v3
+              .rotateUtxos(guaranteedUtxos, fallibleUtxos, nightVerifyingKey, ttl)
+              .pipe(Effect.map((tx) => WalletTransaction.adopt('Unproven', tx, v10Stamp))),
         })
         .pipe(Effect.runPromise);
     }
@@ -726,6 +812,10 @@ export function CustomForkingUnshieldedWallet<
             v2
               .initSwap(desiredInputs, desiredOutputs, ttl)
               .pipe(Effect.map((tx) => WalletTransaction.adopt('Unproven', tx, v9Stamp))),
+          [V3Tag]: (v3) =>
+            v3
+              .initSwap(desiredInputs, desiredOutputs, ttl)
+              .pipe(Effect.map((tx) => WalletTransaction.adopt('Unproven', tx, v10Stamp))),
         })
         .pipe(Effect.runPromise);
     }
@@ -743,6 +833,11 @@ export function CustomForkingUnshieldedWallet<
               Effect.flatMap((unwrapped) => v2.signUnprovenTransaction(unwrapped, signSegment)),
               Effect.map(resealAs(transaction, 'Unproven')),
             ),
+          [V3Tag]: (v3) =>
+            v10Tx<ledgerV10.UnprovenTransaction>(transaction).pipe(
+              Effect.flatMap((unwrapped) => v3.signUnprovenTransaction(unwrapped, signSegment)),
+              Effect.map(resealAs(transaction, 'Unproven')),
+            ),
         })
         .pipe(Effect.runPromise);
     }
@@ -756,8 +851,13 @@ export function CustomForkingUnshieldedWallet<
               Effect.map(resealAs(transaction, 'Unbound')),
             ),
           [V2Tag]: (v2) =>
-            v9Tx<UnboundTransaction>(transaction).pipe(
+            v9Tx<V2UnboundTransaction>(transaction).pipe(
               Effect.flatMap((unwrapped) => v2.signUnboundTransaction(unwrapped, signSegment)),
+              Effect.map(resealAs(transaction, 'Unbound')),
+            ),
+          [V3Tag]: (v3) =>
+            v10Tx<V3UnboundTransaction>(transaction).pipe(
+              Effect.flatMap((unwrapped) => v3.signUnboundTransaction(unwrapped, signSegment)),
               Effect.map(resealAs(transaction, 'Unbound')),
             ),
         })
@@ -768,12 +868,13 @@ export function CustomForkingUnshieldedWallet<
      * Un-books the UTxOs a transaction of this wallet's had reserved, returning them to the available set.
      *
      * @remarks
-     *   A transaction built on the other side of the boundary has nothing booked in the running variant to release, so
-     *   this resolves having done nothing. That is a fact about the crossing rather than an assumption made here:
-     *   {@link Migration.makeCrossLedgerMigration} restores every UTxO the V1 variant had booked as _available_,
-     *   precisely because a ledger-v8 transaction can never be included past the boundary — so by the time the
-     *   ledger-v9 variant is running, no ledger-v8 handle is holding anything. Doing nothing is therefore the whole of
-     *   the correct behaviour, not a release quietly skipped.
+     *   A transaction built in another epoch has nothing booked in the running variant to release, so this resolves
+     *   having done nothing. That is a fact about the crossing rather than an assumption made here: each cross-ledger
+     *   migration ({@link V2Migration.makeCrossLedgerMigration}, {@link V3Migration.makeCrossLedgerMigration}) restores
+     *   every UTxO the variant before it had booked as _available_, precisely because a transaction of one ledger
+     *   version can never be included past the fork that ends it — so by the time a variant is running, no handle of an
+     *   earlier epoch is holding anything. Doing nothing is therefore the whole of the correct behaviour, not a release
+     *   quietly skipped.
      *
      *   It is also the one place a version mismatch is not an error: the facade reverts all three wallets together when a
      *   submission fails in a way that proves no block holds the transaction, and a refusal here would strand that
@@ -782,7 +883,7 @@ export function CustomForkingUnshieldedWallet<
      */
     revertTransaction(transaction: AnyTx): Promise<void> {
       return this.runtime
-        .dispatch<void, WalletError>({
+        .dispatch<void, RevertingError>({
           [V1Tag]: (v1) =>
             Either.match(
               WalletTransaction.unwrapWithin<
@@ -796,6 +897,13 @@ export function CustomForkingUnshieldedWallet<
                 ledgerV9.Transaction<ledgerV9.SignatureEnabled, ledgerV9.Proofish, ledgerV9.Bindingish>
               >(transaction, v9Epoch),
               { onLeft: () => Effect.void, onRight: (unwrapped) => v2.revertTransaction(unwrapped) },
+            ),
+          [V3Tag]: (v3) =>
+            Either.match(
+              WalletTransaction.unwrapWithin<
+                ledgerV10.Transaction<ledgerV10.SignatureEnabled, ledgerV10.Proofish, ledgerV10.Bindingish>
+              >(transaction, v10Epoch),
+              { onLeft: () => Effect.void, onRight: (unwrapped) => v3.revertTransaction(unwrapped) },
             ),
         })
         .pipe(Effect.runPromise);
@@ -811,14 +919,14 @@ export function CustomForkingUnshieldedWallet<
      *   the fallible offers of the intents in `failedSegments` are released. Coins the guaranteed offers and the
      *   successful segments spent stay pending until sync settles them.
      *
-     *   As with {@link revertTransaction}, a transaction built on the other side of the boundary has nothing booked in the
-     *   running variant, so this resolves having done nothing rather than failing.
+     *   As with {@link revertTransaction}, a transaction built in another epoch has nothing booked in the running variant,
+     *   so this resolves having done nothing rather than failing.
      * @param transaction The transaction that landed as a partial success.
      * @param failedSegments Ids of the fallible segments the chain did not apply.
      */
     revertFailedSegments(transaction: AnyTx, failedSegments: ReadonlyArray<number>): Promise<void> {
       return this.runtime
-        .dispatch<void, WalletError>({
+        .dispatch<void, RevertingError>({
           [V1Tag]: (v1) =>
             Either.match(
               WalletTransaction.unwrapWithin<
@@ -839,24 +947,36 @@ export function CustomForkingUnshieldedWallet<
                 onRight: (unwrapped) => v2.revertFailedSegments(unwrapped, failedSegments),
               },
             ),
+          [V3Tag]: (v3) =>
+            Either.match(
+              WalletTransaction.unwrapWithin<
+                ledgerV10.Transaction<ledgerV10.SignatureEnabled, ledgerV10.Proofish, ledgerV10.Bindingish>
+              >(transaction, v10Epoch),
+              {
+                onLeft: () => Effect.void,
+                onRight: (unwrapped) => v3.revertFailedSegments(unwrapped, failedSegments),
+              },
+            ),
         })
         .pipe(Effect.runPromise);
     }
 
     revertUtxos(utxoIds: ReadonlyArray<UtxoHash>): Promise<void> {
       return this.runtime
-        .dispatch<void, WalletError>({
+        .dispatch<void, RevertingError>({
           [V1Tag]: (v1) => v1.revertUtxos(utxoIds),
           [V2Tag]: (v2) => v2.revertUtxos(utxoIds),
+          [V3Tag]: (v3) => v3.revertUtxos(utxoIds),
         })
         .pipe(Effect.runPromise);
     }
 
     releaseRestoredPending(coveredIds: ReadonlyArray<UtxoHash>): Promise<void> {
       return this.runtime
-        .dispatch<void, WalletError>({
+        .dispatch<void, RevertingError>({
           [V1Tag]: (v1) => v1.releaseRestoredPending(coveredIds),
           [V2Tag]: (v2) => v2.releaseRestoredPending(coveredIds),
+          [V3Tag]: (v3) => v3.releaseRestoredPending(coveredIds),
         })
         .pipe(Effect.runPromise);
     }
@@ -879,33 +999,32 @@ export function CustomForkingUnshieldedWallet<
   };
 }
 
-/** An unshielded wallet built the way this package ships it: one variant either side of the protocol boundary. */
-export type UnshieldedWallet = ForkingUnshieldedWallet<V1SyncUpdate, V2SyncUpdate>;
+/** The sync update each variant of the wallet this package ships reads the chain with. */
+export type UnshieldedSyncUpdates = Readonly<{ v1: V1SyncUpdate; v2: V2SyncUpdate; v3: V3SyncUpdate }>;
+
+/** An unshielded wallet built the way this package ships it: one variant for each epoch of the fork schedule. */
+export type UnshieldedWallet = ForkingUnshieldedWallet<UnshieldedSyncUpdates>;
 
 /** The class {@link UnshieldedWallet} builds. */
-export type UnshieldedWalletClass = ForkingUnshieldedWalletClass<
-  V1SyncUpdate,
-  V2SyncUpdate,
-  DefaultUnshieldedConfiguration
->;
+export type UnshieldedWalletClass = ForkingUnshieldedWalletClass<UnshieldedSyncUpdates, DefaultUnshieldedConfiguration>;
 
 /**
- * Builds the unshielded wallet this package ships: the default variant either side of `configuration.forks.v9`.
+ * Builds the unshielded wallet this package ships: the default variant for each epoch of `configuration.forks`.
  *
  * @remarks
- *   Both variants read the chain through the indexer's unshielded-transaction subscription and record transaction history
- *   in the same storage, and both are built from the same application configuration, because what they ask for is
- *   identical — unshielded sync carries no ledger object in either direction, only public UTXO records as JSON.
+ *   Every variant reads the chain through the indexer's unshielded-transaction subscription and records transaction
+ *   history in the same storage, and all are built from the same application configuration, because what they ask for
+ *   is identical — unshielded sync carries no ledger object in either direction, only public UTXO records as JSON.
  *
- *   Transacting, synchronization, balances, coins, addresses, serialization, restore and reverting all work on both
- *   sides: each variant builds with its own ledger version, and what it produces says which version built it.
+ *   Transacting, synchronization, balances, coins, addresses, serialization, restore and reverting all work in every
+ *   epoch: each variant builds with its own ledger version, and what it produces says which version built it.
  *
  *   **The chain is asked where it is before a variant is chosen.** The indexer this wallet already syncs from answers
- *   which protocol version the chain is on, so a start on a chain past the boundary begins on V2 rather than handing
- *   over immediately. An application that would rather ask something else — a cache, a value it already holds —
- *   supplies its own `chainVersionProbe`; one whose chain cannot be reached loses nothing, because the answer is
- *   best-effort and its absence is the behaviour this wallet had before.
- * @param configuration What the wallet and both its variants are built from, including where the boundary lies.
+ *   which protocol version the chain is on, so a start on a chain past a fork begins on the variant that owns it rather
+ *   than handing over immediately. An application that would rather ask something else — a cache, a value it already
+ *   holds — supplies its own `chainVersionProbe`; one whose chain cannot be reached loses nothing, because the answer
+ *   is best-effort and its absence is the behaviour this wallet had before.
+ * @param configuration What the wallet and all its variants are built from, including where the forks lie.
  * @returns The wallet class.
  */
 export function UnshieldedWallet(configuration: DefaultUnshieldedConfiguration): UnshieldedWalletClass {
@@ -913,12 +1032,15 @@ export function UnshieldedWallet(configuration: DefaultUnshieldedConfiguration):
     ...configuration,
     chainVersionProbe: configuration.chainVersionProbe ?? makeIndexerChainVersionProbe(configuration),
   };
-  return CustomForkingUnshieldedWallet(
-    withProbe,
-    { builder: new V1Builder().withDefaults(), configuration },
-    {
-      builder: new V2Builder().withDefaults().withMigration(() => Migration.makeCrossLedgerMigration()),
+  return CustomForkingUnshieldedWallet(withProbe, {
+    v1: { builder: new V1Builder().withDefaults(), configuration },
+    v2: {
+      builder: new V2Builder().withDefaults().withMigration(() => V2Migration.makeCrossLedgerMigration()),
       configuration,
     },
-  );
+    v3: {
+      builder: new V3Builder().withDefaults().withMigration(() => V3Migration.makeCrossLedgerMigration()),
+      configuration,
+    },
+  });
 }

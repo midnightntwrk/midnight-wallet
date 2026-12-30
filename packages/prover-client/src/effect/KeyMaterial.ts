@@ -100,6 +100,27 @@ const zswapFiles = {
   'zswap/sign.bzkir': '37ea2094516e145a738126307cf92bd293f7cb524b1ccd49fa6f3225a9ec3a50',
 } as const;
 
+/** Ledger-v10's key material: circuit generation 11, as `midnight-ledger` `ledger-10.1.0.0-rc.0` declares it. */
+export const V10KeyMaterial: KeyMaterialDescriptor = {
+  ledgerRelease: { packageName: '@midnightntwrk/ledger-v10', version: '1.0.0-rc.0', tag: 'ledger-10.1.0.0-rc.0' },
+  generation: 11,
+  files: {
+    'zswap/spend.prover': '959548b90ad2002b24b7f0ebff241f4e30b610ae049fdbc03a2beba5a474c71e',
+    'zswap/spend.verifier': 'b2e25574aa0ccd553e0ec54d3b87de7595525ca1c7cb83fc35e154e60766d163',
+    'zswap/spend.bzkir': 'cd904c197c1fd931324345a8facfd9ddbd1c1895c94980ed3a0bf133ea6a3ad1',
+    'zswap/output.prover': '35cbb57d65b27b8995c48cd41b4a55e4396629867dc0053f5f576d9fa7a7a86e',
+    'zswap/output.verifier': 'da671824dd4bd8b4ae6495f6d6d8b62e64143f8f4500ddbc9406faa1f68a23d8',
+    'zswap/output.bzkir': '82d67ed5d3cb5d6438245a74a3421928831ea553ddecd308a7f36fb36ef3e033',
+    'zswap/sign.prover': '358f454b7626e4561de817804a874d27feffa2e6bdb97a88aa9593b235f18c00',
+    'zswap/sign.verifier': '1e1dd1bd91b0201661e7544794b4ee0a4535a371017f8f19d3f070431bf885d7',
+    'zswap/sign.bzkir': '96e5b187b24604e3c504fc869f0f44df19cd28595f91a1a3df8431a944300861',
+    'dust/spend.prover': 'f72bc408f850462f3dbdf83ad6c20c6bc227c30fd1a8fcdd3a7739b941e0a764',
+    'dust/spend.verifier': '291c12d0f4bef7361a1b6d8516af2dc251819f31f469a4985d923d850fcbcb41',
+    'dust/spend.bzkir': '450bb0cc949a3f992872ef4056533f5d33a9a3e1404eabe2aaf4f3183651b475',
+  },
+  params: publicParameters,
+};
+
 /** Ledger-v9's key material: circuit generation 10, as `midnight-ledger` `ledger-9.1.0.2` declares it. */
 export const V9KeyMaterial: KeyMaterialDescriptor = {
   ledgerRelease: { packageName: '@midnightntwrk/ledger-v9', version: '1.0.2', tag: 'ledger-9.1.0.2' },

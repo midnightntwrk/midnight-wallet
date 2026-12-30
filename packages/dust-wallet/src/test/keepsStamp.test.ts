@@ -29,6 +29,7 @@
 
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import { LedgerParameters as V8LedgerParameters } from '@midnightntwrk/ledger-v8';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { NetworkId, ProtocolVersion, type UnprovenTx, WalletTransaction } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
@@ -39,6 +40,7 @@ import { V1Tag } from '../v1/RunningV1Variant.js';
 import { dustSeed } from '../v1/test/dustEvents.js';
 import { V2Tag } from '../v2/RunningV2Variant.js';
 import { dustParameters as v9DustParameters } from '../v2/test/dustEvents.js';
+import { V3Tag } from '../v3/RunningV3Variant.js';
 import { type ForkWallet, makeForkWallet, makeSingleVariantWallet } from './forkHarness.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
@@ -49,6 +51,8 @@ const forkVersion = ProtocolVersion.ProtocolVersion(7n);
 const v8Version = ProtocolVersion.ProtocolVersion(5n);
 /** A chain that has: a version the V2 variant owns, and not the boundary itself. */
 const v9Version = ProtocolVersion.ProtocolVersion(9n);
+/** A chain past `forks.v10`, which the harness places where the native schedule does: a version the V3 variant owns. */
+const v10Version = ProtocolVersion.ProtocolVersion(ProtocolVersion.V10NativeForkVersion + 1n);
 
 const dustParameters = {
   v8: V8LedgerParameters.initialParameters().dust,
@@ -95,6 +99,17 @@ const v9Unregistered = (): { serialize: () => Uint8Array } => {
   return ledgerV9.Transaction.fromParts(networkId, undefined, undefined, intent);
 };
 
+const v10Unregistered = (): { serialize: () => Uint8Array } => {
+  const intent = ledgerV10.Intent.new(ttl());
+  // Mutated in place because the ledger's intents are built that way; this is test setup, not wallet code.
+  intent.guaranteedUnshieldedOffer = ledgerV10.UnshieldedOffer.new(
+    [],
+    [{ value: 1n, owner: ledgerV9.addressFromKey(verifyingKey), type: ledgerV10.nativeToken().raw }],
+    [],
+  );
+  return ledgerV10.Transaction.fromParts(networkId, undefined, undefined, intent);
+};
+
 /** The calls that hand back the transaction they were given, changed, rather than one of their own. */
 type InPlaceWallet = Pick<
   DustWalletAPI,
@@ -118,7 +133,10 @@ const resealedAt = (handle: UnprovenTx, version: ProtocolVersion.ProtocolVersion
     Either.getOrThrow(
       WalletTransaction.unwrapWithin<{ serialize: () => Uint8Array }>(
         handle,
-        ProtocolVersion.epochOf(handle.protocolVersion, forkVersion),
+        ProtocolVersion.epochIn(handle.protocolVersion, {
+          v9: forkVersion,
+          v10: ProtocolVersion.V10NativeForkVersion,
+        }),
       ),
     ),
     version,
@@ -182,6 +200,7 @@ describe('a forking dust wallet keeps the stamp of a transaction it changes in p
   describe.each([
     { side: 'on the V1 variant, below the boundary', version: v8Version, tag: V1Tag, unregistered: v8Unregistered },
     { side: 'on the V2 variant, from the boundary', version: v9Version, tag: V2Tag, unregistered: v9Unregistered },
+    { side: 'on the V3 variant, from forks.v10', version: v10Version, tag: V3Tag, unregistered: v10Unregistered },
   ])('$side', ({ version, tag, unregistered }) => {
     it.each(inPlaceOperations)('$operation', async ({ call }) =>
       Effect.gen(function* () {

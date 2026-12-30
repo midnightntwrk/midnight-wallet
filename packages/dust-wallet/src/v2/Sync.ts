@@ -29,7 +29,7 @@ import {
   identity,
 } from 'effect';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { type LedgerParametersCodec } from '@midnightntwrk/wallet-sdk-capabilities/codecs';
+import { LedgerParametersCodec } from '@midnightntwrk/wallet-sdk-capabilities/codecs';
 import {
   dustNullifier,
   successorDustUtxo,
@@ -90,7 +90,9 @@ import {
   type NullifierRegularTransaction,
   ProgressUpdate,
   StateUpdate,
+  VersionSignal,
   isProgressUpdate,
+  isVersionSignal,
   readEvent,
   readNullifierBlockParameters,
   tryReadEvent,
@@ -865,7 +867,17 @@ export const doEventlessSync = (
   return Stream.asyncEffect(
     (emit) =>
       Effect.gen(function* () {
-        const latestBlock = yield* indexerSyncService.blockData();
+        const newest = yield* Effect.either(indexerSyncService.blockData());
+        // The chain's newest block is one this variant's codecs do not claim: it was written by a ledger version this
+        // variant does not read, so nothing of it is fetched. The version alone is passed on, for the variant that
+        // reads it to take over from — see `makeEventLessSyncCapability`.
+        const unclaimed = Either.isLeft(newest) ? unclaimedVersionOf(newest.left) : Option.none();
+        if (Option.isSome(unclaimed)) {
+          yield* Effect.promise(() => emit.single(VersionSignal({ version: unclaimed.value })));
+          yield* Effect.promise(() => emit.end());
+          return;
+        }
+        const latestBlock = yield* newest;
         const maxCommitmentTreeIndex = latestBlock.dustCommitmentEndIndex - 1;
         const maxGeneratingTreeIndex = latestBlock.dustGenerationEndIndex - 1;
         const lastSyncedCommitmentIndex = state.state.commitmentTreeFirstFree - 1n;
@@ -1229,11 +1241,27 @@ export const makeIndexerSyncService = (config: DefaultSyncConfiguration): Indexe
           if (!result.block) {
             return Effect.fail(new OtherWalletError({ message: 'Unable to fetch block data' }));
           }
+          const { block } = result;
+          const codecs = config.ledgerParametersCodecs ?? defaultLedgerParametersCodecs;
           return pipe(
-            Schema.decodeUnknownEither(
-              makeBlockDataSchema(config.ledgerParametersCodecs ?? defaultLedgerParametersCodecs),
-            )(result.block),
+            Schema.decodeUnknownEither(Schema.Int)(block.protocolVersion),
             Either.mapLeft((err) => new SyncWalletError(err)),
+            Either.flatMap((wholeVersion) => {
+              const version = ProtocolVersion.ProtocolVersion(BigInt(wholeVersion));
+              // Asked before decoding, so that a block of a ledger version this variant does not read fails with the
+              // one error `unclaimedVersionOf` recognises, rather than with whatever the schema makes of it.
+              if (Option.isNone(ProtocolVersion.select(codecs, version))) {
+                const unclaimed = new LedgerParametersCodec.UnsupportedProtocolVersionError({
+                  message: `No ledger parameters codec is registered for protocol version ${version}.`,
+                  protocolVersion: version,
+                });
+                return Either.left(new SyncWalletError({ message: unclaimed.message, cause: unclaimed }));
+              }
+              return pipe(
+                Schema.decodeUnknownEither(makeBlockDataSchema(codecs))(block),
+                Either.mapLeft((err) => new SyncWalletError(err)),
+              );
+            }),
             EitherOps.toEffect,
           );
         }),
@@ -1241,6 +1269,17 @@ export const makeIndexerSyncService = (config: DefaultSyncConfiguration): Indexe
     },
   };
 };
+
+/**
+ * The version of a block this variant's ledger-parameter codecs do not claim, when that is why reading it failed.
+ *
+ * @param error What reading the block failed with.
+ * @returns The block's version, or `Option.none()` for any other failure.
+ */
+const unclaimedVersionOf = (error: WalletError): Option.Option<number> =>
+  error instanceof SyncWalletError && error.cause instanceof LedgerParametersCodec.UnsupportedProtocolVersionError
+    ? Option.some(Number(error.cause.protocolVersion))
+    : Option.none();
 
 /** The result of an update that observed nothing of the chain. */
 const noChanges = (state: CoreWallet): ChangesResult => ({
@@ -1388,28 +1427,31 @@ export const makeDefaultSyncCapability = (): SyncCapability<CoreWallet, WalletSy
  * The projections-based fast-sync capability.
  *
  * @remarks
- *   **This path does not implement the fork boundary, and cannot yet.** It takes `activeRange` for signature parity with
- *   the other capabilities and deliberately ignores it: a projections update is a folded snapshot of dust state —
- *   Merkle tree updates, new and spent UTXOs, a block header — not a sequence of version-tagged timeline items, so
- *   there is nothing in it to split and nothing that reports the protocol version a piece of it belongs to. `BlockData`
- *   carries height, hash, timestamp and ledger parameters, but no version.
+ *   A projections update is a folded snapshot of dust state — Merkle tree updates, new and spent UTXOs — pinned to one
+ *   block, `latestBlock`, and served in the encoding of that block's ledger version. A pass inside `activeRange` is
+ *   applied and records that block's version, as event replay records each event's, so the wallet reports the version
+ *   the chain runs even across an upgrade that keeps the ledger. The fork boundary is therefore a property of the whole
+ *   update rather than of items in it: a pass pinned at or beyond the end of `activeRange` was written by a ledger
+ *   version this variant does not read, and is left unapplied. Its block's version is recorded instead, which is what
+ *   makes the runtime hand over; the variant that reads that version runs the next pass from the same trees, and
+ *   nothing between them is lost — the V3 variant reads the one piece of ledger-v9's history it needs, the wallet's own
+ *   dust spends, with ledger-v9.
  *
- *   A wallet syncing through this path therefore never annotates a version and never hands over. Closing that needs a
- *   version on the projections wire format, which is the same deferred indexer question as the one on
- *   `SyncEventsUpdateSchema` — recorded here rather than papered over with a boundary check that would silently do
- *   nothing.
+ *   A pass whose newest block the variant's codecs do not claim ends with a `VersionSignal` instead, recorded the same
+ *   way when the version is past the range. Inside the range it is raised as a synchronization error, because it means
+ *   the codecs stop short of where the variant hands over, and no later pass would read that block either.
  *
- *   The version watcher {@link makeDefaultSyncService} carries does not close it either, and is deliberately not fitted to
+ *   The version watcher {@link makeDefaultSyncService} carries is deliberately not fitted to
  *   {@link makeEventLessSyncService}: the watcher's gate is "the wallet is level with the source's dust event ids", and
- *   this path keeps no such cursor — its `appliedIndex` counts Merkle indices and nullifier scans, not events — so
- *   there is nothing here for the gate to compare against.
+ *   this path keeps no such cursor — its `appliedIndex` counts Merkle indices and nullifier scans, not events. A pass
+ *   reads the chain's newest block first anyway, which is the same question the watcher asks.
  */
 export const makeEventLessSyncCapability = (): SyncCapability<CoreWallet, DustProjectionsUpdate, ChangesResult> => {
   return {
     applyUpdate(
       state: CoreWallet,
       update: DustProjectionsUpdate,
-      _activeRange: ProtocolVersion.ProtocolVersion.Range,
+      activeRange: ProtocolVersion.ProtocolVersion.Range,
     ): [CoreWallet, ChangesResult] {
       if (isProgressUpdate(update)) {
         return [
@@ -1428,7 +1470,32 @@ export const makeEventLessSyncCapability = (): SyncCapability<CoreWallet, DustPr
         ];
       }
 
+      const [, end] = activeRange;
+
+      if (isVersionSignal(update)) {
+        const signalled = ProtocolVersion.ProtocolVersion(BigInt(update.version));
+        if (signalled >= end || state.protocolVersion >= end) {
+          // Past the range, the version is what hands over. A lower one, once the wallet is already leaving, changes
+          // nothing — `annotateVersion` keeps the higher.
+          return [annotateVersion(state, Option.some(signalled)), noChanges(state)];
+        }
+        // Inside the range, the variant's codecs stop short of where it hands over: no later pass reads that block
+        // either, so the wallet would stand still while reporting no error.
+        throw new SyncWalletError({
+          message:
+            `The chain's newest block is at protocol version ${signalled}, which this variant runs, but no ledger` +
+            ` parameters codec is registered for it.`,
+        });
+      }
+
       const { dustGenerations, spentUtxos, collapsedCommitments, latestBlock } = update;
+
+      if (BigInt(latestBlock.protocolVersion) >= end) {
+        return [
+          annotateVersion(state, Option.some(ProtocolVersion.ProtocolVersion(BigInt(latestBlock.protocolVersion)))),
+          noChanges(state),
+        ];
+      }
 
       // The commitment tree's first free index is how far this wallet has applied the chain, so a coin whose commitment
       // sits behind it is taken to be one already accounted for — still held, or since spent. That is an assumption:
@@ -1505,11 +1572,15 @@ export const makeEventLessSyncCapability = (): SyncCapability<CoreWallet, DustPr
       }
 
       const updatedWallet = CoreWallet.updateProgress(
-        { ...walletAtLatestBlock, syncKind: 'projections' },
-        { highestIndex: BigInt(update.latestBlock.height) },
+        annotateVersion(
+          { ...walletAtLatestBlock, syncKind: 'projections' },
+          Option.some(ProtocolVersion.ProtocolVersion(BigInt(latestBlock.protocolVersion))),
+        ),
+        { highestIndex: BigInt(latestBlock.height) },
       );
 
-      return [updatedWallet, { changes, protocolVersion: Number(state.protocolVersion) }];
+      // Everything the pass found was read from the chain as of `latestBlock`.
+      return [updatedWallet, { changes, protocolVersion: latestBlock.protocolVersion }];
     },
   };
 };
@@ -1581,8 +1652,9 @@ export type MatchedDustSpend = Readonly<{
  *   Separate from resolving them, because this is the step that touches bytes. The lookup matches on a nullifier _prefix_
  *   and searches from block zero, so it deliberately over-delivers: most of what it returns belongs to other parties,
  *   and on a chain that has forked some of it belongs to the previous ledger version. An event this ledger version
- *   cannot read is therefore by construction not one of this wallet's spends, and is skipped rather than failing the
- *   whole lookup — which would take every dust spend this wallet ever made down with it.
+ *   cannot read is skipped rather than failing the whole lookup — which would take every dust spend this wallet ever
+ *   made down with it. Skipping is safe here, unlike in the V3 variant, which reads ledger-v9 spends: the v9 fork wiped
+ *   dust state, so no ledger-v8 event spends dust this wallet can hold.
  * @param nullifierTransactions The transactions the lookup matched.
  * @returns The dust spends among them, in source order.
  */

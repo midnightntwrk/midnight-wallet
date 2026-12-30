@@ -27,6 +27,7 @@ while maintaining verifiability. It provides:
 import { ShieldedWallet } from '@midnightntwrk/wallet-sdk-shielded';
 import { InMemoryTransactionHistoryStorage, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { TransactionHistory } from '@midnightntwrk/wallet-sdk-shielded/v2';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { randomBytes } from 'node:crypto';
@@ -39,17 +40,18 @@ const configuration = {
     indexerWsUrl: 'ws://localhost:8088/api/v4/graphql/ws',
   },
   txHistoryStorage: new InMemoryTransactionHistoryStorage(TransactionHistory.ShieldedTransactionHistoryEntrySchema),
-  // Where this chain hands over to ledger-v9: the schedule of a chain born on ledger-v9, as a 2.x node runs. The
-  // final mainnet fork constant is not yet fixed, so a chain that hands over elsewhere states `{ v9: ... }` here.
-  forks: ProtocolVersion.V9NativeForkSchedule,
+  // Where this chain hands over to each ledger version: the schedule the node lines report. The final mainnet fork
+  // constants are not yet fixed, so a chain that hands over elsewhere states `{ v9: ..., v10: ... }` here.
+  forks: ProtocolVersion.NativeForkSchedule,
 };
 
-// One ledger version's secret keys per side of the boundary, each derived from the shielded seed by its own ledger
-// version: the wallet reads the chain with whichever side it is on, and keeps the other for the hand-over
+// One ledger version's secret keys per epoch, each derived from the shielded seed by its own ledger version: the
+// wallet reads the chain with the keys of the epoch it is in, and keeps the others for the hand-overs
 const seed = randomBytes(32);
 const keys = {
   v8: ledgerV8.ZswapSecretKeys.fromSeed(seed),
   v9: ledgerV9.ZswapSecretKeys.fromSeed(seed),
+  v10: ledgerV10.ZswapSecretKeys.fromSeed(seed),
 };
 
 // Build the wallet from those keys
@@ -62,7 +64,7 @@ await shieldedWallet.start(keys);
 ### Alternative: Start with Seed Directly
 
 ```typescript
-// Build the wallet from a shielded seed, which it derives both ledger versions' keys from
+// Build the wallet from a shielded seed, which it derives every ledger version's keys from
 const shieldedWallet = await ShieldedWallet(configuration).startWithSeed(seed);
 await shieldedWallet.start(keys);
 ```
@@ -71,7 +73,7 @@ await shieldedWallet.start(keys);
 
 ```typescript
 // Restore a wallet from previously serialized state. A snapshot carries no key material, so the restored wallet is
-// started with its keys again — both sides, because the snapshot may have been written on either side of the boundary
+// started with its keys again — every epoch's, because the snapshot may have been written in any of them
 const shieldedWallet = ShieldedWallet(configuration).restore(serializedState);
 await shieldedWallet.start(keys);
 ```
@@ -129,10 +131,13 @@ While still proving:
 
 ## Exports
 
-- `ShieldedWallet` - The wallet, running the V1 variant below `forks.v9` and the V2 variant from it
+- `ShieldedWallet` - The wallet, running the V1 variant below `forks.v9`, the V2 variant from it and the V3 variant from
+  `forks.v10`
+- `CustomForkingShieldedWallet` - The same wallet over the variant builders the caller chooses, keyed `v1`, `v2`, `v3`
 - `CustomShieldedWallet` - A wallet composed from one variant's builder
 - `ShieldedWalletState` - Wallet state
-- `ShieldedWalletTypes` - The data both variants speak, and the capability contracts they implement
+- `ShieldedWalletTypes` - The data every variant speaks, and the capability contracts they implement
+- V3 (ledger-v10) variant internals via `@midnightntwrk/wallet-sdk-shielded/v3`
 - V2 (ledger-v9) variant internals via `@midnightntwrk/wallet-sdk-shielded/v2`
 - V1 (ledger-v8) variant internals via `@midnightntwrk/wallet-sdk-shielded/v1`
 

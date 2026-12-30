@@ -38,6 +38,7 @@ import { describe, expect, it } from 'vitest';
 import { type UnshieldedWalletState } from '../UnshieldedWalletAPI.js';
 import { V1Tag } from '../v1/RunningV1Variant.js';
 import { V2Tag } from '../v2/RunningV2Variant.js';
+import { V3Tag } from '../v3/RunningV3Variant.js';
 import { type ForkWallet, makeForkWallet } from './forkHarness.js';
 import { timelineTransaction, v2Identity } from './forkTimeline.js';
 
@@ -49,6 +50,10 @@ const forkVersion = ProtocolVersion.ProtocolVersion(7n);
 const v8Version = 5;
 /** A chain that has — past the boundary rather than exactly at it. */
 const v9Version = 9;
+/** Where the wallet registers its V3 variant. */
+const v10ForkVersion = ProtocolVersion.ProtocolVersion(11n);
+/** A chain past `v10ForkVersion`. */
+const v10Version = 12;
 
 const owner = v2Identity(networkId);
 
@@ -88,6 +93,7 @@ const syncedWallet = (protocolVersion: number): Effect.Effect<ForkWallet, never,
     const wallet = yield* makeForkWallet({
       timeline: chainAt(protocolVersion),
       forkVersion,
+      v10ForkVersion,
       publicKey: owner,
       chainVersionProbe: chainReporting(protocolVersion),
     });
@@ -140,6 +146,14 @@ describe('an unshielded wallet releasing the coins of a transaction’s failed s
     Effect.gen(function* () {
       const wallet = yield* syncedWallet(v9Version);
       expect(yield* wallet.activeTag).toBe(V2Tag);
+
+      yield* releasesOnlyTheFailedSegmentsCoin(wallet);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('should make the coin a failed fallible segment spent available again and keep the guaranteed coin booked on the V3 variant, because segment 0 was applied', async () =>
+    Effect.gen(function* () {
+      const wallet = yield* syncedWallet(v10Version);
+      expect(yield* wallet.activeTag).toBe(V3Tag);
 
       yield* releasesOnlyTheFailedSegmentsCoin(wallet);
     }).pipe(Effect.scoped, Effect.runPromise));

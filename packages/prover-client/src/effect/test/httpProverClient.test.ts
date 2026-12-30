@@ -15,13 +15,16 @@
  *
  * @remarks
  *   A proof server speaks in payloads the ledger frames, so the client has one framing per ledger version and picks by
- *   which provider was asked for. The two framings happen to agree byte for byte on the preimages today's ledgers
- *   produce — which is exactly why this is worth pinning down rather than left to coincidence: what makes the request
- *   right is that the ledger which built the preimage also framed it, not that the other one would have agreed.
+ *   which provider was asked for. The ledger-v8 and ledger-v9 framings happen to agree byte for byte on the preimages
+ *   those ledgers produce — which is exactly why this is worth pinning down rather than left to coincidence: what makes
+ *   the request right is that the ledger which built the preimage also framed it, not that the other one would have
+ *   agreed. A ledger-v10 preimage carries a header of its own, which ledger-v9 refuses to frame, and the other way
+ *   round.
  *
  *   The requests are observed by standing in for `fetch`, because the client runs each request on its own runtime with
  *   its own HTTP layer, so there is no context a test could provide one through.
  */
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { Cause, Effect, Exit, Option, Schedule } from 'effect';
@@ -104,6 +107,22 @@ const aV9Preimage = (): Promise<Uint8Array> => {
   return firstPreimageOf((provider) => transaction.prove(provider, ledgerV9.CostModel.initialCostModel()));
 };
 
+const aV10Preimage = (): Promise<Uint8Array> => {
+  const shielded = ledgerV10.shieldedToken();
+  const coin = ledgerV10.createShieldedCoinInfo(shielded.raw, 1_000n);
+  const output = ledgerV10.ZswapOutput.new(
+    coin,
+    0,
+    ledgerV10.sampleCoinPublicKey(),
+    ledgerV10.sampleEncryptionPublicKey(),
+  );
+  const transaction = ledgerV10.Transaction.fromParts(
+    'undeployed',
+    ledgerV10.ZswapOffer.fromOutput(output, shielded.raw, 1_000n),
+  );
+  return firstPreimageOf((provider) => transaction.prove(provider, ledgerV10.CostModel.initialCostModel()));
+};
+
 describe('What the HTTP prover client sends to a proof server', () => {
   const observed: ObservedRequest[] = [];
   const realFetch = globalThis.fetch;
@@ -170,6 +189,30 @@ describe('What the HTTP prover client sends to a proof server', () => {
     expect(observed[0].url).toBe('http://prover.test:6300/check');
     expect(observed[0].body).toStrictEqual(ledgerV9.createCheckPayload(preimage));
     expect(result).toStrictEqual(ledgerV9.parseCheckResult(aCheckResponseBody));
+  });
+
+  it('frames a ledger-v10 proving request with it, and posts it to /prove', async () => {
+    const preimage = await aV10Preimage();
+
+    const proof = await client().asV10ProvingProvider().prove(preimage, 'midnight/zswap/output', 7n);
+
+    expect(observed).toHaveLength(1);
+    expect(observed[0].url).toBe('http://prover.test:6300/prove');
+    expect(observed[0].method).toBe('POST');
+    expect(observed[0].body).toStrictEqual(ledgerV10.createProvingPayload(preimage, 7n));
+    expect(proof).toStrictEqual(aCheckResponseBody);
+  });
+
+  it('frames a ledger-v10 check request with it, posts it to /check, and reads the reply', async () => {
+    const preimage = await aV10Preimage();
+
+    const result = await client().asV10ProvingProvider().check(preimage, 'midnight/zswap/output');
+
+    expect(observed).toHaveLength(1);
+    expect(observed[0].url).toBe('http://prover.test:6300/check');
+    expect(observed[0].method).toBe('POST');
+    expect(observed[0].body).toStrictEqual(ledgerV10.createCheckPayload(preimage));
+    expect(result).toStrictEqual(ledgerV10.parseCheckResult(aCheckResponseBody));
   });
 });
 

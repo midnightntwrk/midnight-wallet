@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 export * from './blockData.js';
+export * from './v10ValidationService.js';
 export * from './v8ValidationService.js';
 export * from './validationService.js';
 export * from './v9ValidationService.js';

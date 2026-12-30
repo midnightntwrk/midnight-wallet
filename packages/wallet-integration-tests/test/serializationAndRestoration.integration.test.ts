@@ -18,6 +18,7 @@ import {
   type ShieldedKeysByEpoch,
 } from '@midnightntwrk/wallet-sdk-shielded';
 import { UnshieldedWallet, createKeystore, PublicKey } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 
@@ -35,10 +36,11 @@ import { WalletEntrySchema, mergeWalletEntries } from '@midnightntwrk/wallet-sdk
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
-/** One ledger version's shielded keys per side of the boundary, each derived from the seed by its own ledger version. */
+/** One ledger version's shielded keys per epoch, each derived from the seed by its own ledger version. */
 const shieldedKeysFromSeed = (seed: Uint8Array): ShieldedKeysByEpoch => ({
   v8: ledgerV8.ZswapSecretKeys.fromSeed(seed),
   v9: ledgerV9.ZswapSecretKeys.fromSeed(seed),
+  v10: ledgerV10.ZswapSecretKeys.fromSeed(seed),
 });
 
 const environmentId = randomUUID();
@@ -65,7 +67,7 @@ describe('Wallet serialization and restoration', () => {
     indexerPort = startedEnvironment.getContainer(`indexer_${environmentId}`).getMappedPort(8088);
 
     shieldedConfiguration = {
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      forks: ProtocolVersion.NativeForkSchedule,
       indexerClientConnection: {
         indexerHttpUrl: `http://localhost:${indexerPort}/api/v4/graphql`,
       },
@@ -74,9 +76,9 @@ describe('Wallet serialization and restoration', () => {
     };
 
     unshieldedConfiguration = {
-      // The same boundary the shielded configuration names, for the same reason: this stack runs the
-      // ledger-v9-native node line, so the unshielded wallet reaches its V2 variant too.
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      // The same boundary the shielded configuration names, for the same reason: this stack runs the ledger-v10 node
+      // line from genesis, so the unshielded wallet reaches its V3 variant too.
+      forks: ProtocolVersion.NativeForkSchedule,
       indexerClientConnection: {
         indexerWsUrl: `ws://localhost:${indexerPort}/api/v4/graphql/ws`,
         indexerHttpUrl: `http://localhost:${indexerPort}/api/v4/graphql`,

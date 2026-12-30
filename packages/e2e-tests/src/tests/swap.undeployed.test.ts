@@ -10,7 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import * as ledger from '@midnightntwrk/ledger-v9';
+import * as ledger from '@midnightntwrk/ledger-v10';
 import { NetworkId, InMemoryTransactionHistoryStorage, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { ShieldedWallet } from '@midnightntwrk/wallet-sdk-shielded';
 import { DustWallet } from '@midnightntwrk/wallet-sdk-dust-wallet';
@@ -30,7 +30,7 @@ import {
   mergeWalletEntries,
 } from '@midnightntwrk/wallet-sdk-facade';
 import { getDustSeed, getShieldedSeed, getUnshieldedSeed, tokenValue } from './utils.js';
-import { makeV9WasmProvingService } from '@midnightntwrk/wallet-sdk-capabilities';
+import { makeV10WasmProvingService } from '@midnightntwrk/wallet-sdk-capabilities';
 import { carried, sealed } from './helpers/transactions.js';
 
 vi.setConfig({ testTimeout: 800_000, hookTimeout: 800_000 });
@@ -94,7 +94,7 @@ describe('Swaps', () => {
         `ws://127.0.0.1:${startedEnvironment.getContainer(`node_${environmentId}`).getMappedPort(9944)}`,
       ),
       networkId: NetworkId.NetworkId.Undeployed,
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      forks: ProtocolVersion.NativeForkSchedule,
       costParameters: {
         feeBlocksMargin: 5,
       },
@@ -157,7 +157,7 @@ describe('Swaps', () => {
   const swapTtl = () => new Date(Date.now() + 60 * 60 * 1000); // 1h from now
 
   it('can perform a shielded swap', async () => {
-    const provingService = makeV9WasmProvingService();
+    const provingService = makeV10WasmProvingService();
 
     const facadeAState = await walletAFacade.waitForSyncedState();
     const facadeBState = await walletBFacade.waitForSyncedState();
@@ -322,7 +322,7 @@ describe('Swaps', () => {
   });
 
   it('mixed shielded->unshielded swap: delivers the unshielded NIGHT want', async () => {
-    const provingService = makeV9WasmProvingService();
+    const provingService = makeV10WasmProvingService();
 
     const facadeAState = await walletAFacade.waitForSyncedState();
     const facadeBState = await walletBFacade.waitForSyncedState();

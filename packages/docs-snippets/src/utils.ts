@@ -10,7 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import type * as ledger from '@midnightntwrk/wallet-sdk/ledger/v9';
+import type * as ledger from '@midnightntwrk/wallet-sdk/ledger/v10';
 import {
   DustWallet,
   InMemoryTransactionHistoryStorage,
@@ -32,10 +32,14 @@ import * as rx from 'rxjs';
 
 const INDEXER_PORT = Number.parseInt(process.env['INDEXER_PORT'] ?? '8088', 10);
 const NODE_PORT = Number.parseInt(process.env['NODE_PORT'] ?? '9944', 10);
+// The chain's own proof server, built against ledger-v10: the version the chain runs from genesis.
 const PROOF_SERVER_PORT = Number.parseInt(process.env['PROOF_SERVER_PORT'] ?? '6300', 10);
 // The proof server built against ledger-v8, for the chain's history below `forks.v9`. Never contacted on a chain
-// that has been on ledger-v9 since genesis, like the one this runs against.
+// that has been on ledger-v10 since genesis, like the one this runs against.
 const V8_PROOF_SERVER_PORT = Number.parseInt(process.env['V8_PROOF_SERVER_PORT'] ?? '6301', 10);
+// The proof server built against ledger-v9, for the chain from `forks.v9` up to `forks.v10`. Never contacted on a chain
+// that has been on ledger-v10 since genesis, like the one this runs against.
+const V9_PROOF_SERVER_PORT = Number.parseInt(process.env['V9_PROOF_SERVER_PORT'] ?? '6302', 10);
 const INDEXER_HTTP_URL = `http://localhost:${INDEXER_PORT}/api/v4/graphql`;
 const INDEXER_WS_URL = `ws://localhost:${INDEXER_PORT}/api/v4/graphql/ws`;
 
@@ -51,12 +55,13 @@ export const makeConfiguration = (): ResolvedConfiguration =>
       feeBlocksMargin: 5,
     },
     relayURL: new URL(`ws://localhost:${NODE_PORT}`),
-    // One proof server per ledger version, keyed the way `forks` is: `v8` answers below `forks.v9`, `v9` from it. A
-    // transaction is proved by the backend for the ledger version that authored its bytes, so the wallet proves on either
-    // side of the fork and across it. `hard-fork-support.ts` explains the shape in full.
+    // One proof server per ledger version, keyed the way `forks` is: `v8` answers below `forks.v9`, `v9` from it up
+    // to `forks.v10`, `v10` from `forks.v10`. A transaction is proved by the backend for the ledger version that authored
+    // its bytes, so the wallet proves in every epoch and across each fork. `hard-fork-support.ts` explains the shape in full.
     provers: {
       v8: { kind: 'server', url: new URL(`http://localhost:${V8_PROOF_SERVER_PORT}`) },
-      v9: { kind: 'server', url: new URL(`http://localhost:${PROOF_SERVER_PORT}`) },
+      v9: { kind: 'server', url: new URL(`http://localhost:${V9_PROOF_SERVER_PORT}`) },
+      v10: { kind: 'server', url: new URL(`http://localhost:${PROOF_SERVER_PORT}`) },
     },
     indexerClientConnection: {
       indexerHttpUrl: INDEXER_HTTP_URL,

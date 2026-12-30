@@ -65,7 +65,7 @@ describe('a reader keeps a top-level field it does not know, and writes it back 
     ),
   );
 
-  it('should have a fixture for every snapshot surface under both writers, and for pending transactions', () => {
+  it('should have a fixture for every snapshot surface under every writer, and for pending transactions', () => {
     const covered = new Set(cases.map(({ writer, surface }) => `${writer}/${surface}`));
     expect([...covered].sort()).toEqual(
       WRITERS.flatMap((writer) => SINGLE_OBJECT_SURFACES.map((surface) => `${writer}/${surface}`)).sort(),

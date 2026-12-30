@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { LedgerParameters as V10LedgerParameters } from '@midnightntwrk/ledger-v10';
 import { LedgerParameters as V8LedgerParameters } from '@midnightntwrk/ledger-v8';
 import { LedgerParameters } from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -21,6 +22,8 @@ import { blockDataFrom, defaultLedgerParametersCodecs, withLedgerParameters } fr
 import { type BlockData } from '../validationService.js';
 
 const V9_NATIVE = ProtocolVersion.ProtocolVersion(2_000_000n);
+const V10_NATIVE = ProtocolVersion.ProtocolVersion(3_000_000n);
+const FORKS: ProtocolVersion.ForkSchedule = { v9: V9_NATIVE, v10: V10_NATIVE };
 
 const blockAt = (protocolVersion: number, ledgerParameters: string) => ({
   hash: '00'.repeat(32),
@@ -33,7 +36,8 @@ const blockAt = (protocolVersion: number, ledgerParameters: string) => ({
 describe('Reading a block the indexer served', () => {
   const hex = Buffer.from(LedgerParameters.initialParameters().serialize()).toString('hex');
   const v8Hex = Buffer.from(V8LedgerParameters.initialParameters().serialize()).toString('hex');
-  const codecs = defaultLedgerParametersCodecs(V9_NATIVE);
+  const v10Hex = Buffer.from(V10LedgerParameters.initialParameters().serialize()).toString('hex');
+  const codecs = defaultLedgerParametersCodecs(FORKS);
 
   it('reads the parameters with the codec registered for the version the block reports', () => {
     const result = blockDataFrom(codecs, blockAt(2_000_000, hex));
@@ -56,6 +60,14 @@ describe('Reading a block the indexer served', () => {
     expect(blockData.ledgerParameters).not.toBeInstanceOf(LedgerParameters);
   });
 
+  it('reads a block from the v10 fork with the ledger-v10, and says so by its class', () => {
+    // Ledger-v9 and ledger-v10 even encode their parameters identically, so the class alone says which one was read.
+    const blockData = Option.getOrThrow(Either.getRight(blockDataFrom(codecs, blockAt(3_000_000, v10Hex))));
+
+    expect(blockData.ledgerParameters).toBeInstanceOf(V10LedgerParameters);
+    expect(blockData.ledgerParameters).not.toBeInstanceOf(LedgerParameters);
+  });
+
   it('splits at the fork version exactly, so the boundary block is already ledger-v9', () => {
     const atBoundary = Option.getOrThrow(Either.getRight(blockDataFrom(codecs, blockAt(2_000_000, hex))));
     const belowBoundary = Option.getOrThrow(Either.getRight(blockDataFrom(codecs, blockAt(1_999_999, v8Hex))));
@@ -64,14 +76,33 @@ describe('Reading a block the indexer served', () => {
     expect(belowBoundary.ledgerParameters).toBeInstanceOf(V8LedgerParameters);
   });
 
+  it('splits at forks.v10 exactly, so its boundary block is already ledger-v10', () => {
+    const atBoundary = Option.getOrThrow(Either.getRight(blockDataFrom(codecs, blockAt(3_000_000, v10Hex))));
+    const belowBoundary = Option.getOrThrow(Either.getRight(blockDataFrom(codecs, blockAt(2_999_999, hex))));
+
+    expect(atBoundary.ledgerParameters).toBeInstanceOf(V10LedgerParameters);
+    expect(belowBoundary.ledgerParameters).toBeInstanceOf(LedgerParameters);
+  });
+
   it('reads every block with ledger-v9 when the chain has no boundary below it', () => {
     // A chain whose fork version is the minimum supported one has no ledger-v8 epoch at all, so registering a codec
     // for one would claim a range that cannot occur.
-    const noV8 = defaultLedgerParametersCodecs(ProtocolVersion.MinSupportedVersion);
+    const noV8 = defaultLedgerParametersCodecs({ v9: ProtocolVersion.MinSupportedVersion, v10: V10_NATIVE });
 
     const blockData = Option.getOrThrow(Either.getRight(blockDataFrom(noV8, blockAt(0, hex))));
 
     expect(blockData.ledgerParameters).toBeInstanceOf(LedgerParameters);
+  });
+
+  it('reads every block with ledger-v10 on a chain that runs ledger-v10 from the minimum supported version', () => {
+    const onlyV10 = defaultLedgerParametersCodecs({
+      v9: ProtocolVersion.MinSupportedVersion,
+      v10: ProtocolVersion.MinSupportedVersion,
+    });
+
+    const blockData = Option.getOrThrow(Either.getRight(blockDataFrom(onlyV10, blockAt(0, v10Hex))));
+
+    expect(blockData.ledgerParameters).toBeInstanceOf(V10LedgerParameters);
   });
 
   it('refuses a block reported at a version the caller does not validate for, naming that version', () => {
@@ -112,6 +143,12 @@ describe('Block data whose parameters arrived untyped', () => {
 
   it("is read back with ledger-v9's parameters when ledger-v9 priced it", () => {
     const parameters = LedgerParameters.initialParameters();
+
+    expect(Option.getOrUndefined(withLedgerParameters(pricedWith(parameters)))?.ledgerParameters).toBe(parameters);
+  });
+
+  it("is read back with ledger-v10's parameters when ledger-v10 priced it", () => {
+    const parameters = V10LedgerParameters.initialParameters();
 
     expect(Option.getOrUndefined(withLedgerParameters(pricedWith(parameters)))?.ledgerParameters).toBe(parameters);
   });

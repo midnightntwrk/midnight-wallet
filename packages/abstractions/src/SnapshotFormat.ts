@@ -50,10 +50,10 @@ export const versionField = <const V extends string>(
   );
 
 /**
- * The variants that write wallet snapshots, by the ordinal each carries in its name: the V1 variant on ledger-v8 and
- * the V2 variant on ledger-v9.
+ * The variants that write wallet snapshots, by the ordinal each carries in its name: the V1 variant on ledger-v8, the
+ * V2 variant on ledger-v9 and the V3 variant on ledger-v10.
  */
-export const SNAPSHOT_WRITERS = ['v1', 'v2'] as const;
+export const SNAPSHOT_WRITERS = ['v1', 'v2', 'v3'] as const;
 
 /** Which variant wrote a snapshot. */
 export type SnapshotWriter = (typeof SNAPSHOT_WRITERS)[number];
@@ -63,6 +63,9 @@ export const V1_SNAPSHOT_WRITER = 'v1' satisfies SnapshotWriter;
 
 /** The V2 variant, as it names itself in a snapshot it writes. */
 export const V2_SNAPSHOT_WRITER = 'v2' satisfies SnapshotWriter;
+
+/** The V3 variant, as it names itself in a snapshot it writes. */
+export const V3_SNAPSHOT_WRITER = 'v3' satisfies SnapshotWriter;
 
 /**
  * Whether a value names a variant this build knows as a snapshot writer.

@@ -88,6 +88,17 @@ describe('HttpQueryClient', () => {
       },
     );
 
+    it('should return the data of a response with no body property, because fetch on React Native does not provide one', async () => {
+      const data = { transactions: [] };
+      const response = Response.json({ data }, { headers: { 'content-type': 'application/graphql-response+json' } });
+      Object.defineProperty(response, 'body', { value: undefined });
+      vi.stubGlobal('fetch', () => Promise.resolve(response));
+
+      const exit = await Effect.runPromiseExit(lookUpTransaction);
+
+      expect(exit).toEqual(Exit.succeed(data));
+    });
+
     it('should send a request answered 503 four times in all before failing with ServerError, because the client allows up to three transport retries on a gateway error', async () => {
       const fetch = indexerAnswering(503, 'Service Unavailable');
 

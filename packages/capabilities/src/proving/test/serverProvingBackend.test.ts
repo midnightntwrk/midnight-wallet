@@ -17,13 +17,15 @@
  *   A wallet names its proof servers in its proving configuration and never touches the HTTP client that talks to them.
  *   So how many requests that client may have waiting at a server — which depends on how the server is run, and so on
  *   something only whoever configures the wallet knows — can only be said there, per backend, and has to arrive at the
- *   client as it was said. Both ledger versions' backends are built from the same description, and both have to honour
- *   it.
+ *   client as it was said. Every ledger version's backend is built from the same description, and each has to honour
+ *   it. A ledger-v10 backend's requests reach the server only when it frames them with ledger-v10, because ledger-v9
+ *   refuses to frame a ledger-v10 preimage.
  *
  *   The requests are observed by standing in for `fetch`, because the client runs each request on its own runtime with
  *   its own HTTP layer. The stand-ins never answer with a real proof: the ledger refuses the result, and what is under
  *   test is the traffic that came before.
  */
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -34,16 +36,18 @@ import { makeDefaultVersionedProvingServiceEffect, type AnyVersionUnprovenTransa
 
 const version = (value: bigint): ProtocolVersion.ProtocolVersion => ProtocolVersion.ProtocolVersion(value);
 const FORK = version(2_000_000n);
-const FORKS: ProtocolVersion.ForkSchedule = { v9: FORK };
+const V10_FORK = version(3_000_000n);
+const FORKS: ProtocolVersion.ForkSchedule = { v9: FORK, v10: V10_FORK };
 const V8_VERSION = version(5n);
 
 const PROOF_SERVER = new URL('http://prover.test:6300');
 
-/** The same proof server for both ledger versions, capped the same for both. */
+/** The same proof server for every ledger version, capped the same for each. */
 const cappedAt = (maxConcurrentRequests: number): DefaultProvingConfiguration => ({
   provers: {
     v8: { kind: 'server', url: PROOF_SERVER, maxConcurrentRequests },
     v9: { kind: 'server', url: PROOF_SERVER, maxConcurrentRequests },
+    v10: { kind: 'server', url: PROOF_SERVER, maxConcurrentRequests },
   },
 });
 
@@ -89,6 +93,27 @@ const aV9TransactionOf = (outputs: number): ledgerV9.UnprovenTransaction => {
   );
 };
 
+/** A ledger-v10 transaction that needs one proof for each of its shielded outputs. */
+const aV10TransactionOf = (outputs: number): ledgerV10.UnprovenTransaction => {
+  const shielded = ledgerV10.shieldedToken();
+  const offers = Array.from({ length: outputs }, () =>
+    ledgerV10.ZswapOffer.fromOutput(
+      ledgerV10.ZswapOutput.new(
+        ledgerV10.createShieldedCoinInfo(shielded.raw, 1_000n),
+        0,
+        ledgerV10.sampleCoinPublicKey(),
+        ledgerV10.sampleEncryptionPublicKey(),
+      ),
+      shielded.raw,
+      1_000n,
+    ),
+  );
+  return ledgerV10.Transaction.fromParts(
+    'undeployed',
+    offers.reduce((merged, offer) => merged.merge(offer)),
+  );
+};
+
 /** Each ledger version's backend: the version its transactions are stamped with, and a transaction of its own. */
 const backends: ReadonlyArray<{
   ledger: string;
@@ -97,6 +122,7 @@ const backends: ReadonlyArray<{
 }> = [
   { ledger: 'ledger-v8', stamp: V8_VERSION, transactionOf: aV8TransactionOf },
   { ledger: 'ledger-v9', stamp: FORK, transactionOf: aV9TransactionOf },
+  { ledger: 'ledger-v10', stamp: V10_FORK, transactionOf: aV10TransactionOf },
 ];
 
 /**

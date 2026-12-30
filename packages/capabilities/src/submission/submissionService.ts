@@ -17,10 +17,18 @@ import {
   PolkadotNodeClient,
   SubmissionEvent as SubmissionEventImported,
 } from '@midnightntwrk/wallet-sdk-node-client/effect';
+import type * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import type * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import type * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { SerializedTransaction } from '@midnightntwrk/wallet-sdk-abstractions';
-import { type SimulatorState, getLastBlock } from '../simulation/v9/SimulatorState.js';
+import {
+  type SimulatorState as V10SimulatorState,
+  getLastBlock as getV10LastBlock,
+} from '../simulation/v10/SimulatorState.js';
+import {
+  type SimulatorState as V9SimulatorState,
+  getLastBlock as getV9LastBlock,
+} from '../simulation/v9/SimulatorState.js';
 
 export const SubmissionEvent = SubmissionEventImported;
 export type SubmissionEvent = SubmissionEventImported.SubmissionEvent;
@@ -89,8 +97,9 @@ export type DefaultSubmissionConfiguration = {
   relayURL: URL;
 };
 
-/** A transaction either ledger version has proved and bound, and so one a node will put in a block. */
-export type AnyVersionFinalizedTransaction = ledgerV8.FinalizedTransaction | ledgerV9.FinalizedTransaction;
+/** A transaction any ledger version has proved and bound, and so one a node will put in a block. */
+export type AnyVersionFinalizedTransaction =
+  ledgerV8.FinalizedTransaction | ledgerV9.FinalizedTransaction | ledgerV10.FinalizedTransaction;
 
 /**
  * Submits transactions to a node through its relay.
@@ -181,34 +190,19 @@ export const makeDefaultSubmissionService = <
   };
 };
 
-/** The ledger-v9 simulator a {@link makeV9SimulatorSubmissionService} submits to and reads blocks from. */
-export type V9SimulatorSubmissionConfiguration<TTransaction> = {
+/** A simulator a submission service submits to and reads blocks from, whichever ledger version it runs. */
+type SimulatorSubmissionConfiguration<TTransaction, TState> = {
   simulator: {
     submitTransaction: (transaction: TTransaction) => Effect.Effect<void, Error>;
-    getLatestState: () => Effect.Effect<SimulatorState>;
+    getLatestState: () => Effect.Effect<TState>;
   };
 };
 
-/**
- * Submits transactions to the in-memory ledger-v9 simulator, answering as a node would.
- *
- * @remarks
- *   The simulator has no relay to report progress, so every submission answers with the one status this service was built
- *   for, read off the simulator's latest block once the transaction is in.
- * @example
- *   ```typescript
- *   const submission = makeV9SimulatorSubmissionService<ledger.ProofErasedTransaction>('InBlock')({ simulator });
- *   const inBlock = yield* submission.submitTransaction(proofErasedTransaction);
- *   ```;
- *
- * @param waitForStatus The status every submission reports. Defaults to `InBlock`, as a node's does.
- * @returns A function from the simulator to the submission service over it.
- */
-export const makeV9SimulatorSubmissionService =
-  <TTransaction extends { serialize: () => Uint8Array }>(
-    waitForStatus: 'Submitted' | 'InBlock' | 'Finalized' = 'InBlock',
-  ) =>
-  (config: V9SimulatorSubmissionConfiguration<TTransaction>): SubmissionServiceEffect<TTransaction> => {
+/** Submission to a simulator, written once over how its state names the latest block. */
+const simulatorSubmissionService =
+  <TState>(lastBlockOf: (state: TState) => Readonly<{ number: bigint; hash: string }> | undefined) =>
+  <TTransaction extends { serialize: () => Uint8Array }>(waitForStatus: 'Submitted' | 'InBlock' | 'Finalized') =>
+  (config: SimulatorSubmissionConfiguration<TTransaction, TState>): SubmissionServiceEffect<TTransaction> => {
     const submit = (transaction: TTransaction): Effect.Effect<SubmissionEvent, SubmissionError> => {
       return pipe(
         config.simulator.submitTransaction(transaction),
@@ -217,7 +211,7 @@ export const makeV9SimulatorSubmissionService =
         Effect.andThen(config.simulator.getLatestState()),
       ).pipe(
         Effect.map((state) => {
-          const lastBlock = getLastBlock(state);
+          const lastBlock = lastBlockOf(state);
           const blockNumber = lastBlock?.number ?? 0n;
           const blockHash = lastBlock?.hash ?? '';
           const serializedTransaction = SerializedTransaction.from(transaction);
@@ -254,3 +248,55 @@ export const makeV9SimulatorSubmissionService =
       close: (): Effect.Effect<void> => Effect.void,
     };
   };
+
+/** The ledger-v9 simulator a {@link makeV9SimulatorSubmissionService} submits to and reads blocks from. */
+export type V9SimulatorSubmissionConfiguration<TTransaction> = SimulatorSubmissionConfiguration<
+  TTransaction,
+  V9SimulatorState
+>;
+
+/**
+ * Submits transactions to the in-memory ledger-v9 simulator, answering as a node would.
+ *
+ * @remarks
+ *   The simulator has no relay to report progress, so every submission answers with the one status this service was built
+ *   for, read off the simulator's latest block once the transaction is in.
+ * @example
+ *   ```typescript
+ *   const submission = makeV9SimulatorSubmissionService<ledger.ProofErasedTransaction>('InBlock')({ simulator });
+ *   const inBlock = yield* submission.submitTransaction(proofErasedTransaction);
+ *   ```;
+ *
+ * @param waitForStatus The status every submission reports. Defaults to `InBlock`, as a node's does.
+ * @returns A function from the simulator to the submission service over it.
+ */
+export const makeV9SimulatorSubmissionService = <TTransaction extends { serialize: () => Uint8Array }>(
+  waitForStatus: 'Submitted' | 'InBlock' | 'Finalized' = 'InBlock',
+): ((config: V9SimulatorSubmissionConfiguration<TTransaction>) => SubmissionServiceEffect<TTransaction>) =>
+  simulatorSubmissionService(getV9LastBlock)<TTransaction>(waitForStatus);
+
+/** The ledger-v10 simulator a {@link makeV10SimulatorSubmissionService} submits to and reads blocks from. */
+export type V10SimulatorSubmissionConfiguration<TTransaction> = SimulatorSubmissionConfiguration<
+  TTransaction,
+  V10SimulatorState
+>;
+
+/**
+ * Submits transactions to the in-memory ledger-v10 simulator, answering as a node would.
+ *
+ * @remarks
+ *   The ledger-v10 twin of {@link makeV9SimulatorSubmissionService}: every submission answers with the one status this
+ *   service was built for, read off the simulator's latest block once the transaction is in.
+ * @example
+ *   ```typescript
+ *   const submission = makeV10SimulatorSubmissionService<ledger.ProofErasedTransaction>('InBlock')({ simulator });
+ *   const inBlock = yield* submission.submitTransaction(proofErasedTransaction);
+ *   ```;
+ *
+ * @param waitForStatus The status every submission reports. Defaults to `InBlock`, as a node's does.
+ * @returns A function from the simulator to the submission service over it.
+ */
+export const makeV10SimulatorSubmissionService = <TTransaction extends { serialize: () => Uint8Array }>(
+  waitForStatus: 'Submitted' | 'InBlock' | 'Finalized' = 'InBlock',
+): ((config: V10SimulatorSubmissionConfiguration<TTransaction>) => SubmissionServiceEffect<TTransaction>) =>
+  simulatorSubmissionService(getV10LastBlock)<TTransaction>(waitForStatus);

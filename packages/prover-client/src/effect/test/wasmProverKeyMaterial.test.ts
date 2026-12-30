@@ -30,6 +30,12 @@ const SRS = 'https://srs.midnight.network';
 
 /** What each ledger release declares its key material hashes to, per circuit. */
 const declared = {
+  v10: {
+    'dust/spend': 'f72bc408f850462f3dbdf83ad6c20c6bc227c30fd1a8fcdd3a7739b941e0a764',
+    'zswap/spend': '959548b90ad2002b24b7f0ebff241f4e30b610ae049fdbc03a2beba5a474c71e',
+    'zswap/output': '35cbb57d65b27b8995c48cd41b4a55e4396629867dc0053f5f576d9fa7a7a86e',
+    'zswap/sign': '358f454b7626e4561de817804a874d27feffa2e6bdb97a88aa9593b235f18c00',
+  },
   v9: {
     'dust/spend': '3dff9f54add761350ad02621a425d67fe3d656c8145fef8ef147870489ffdc81',
     'zswap/spend': '19d234b5c68b7212ad6b0ec9334a95594748154128f3704eb576bcc843cc5c45',
@@ -71,6 +77,26 @@ describe('Where the bundled providers read their key material', () => {
       (value) => value,
       (error: unknown) => error,
     );
+
+  describe("ledger-v10's", () => {
+    it('reads the Dust spend circuit at generation 11, from the host the ledger reads', async () => {
+      const refusal = await settled(WasmProver.makeV10KeyMaterialProvider().lookupKey('midnight/dust/spend'));
+
+      expect(requested[0]).toBe(`${SRS}/dust/11/spend.prover`);
+      expect(refusal).toBeInstanceOf(WasmProver.KeyMaterialIntegrityError);
+      expect(refusal).toMatchObject({ url: `${SRS}/dust/11/spend.prover`, expected: declared.v10['dust/spend'] });
+    });
+
+    it.each(zswapCircuits)('reads the zswap %s circuit at generation 11', async (circuit) => {
+      const refusal = await settled(WasmProver.makeV10KeyMaterialProvider().lookupKey(`midnight/zswap/${circuit}`));
+
+      expect(requested[0]).toBe(`${SRS}/zswap/11/${circuit}.prover`);
+      expect(refusal).toMatchObject({
+        url: `${SRS}/zswap/11/${circuit}.prover`,
+        expected: declared.v10[`zswap/${circuit}`],
+      });
+    });
+  });
 
   describe("ledger-v9's", () => {
     it('reads the Dust spend circuit at generation 10, from the host the ledger reads', async () => {

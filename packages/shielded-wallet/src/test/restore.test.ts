@@ -73,7 +73,7 @@ describe('peekProtocolVersion', () => {
   });
 
   it('still reads the version when the snapshot names a writer it does not know', () => {
-    expect(peekProtocolVersion(JSON.stringify({ protocolVersion: '7', writtenBy: 'v3' }))).toStrictEqual(
+    expect(peekProtocolVersion(JSON.stringify({ protocolVersion: '7', writtenBy: 'v4' }))).toStrictEqual(
       Option.some(ProtocolVersion.ProtocolVersion(7n)),
     );
   });
@@ -133,7 +133,7 @@ describe('peekWriter', () => {
   });
 
   it('finds nothing, rather than throwing, when the writer named is not one it knows', () => {
-    expect(peekWriter(JSON.stringify({ protocolVersion: '7', writtenBy: 'v3' }))).toStrictEqual(Option.none());
+    expect(peekWriter(JSON.stringify({ protocolVersion: '7', writtenBy: 'v4' }))).toStrictEqual(Option.none());
     expect(peekWriter('not json at all')).toStrictEqual(Option.none());
   });
 });
@@ -176,7 +176,7 @@ describe('variantForSnapshot, for a snapshot that names its writer', () => {
   // is the version that says whether any registered variant can read the snapshot. Blinding the peek would send the
   // snapshot to the head variant, whose deserializer refuses it as malformed instead of naming the version.
   it('routes by version when the writer it names is unknown, refusing an unowned version by name', () => {
-    const unknownWriterAt = (protocolVersion: string): string => JSON.stringify({ protocolVersion, writtenBy: 'v3' });
+    const unknownWriterAt = (protocolVersion: string): string => JSON.stringify({ protocolVersion, writtenBy: 'v4' });
 
     expect(variantForSnapshot(unknownWriterAt('100'), registered, v1, neverResolvesWriter)).toStrictEqual(
       Either.right(v2),

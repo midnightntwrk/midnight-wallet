@@ -100,17 +100,21 @@ will return as soon as the release workflow runs again.
 
 ---
 
-## Release Lines: `main` (2.x) and `v1` (1.x)
+## Release Lines: `main` (2.x), `v3` (3.x) and `v1` (1.x)
 
 The SDK had **two release lines**, because the 2.x line migrated from `@midnight-ntwrk/ledger-v8` to
 `@midnightntwrk/ledger-v9` (a breaking change). 2.x was built on a `v2` branch until it merged into `main`; that branch
 is retired. 2.0.0 was released on 2026-11-05, and 2.x owns the `latest` dist-tag. The 1.x line on `v1` is retired too:
-1.x gets no more releases, and only `main` is released from.
+1.x gets no more releases.
 
-| Branch | Line | Ledger                          | Publishes as                                                                |
-| ------ | ---- | ------------------------------- | --------------------------------------------------------------------------- |
-| `main` | 2.x  | v8 below `forks.v9`, v9 from it | `latest` dist-tag, `rc` during a release candidate, canaries under `canary` |
-| `v1`   | 1.x  | v8                              | retired: no more releases; nothing is pushed to `v1`                        |
+The 3.x line adds `@midnightntwrk/ledger-v10` (a breaking change) and is built the same way, on a `v3` branch until it
+merges into `main`. Its release candidates are released from `v3`, so `main` can still ship 2.x releases meanwhile.
+
+| Branch | Line | Ledger                              | Publishes as                                                                |
+| ------ | ---- | ----------------------------------- | --------------------------------------------------------------------------- |
+| `main` | 2.x  | v8 below `forks.v9`, v9 from it     | `latest` dist-tag, `rc` during a release candidate, canaries under `canary` |
+| `v3`   | 3.x  | as `main`, and v10 from `forks.v10` | `rc` dist-tag, canaries under `canary-v3`                                   |
+| `v1`   | 1.x  | v8                                  | retired: no more releases; nothing is pushed to `v1`                        |
 
 How releases work:
 
@@ -125,7 +129,10 @@ How releases work:
 - `v1` is the retired 1.x branch. It is kept as it was, and nothing is pushed to it: its own `.github/workflows/cd.yml`
   still publishes on a push to `v1`, including the retired `@midnight-ntwrk` alias, so a push there would release 1.x
   again.
-- All work targets `main`.
+- `v3` is in `rc` pre-release mode, and its release PR (`changeset-release/v3`) releases `X.Y.Z-rc.N` under `rc`. For
+  `v3` only, `.changeset/config.json` has `"baseBranch": "v3"` and `.github/workflows/cd.yml` lists `v3`, so that CD
+  runs there; both go back to `main` when `v3` merges, with `yarn changeset pre exit` for the stable 3.0.0.
+- All work targets `main`, apart from ledger-v10 work, which targets `v3` until it merges.
 
 ## Known Install Warnings
 
@@ -168,10 +175,10 @@ Tests are split by **filename suffix** so each tier can run independently:
   and run via `turbo test-undeployed` (smoke subset on PRs, full suite nightly). The docs-snippets runner is also e2e
   and runs in that lane while staying in its own package.
 - **Fork crossing** — a fourth e2e sub-project, `fork` (`*.fork.test.ts`, `yarn turbo test-fork`): boots a chain from
-  the ledger-v8 node's spec, runs it on the ledger-v9 binary, and enacts the real ledger 8 → 9 runtime upgrade so a
-  wallet crosses an actual protocol boundary — something no other lane does, since every other stack is on ledger-v9
-  from block 1. It is in neither the PR smoke lane nor the nightly undeployed run; it has its own nightly/dispatch
-  workflow, `.github/workflows/e2e-hard-fork.yml`, and is documented in `packages/e2e-tests/README.md`.
+  the ledger-v8 node's spec, runs it on the ledger-v10 binary, and enacts the real ledger 8 → 9 and then 9 → 10 runtime
+  upgrades so a wallet crosses both actual protocol boundaries — something no other lane does, since every other stack
+  is on ledger-v10 from block 1. It is in neither the PR smoke lane nor the nightly undeployed run; it has its own
+  nightly/dispatch workflow, `.github/workflows/e2e-hard-fork.yml`, and is documented in `packages/e2e-tests/README.md`.
 
 In CI, unit tests run as a fast early gate. Integration tests run as a **matrix with one job per file** (own runner +
 own Docker stack), so no two files contend for infra and a failing file never cancels the rest. The file list is

@@ -90,7 +90,7 @@ export interface CustomizedShieldedWalletClass<
  * @remarks
  *   One variant, and therefore one ledger version: this is the composition for a wallet that is not expected to meet a
  *   protocol boundary — a test harness, a simulator-driven wallet, an application pinned to one protocol version. The
- *   wallet this package ships is `ShieldedWallet`, which registers a variant either side of the boundary.
+ *   wallet this package ships is `ShieldedWallet`, which registers a variant for each epoch of the fork schedule.
  * @param configuration What the variant is built from.
  * @param builder The variant builder.
  * @returns The wallet class.

@@ -20,7 +20,7 @@
  *   worth what — is plain data that both versions express identically, so these read the union rather than being
  *   written twice.
  *
- *   Restricted on purpose to the members ledger-v8 and ledger-v9 both declare. `DustLocalState` gained
+ *   Restricted on purpose to the members every ledger version declares. `DustLocalState` gained
  *   `commitmentTreeFirstFree`, `generatingTreeFirstFree` and `nullifiers` in v9, so a fork proof cannot compare tree
  *   _sizes_ across the boundary the way the shielded proof compares `firstFree` — the ledger-v8 side has no such
  *   reading to offer. The tree roots are declared by both, and they are the stronger statement anyway.
@@ -28,17 +28,22 @@
 
 import { type VariantState } from '@midnightntwrk/wallet-sdk-abstractions';
 import * as Variants from '@midnightntwrk/wallet-sdk-utilities/testing/variants';
+import { Option } from 'effect';
 import { type CoreWallet as V1CoreWallet } from '../v1/CoreWallet.js';
 import { coreStateOf as v1CoreStateOf } from '../v1/RunningV1Variant.js';
 import { type CoreWallet as V2CoreWallet } from '../v2/CoreWallet.js';
 import { coreStateOf as v2CoreStateOf } from '../v2/RunningV2Variant.js';
+import { type CoreWallet as V3CoreWallet } from '../v3/CoreWallet.js';
+import { coreStateOf as v3CoreStateOf } from '../v3/RunningV3Variant.js';
 
-/** A dust wallet on either side of the boundary. */
-export type EitherWallet = V1CoreWallet | V2CoreWallet;
+/** A dust wallet in any epoch. */
+export type EitherWallet = V1CoreWallet | V2CoreWallet | V3CoreWallet;
 
 /** The core state a dust wallet state carries, read back by whichever variant produced it. */
 export const eitherCoreStateOf = (walletState: Readonly<{ state: VariantState }>): EitherWallet =>
-  Variants.eitherCoreStateOf(walletState, v2CoreStateOf, v1CoreStateOf);
+  Option.getOrElse(v3CoreStateOf(walletState), (): EitherWallet =>
+    Variants.eitherCoreStateOf(walletState, v2CoreStateOf, v1CoreStateOf),
+  );
 
 /** Ascending order for bigints, which `Array.prototype.sort`'s default (string) comparison gets wrong. */
 const ascending = (left: bigint, right: bigint): number => (left < right ? -1 : left > right ? 1 : 0);

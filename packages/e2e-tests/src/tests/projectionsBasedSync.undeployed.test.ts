@@ -13,7 +13,7 @@
 import { describe, test, expect } from 'vitest';
 import * as rx from 'rxjs';
 import { type TestContainersFixture, useTestContainersFixture } from './test-fixture.js';
-import * as ledger from '@midnightntwrk/ledger-v9';
+import * as ledger from '@midnightntwrk/ledger-v10';
 import * as utils from './utils.js';
 import { logger } from './logger.js';
 import { type CombinedTokenTransfer, type FacadeState, type UtxoWithMeta } from '@midnightntwrk/wallet-sdk-facade';
@@ -176,13 +176,8 @@ describe('Projections-based synchronisation model', () => {
     await receiver.wallet.doSync(receiver.seeds);
 
     // Built on the event-based twin rather than on the projections wallet, and the same goes for the
-    // registration below. A projections wallet's dust sub-wallet is a `CustomDustWallet`: a single-variant
-    // composition, whose one variant answers for the whole protocol timeline. It therefore reports the minimum
-    // supported version and stamps everything it builds at that version. A facade acts at the lowest version
-    // its three sub-wallets report, so such a sub-wallet holds the facade below the ledger-v9 boundary for
-    // good — and the facade then refuses the shielded wallet's ledger-v9 transaction, because the two sides of
-    // a boundary cannot be merged. Transacting belongs to the fork-aware event-based wallet; what this suite
-    // is about is whether the projections wallet then *sees* the result, which is asserted below unchanged.
+    // registration below: transacting is not what this suite measures. What it is about is whether the
+    // projections wallet then *sees* the result, which is asserted below unchanged.
     await fundedEventsSynced.wallet.waitForSyncedState();
 
     const ttl = new Date(Date.now() + 30 * 60 * 1000);
@@ -425,12 +420,12 @@ describe('Projections-based synchronisation model', () => {
           const restoredDustState = dustLocalStateOf(restoredBeforeSync.dust);
           expect(restoredDustState.utxos.length).toBe(dustUtxosBeforeSnapshot);
 
-          // The two cursors the resumed pass keys off are ledger-v9 members — no published ledger-v8 exposes the
-          // generating or commitment tree's first free index — so reading them means naming the ledger version the
-          // state came from. This suite's chain runs ledger-v9 from its first block, so a state that is anything else
+          // The two cursors the resumed pass keys off are members from ledger-v9 on — no published ledger-v8 exposes
+          // the generating or commitment tree's first free index — so reading them means naming the ledger version the
+          // state came from. This suite's chain runs ledger-v10 from its first block, so a state that is anything else
           // is a broken harness rather than a failing assertion.
           if (!(restoredDustState instanceof ledger.DustLocalState)) {
-            throw new Error('Expected the restored wallet to hold a ledger-v9 dust state');
+            throw new Error('Expected the restored wallet to hold a ledger-v10 dust state');
           }
           expect(restoredDustState.commitmentTreeFirstFree).toBeGreaterThan(0n);
           expect(restoredDustState.generatingTreeFirstFree).toBeGreaterThan(0n);

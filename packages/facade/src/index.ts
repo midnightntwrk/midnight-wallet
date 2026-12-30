@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
   type DefaultSubmissionConfiguration,
@@ -51,11 +52,12 @@ import {
 } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
 import { TransactionOps as V1UnshieldedTransactionOps } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
 import { TransactionOps as V2UnshieldedTransactionOps } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v2';
+import { TransactionOps as V3UnshieldedTransactionOps } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v3';
 import { DustSectionSchema, mergeDustSections } from '@midnightntwrk/wallet-sdk-dust-wallet';
 import { Clock } from '@midnightntwrk/wallet-sdk-utilities';
 import { FetchTermsAndConditions as FetchTermsAndConditionsQuery } from '@midnightntwrk/wallet-sdk-indexer-client';
 import { QueryRunner } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
-import { Array as Arr, Cause, DateTime, Effect, Either, HashMap, Option, pipe, Ref, Schema } from 'effect';
+import { Array as Arr, Cause, DateTime, Effect, Either, HashMap, Match, Option, pipe, Ref, Schema } from 'effect';
 import {
   type AnyTx,
   type FinalizedTx,
@@ -475,6 +477,17 @@ const v9Authoring: EpochAuthoring = {
   },
 };
 
+const v10Authoring: EpochAuthoring = {
+  sampleSigningKey: () => ledgerV10.sampleSigningKey(),
+  signatureVerifyingKey: (signingKey: never) => ledgerV10.signatureVerifyingKey(signingKey),
+  signData: (signingKey: never, data: Uint8Array) => ledgerV10.signData(signingKey, data),
+  deserializers: {
+    Unproven: (bytes) => ledgerV10.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', bytes),
+    Unbound: (bytes) => ledgerV10.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes),
+    Finalized: (bytes) => ledgerV10.Transaction.deserialize('signature', 'proof', 'binding', bytes),
+  },
+};
+
 const v8Authoring: EpochAuthoring = {
   sampleSigningKey: () => ledgerV8.sampleSigningKey(),
   signatureVerifyingKey: (signingKey: never) =>
@@ -485,6 +498,23 @@ const v8Authoring: EpochAuthoring = {
     Unbound: (bytes) => ledgerV8.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes),
     Finalized: (bytes) => ledgerV8.Transaction.deserialize('signature', 'proof', 'binding', bytes),
   },
+};
+
+/** The ledger version that reads a protocol version on a chain, by its key in a {@link ProtocolVersion.ForkSchedule}. */
+type LedgerKey = 'v8' | 'v9' | 'v10';
+
+/**
+ * Which ledger version reads `version` under `forks`: the same split {@link ProtocolVersion.epochIn} makes, so a choice
+ * made by ledger version and one made by epoch cannot disagree.
+ */
+const ledgerAt = (version: ProtocolVersion.ProtocolVersion, forks: ProtocolVersion.ForkSchedule): LedgerKey =>
+  version >= forks.v10 ? 'v10' : version >= forks.v9 ? 'v9' : 'v8';
+
+/** The ledger primitives of each ledger version, by its key. */
+const authoringByLedger: Readonly<Record<LedgerKey, EpochAuthoring>> = {
+  v8: v8Authoring,
+  v9: v9Authoring,
+  v10: v10Authoring,
 };
 
 type TokenKind = 'dust' | 'shielded' | 'unshielded';
@@ -637,22 +667,24 @@ export const lowestProtocolVersion = (versions: WalletProtocolVersions): Protoco
   );
 
 /**
- * One ledger version's key objects per side of a protocol boundary.
+ * Every ledger version's key objects, one set per epoch of the chain.
  *
  * @remarks
- *   The escape hatch for a caller that holds key objects rather than a seed. Both sides are required: key objects belong
- *   to one ledger version's runtime and neither can be derived from the other, so a facade given one side alone would
- *   hold wallets that cannot read half the chain. That is the shape seeds exist to avoid, and a product with one side
- *   optional would reintroduce it.
+ *   The escape hatch for a caller that holds key objects rather than a seed. Every ledger version's are required: key
+ *   objects belong to one ledger version's runtime and none can be derived from another, so a facade missing one
+ *   version's would hold wallets that cannot read that version's part of the chain. That is the shape seeds exist to
+ *   avoid, and a product with a version optional would reintroduce it.
  */
 export type FacadeKeysByEpoch = Readonly<{
-  /** The ledger-v8's key objects. */
+  /** Ledger-v8's key objects. */
   v8: Readonly<{ shielded: ledgerV8.ZswapSecretKeys; dust: ledgerV8.DustSecretKey }>;
-  /** The ledger-v9's key objects. */
+  /** Ledger-v9's key objects. */
   v9: Readonly<{ shielded: ledgerV9.ZswapSecretKeys; dust: ledgerV9.DustSecretKey }>;
+  /** Ledger-v10's key objects. */
+  v10: Readonly<{ shielded: ledgerV10.ZswapSecretKeys; dust: ledgerV10.DustSecretKey }>;
 }>;
 
-/** What the facade will start its wallets from: seeds, or both ledger versions' key objects. */
+/** What the facade will start its wallets from: seeds, or every ledger version's key objects. */
 export type FacadeStartMaterial = WalletSeeds | FacadeKeysByEpoch;
 
 /** How the wallets are started. */
@@ -669,23 +701,24 @@ export type FacadeStartOptions = Readonly<{
 }>;
 
 /**
- * One ledger version's shielded keys per side of the boundary, from whichever material the caller supplied.
+ * Every ledger version's shielded keys, from whichever material the caller supplied.
  *
  * @remarks
- *   What the shielded wallet is started with, whatever its composition: one spanning the boundary takes both sides, one
- *   composed for ledger-v9 alone takes the `v9` side. A seed is turned into keys here, with each ledger version's own
- *   derivation, because a wallet takes keys and never a seed.
+ *   What the shielded wallet is started with, whatever its composition: one spanning the boundaries takes them all, one
+ *   composed for a single ledger version takes that version's. A seed is turned into keys here, with each ledger
+ *   version's own derivation, because a wallet takes keys and never a seed.
  */
 const shieldedKeysOf = (material: FacadeStartMaterial): ShieldedKeysByEpoch =>
   'v9' in material
-    ? { v8: material.v8.shielded, v9: material.v9.shielded }
+    ? { v8: material.v8.shielded, v9: material.v9.shielded, v10: material.v10.shielded }
     : {
         v8: ledgerV8.ZswapSecretKeys.fromSeed(material.shielded),
         v9: ledgerV9.ZswapSecretKeys.fromSeed(material.shielded),
+        v10: ledgerV10.ZswapSecretKeys.fromSeed(material.shielded),
       };
 
 /**
- * One ledger version's dust key per side of the boundary, from whichever material the caller supplied.
+ * Every ledger version's dust key, from whichever material the caller supplied.
  *
  * @remarks
  *   What the dust wallet is started and stepped with, whatever its composition, for the same reasons as
@@ -693,8 +726,12 @@ const shieldedKeysOf = (material: FacadeStartMaterial): ShieldedKeysByEpoch =>
  */
 const dustKeysOf = (material: FacadeStartMaterial): DustKeysByEpoch =>
   'v9' in material
-    ? { v8: material.v8.dust, v9: material.v9.dust }
-    : { v8: ledgerV8.DustSecretKey.fromSeed(material.dust), v9: ledgerV9.DustSecretKey.fromSeed(material.dust) };
+    ? { v8: material.v8.dust, v9: material.v9.dust, v10: material.v10.dust }
+    : {
+        v8: ledgerV8.DustSecretKey.fromSeed(material.dust),
+        v9: ledgerV9.DustSecretKey.fromSeed(material.dust),
+        v10: ledgerV10.DustSecretKey.fromSeed(material.dust),
+      };
 
 /** Which of the three wallets a reading is about. */
 export type WalletKind = keyof WalletProtocolVersions;
@@ -733,17 +770,20 @@ const walletKinds = ['shielded', 'unshielded', 'dust'] as const satisfies readon
  * @remarks
  *   Derived entirely from the version each wallet has reported and where the boundary lies — the same two facts every
  *   other version-routing decision in the SDK is made from, so this reading cannot disagree with them.
+ * @example
+ *   const phase = protocolPhaseOf(state.protocolVersion, configuration.forks);
+ *
  * @param versions The version each wallet has reached.
- * @param forkVersion The version at which the chain hands over to the next ledger version.
+ * @param forks Where the chain hands over to each ledger version.
  * @returns The reading. See {@link ProtocolPhase}.
  */
 export const protocolPhaseOf = (
   versions: WalletProtocolVersions,
-  forkVersion: ProtocolVersion.ProtocolVersion,
+  forks: ProtocolVersion.ForkSchedule,
 ): ProtocolPhase => {
   const reported = walletKinds.map((kind) => [kind, versions[kind]] as const);
   const from = lowestProtocolVersion(versions);
-  const epoch = ProtocolVersion.epochOf(from, forkVersion);
+  const epoch = ProtocolVersion.epochIn(from, forks);
   const crossed = reported.filter(([, version]) => !ProtocolVersion.withinRange(version, epoch));
 
   if (crossed.length === 0) return { _tag: 'Settled', version: from };
@@ -932,7 +972,7 @@ export class FacadeState {
    *   nothing about whether the difference matters. See {@link ProtocolPhase}.
    */
   public get protocol(): ProtocolPhase {
-    return protocolPhaseOf(this.protocolVersion, this.#forkVersion);
+    return protocolPhaseOf(this.protocolVersion, this.#forks);
   }
 
   public get isSynced(): boolean {
@@ -943,21 +983,25 @@ export class FacadeState {
     );
   }
 
-  /** Where the chain hands over from one ledger version to the next, which is what {@link protocol} is read against. */
-  readonly #forkVersion: ProtocolVersion.ProtocolVersion;
+  /** Where the chain hands over to each ledger version, which is what {@link protocol} is read against. */
+  readonly #forks: ProtocolVersion.ForkSchedule;
 
   constructor(
     shielded: ShieldedWalletState,
     unshielded: UnshieldedWalletState,
     dust: DustWalletState,
     lifecycle: Lifecycle.TransactionLifecycle<LifecycleTx>,
-    forkVersion: ProtocolVersion.ProtocolVersion = ProtocolVersion.MinSupportedVersion,
+    // A chain on one ledger version from its genesis: every version is in one epoch, so no crossing is ever reported.
+    forks: ProtocolVersion.ForkSchedule = {
+      v9: ProtocolVersion.MinSupportedVersion,
+      v10: ProtocolVersion.MinSupportedVersion,
+    },
   ) {
     this.shielded = shielded;
     this.unshielded = unshielded;
     this.dust = dust;
     this.lifecycle = lifecycleEntriesOf(lifecycle);
-    this.#forkVersion = forkVersion;
+    this.#forks = forks;
   }
 }
 
@@ -1117,16 +1161,16 @@ export type FetchTermsAndConditionsConfiguration = {
 };
 
 /**
- * The fork schedule the facade presets when a configuration names none: {@link ProtocolVersion.V9NativeForkSchedule},
- * ledger-v9 from the version a 2.x node reports.
+ * The fork schedule the facade presets when a configuration names none: {@link ProtocolVersion.NativeForkSchedule},
+ * ledger-v9 from the version a 2.x node reports and ledger-v10 from the version a 3.x node reports.
  *
  * @remarks
  *   Where a chain forks is a fact about the chain, which is why each wallet package requires `forks` and presets nothing.
- *   The facade is the one place a preset decides nothing the SDK has not already decided: every chain the 2.x node line
- *   runs hands over at this version, so an application copying the constant into its configuration only restates it. A
+ *   The facade is the one place a preset decides nothing the SDK has not already decided: every chain the node lines
+ *   run hands over at these versions, so an application copying the constant into its configuration only restates it. A
  *   chain that hands over elsewhere states its own `forks`, which wins.
  */
-export const DefaultForkSchedule: ProtocolVersion.ForkSchedule = ProtocolVersion.V9NativeForkSchedule;
+export const DefaultForkSchedule: ProtocolVersion.ForkSchedule = ProtocolVersion.NativeForkSchedule;
 
 /** What the three wallets and the default services are built from, as the wallet packages take it. */
 type WalletsConfiguration = DefaultUnshieldedConfiguration &
@@ -1200,7 +1244,7 @@ export type InitParams<TConfig extends DefaultConfiguration> = {
    * @remarks
    *   This is where an application hands back the store it kept: `facade.transactionLifecycleService.serializeState()`
    *   writes it, with the traits the service reads it with, and the factory restores it with
-   *   `TransactionLifecycleServiceImpl.restore(stored, lifecycleTransactionTraits(config.forks.v9), config, clock)`.
+   *   `TransactionLifecycleServiceImpl.restore(stored, lifecycleTransactionTraits(config.forks), config, clock)`.
    *   `clock` is the facade's own, so a restored service stamps and expires its records by the time the facade keeps,
    *   as the default service does.
    */
@@ -1259,7 +1303,7 @@ export class WalletFacade {
   >(config: TConfig, clock: Clock.Clock): Promise<TransactionLifecycleServiceImpl<LifecycleTx>> {
     return TransactionLifecycleServiceImpl.init<LifecycleTx>({
       configuration: config,
-      txTraits: lifecycleTransactionTraits(config.forks.v9),
+      txTraits: lifecycleTransactionTraits(config.forks),
       clock,
     });
   }
@@ -1294,7 +1338,7 @@ export class WalletFacade {
    *   ```typescript
    *   const configuration = WalletFacade.resolveConfiguration({ networkId: 'undeployed', ... });
    *   const facade = await WalletFacade.init({ configuration, shielded: (config) => ShieldedWallet(config), ... });
-   *   const authoredForV9 = protocolVersion >= configuration.forks.v9;
+   *   const authoredForV9 = protocolVersion >= configuration.forks.v9 && protocolVersion < configuration.forks.v10;
    *   ```;
    *
    * @param configuration The configuration as given, with or without `forks`.
@@ -1347,11 +1391,11 @@ export class WalletFacade {
    *   factory below is handed a {@link ResolvedConfiguration}, which always has it — what
    *   {@link WalletFacade.resolveConfiguration} returns
    * - `shielded` - a function taking the configuration and returning shielded wallet (or a promise with such)
-   *   implementing {@link ShieldedWalletAPI} for {@link ShieldedKeysByEpoch}: the facade starts it with one ledger
-   *   version's keys per side of the boundary, of which a wallet composed for ledger-v9 alone takes the `v9` side. Such
-   *   a single-variant wallet (`CustomShieldedWallet`, `CustomDustWallet`) stamps what it builds at the minimum
-   *   supported version, so it belongs only in a facade whose `forks.v9` is at that minimum — a chain on ledger-v9 from
-   *   its genesis, such as the in-memory simulator — where that stamp reads as ledger-v9
+   *   implementing {@link ShieldedWalletAPI} for {@link ShieldedKeysByEpoch}: the facade starts it with every ledger
+   *   version's keys, of which a wallet composed for ledger-v9 alone takes the `v9` ones. Such a single-variant wallet
+   *   (`CustomShieldedWallet`, `CustomDustWallet`) stamps what it builds at the minimum supported version, so it
+   *   belongs only in a facade whose `forks.v9` is at that minimum and whose `forks.v10` is above it — a chain on
+   *   ledger-v9 from its genesis, such as the in-memory simulator — where that stamp reads as ledger-v9
    * - `unshielded` - a function taking the configuration and returning unshielded wallet (or a promise with such)
    *   implementing {@link UnshieldedWalletAPI}
    * - `dust` - a function taking the configuration and returning Dust wallet (or a promise with such) implementing
@@ -1359,7 +1403,7 @@ export class WalletFacade {
    *   optional services/abstractions to provide, too. If not provided - default implementations will be used, each of
    *   them is initialized by a function taking the configuration and returning proper implementation (wrapped in a
    *   {@link Promise} or not).
-   * - `submissionService` - needs to implement {@link SubmissionService} for a {@link FinalizedTx} handle, of either ledger
+   * - `submissionService` - needs to implement {@link SubmissionService} for a {@link FinalizedTx} handle, of any ledger
    *   version, to submit transactions to the network; the default uses a Node RPC connection
    * - `transactionLifecycleService` - needs to implement {@link TransactionLifecycleService} for a {@link LifecycleTx} to
    *   keep one lifecycle record per transaction, default polls `configuration.indexerClientConnection`
@@ -1407,7 +1451,7 @@ export class WalletFacade {
               networkId: configuration.networkId,
               clock,
             },
-            configuration.forks.v9,
+            configuration.forks,
           ),
     );
     return new WalletFacade(
@@ -1418,7 +1462,7 @@ export class WalletFacade {
       provingService,
       validationService,
       configuration.txHistoryStorage,
-      configuration.forks.v9,
+      configuration.forks,
       clock,
       transactionLifecycleService,
     );
@@ -1452,10 +1496,10 @@ export class WalletFacade {
    */
   readonly #submissionAttempts = Ref.unsafeMake<AttemptsByTransaction>(HashMap.empty());
 
-  /** Where the chain hands over from one ledger version to the next, which is what divides the two epochs. */
-  readonly #forkVersion: ProtocolVersion.ProtocolVersion;
+  /** Where the chain hands over to each ledger version, which is what divides the epochs. */
+  readonly #forks: ProtocolVersion.ForkSchedule;
 
-  /** The traits lifecycle records are read with, split at {@link #forkVersion}. */
+  /** The traits lifecycle records are read with, split at {@link #forks}. */
   readonly #lifecycleTraits: TransactionTraits.VersionedTransactionTrait<LifecycleTx>;
 
   /**
@@ -1472,7 +1516,7 @@ export class WalletFacade {
     provingService: VersionedProvingService<AnyVersionUnboundTransaction, AnyVersionUnprovenTransaction>,
     validationService: VersionedValidationService<AnyVersionValidatableTransaction, AnyLedgerParameters>,
     txHistoryStorage: TransactionHistoryStorage.TransactionHistoryStorage<WalletEntry>,
-    forkVersion: ProtocolVersion.ProtocolVersion,
+    forks: ProtocolVersion.ForkSchedule,
     clock: Clock.Clock,
     transactionLifecycleService: TransactionLifecycleService<LifecycleTx>,
   ) {
@@ -1484,8 +1528,8 @@ export class WalletFacade {
     this.provingService = provingService;
     this.validationService = validationService;
     this.#txHistoryStorage = txHistoryStorage;
-    this.#forkVersion = forkVersion;
-    this.#lifecycleTraits = lifecycleTransactionTraits(forkVersion);
+    this.#forks = forks;
+    this.#lifecycleTraits = lifecycleTransactionTraits(forks);
     this.clock = clock;
     // Releases react to a record's end, not to its state: a final record stays until its TTL and is published on every
     // tick, and releasing it again could free coins booked since for another transaction. The first emission is the
@@ -1571,12 +1615,12 @@ export class WalletFacade {
     return Option.getOrElse(this.#observedProtocolVersion.getValue(), () => ProtocolVersion.MinSupportedVersion);
   }
 
-  /** The range of protocol versions on the same side of the boundary as a given one. */
+  /** The range of protocol versions read by the same ledger version as a given one. */
   private epochOf(version: ProtocolVersion.ProtocolVersion): ProtocolVersion.ProtocolVersion.Range {
-    return ProtocolVersion.epochOf(version, this.#forkVersion);
+    return ProtocolVersion.epochIn(version, this.#forks);
   }
 
-  /** The range of protocol versions on the facade's current side of the boundary. */
+  /** The range of protocol versions in the facade's current epoch. */
   private currentEpoch(): ProtocolVersion.ProtocolVersion.Range {
     return this.epochOf(this.currentVersion());
   }
@@ -1623,9 +1667,9 @@ export class WalletFacade {
     return WalletTransaction.adopt(stage, transaction, protocolVersion);
   }
 
-  /** The ledger primitives the facade signs with on its current side of the boundary. */
+  /** The ledger primitives the facade signs with in its current epoch. */
   private authoring(): EpochAuthoring {
-    return this.currentVersion() < this.#forkVersion ? v8Authoring : v9Authoring;
+    return authoringByLedger[ledgerAt(this.currentVersion(), this.#forks)];
   }
 
   /**
@@ -1701,29 +1745,45 @@ export class WalletFacade {
    * The ids of this wallet's own coins that `handle` spends, read with the ledger version that built it.
    *
    * @remarks
-   *   The identity is this wallet's in ledger-v9's shape; a transaction built below the boundary is read with ledger-v8,
-   *   whose verifying key is the bare bytes of the one scheme it has, so the key is narrowed to match. Only a schnorr
-   *   identity ever has a ledger-v8 transaction to read, because the wallet refuses to start that variant with any
-   *   other, so the narrowing cannot fail here and a failure is reported as the defect it would be.
+   *   The identity is this wallet's in the SDK's signature shape, which ledger-v9 and ledger-v10 share; a transaction
+   *   built below `forks.v9` is read with ledger-v8, whose verifying key is the bare bytes of the one scheme it has, so
+   *   the key is narrowed to match. Only a schnorr identity ever has a ledger-v8 transaction to read, because the
+   *   wallet refuses to start that variant with any other, so the narrowing cannot fail here and a failure is reported
+   *   as the defect it would be.
    * @param handle The transaction to read.
    * @param verifyingKey This wallet's verifying key, in the SDK's signature shape, as its state reports it.
    * @returns Every coin of this wallet's the transaction spends, each `intentHash#outputNo`.
    */
   #ownInputIds(handle: AnyTx, verifyingKey: Signatures.Signing.SignatureVerifyingKey): readonly string[] {
-    const ownInputs =
-      handle.protocolVersion < this.#forkVersion
-        ? V1UnshieldedTransactionOps.extractOwnInputs(
-            this.#carried<ledgerV8.Transaction<ledgerV8.SignatureEnabled, ledgerV8.Proofish, ledgerV8.Bindingish>>(
-              handle,
-            ),
-            Either.getOrThrowWith(Signatures.lowerSignatureVerifyingKey(verifyingKey), (error) => error),
-          )
-        : V2UnshieldedTransactionOps.extractOwnInputs(
-            this.#carried<ledgerV9.Transaction<ledgerV9.SignatureEnabled, ledgerV9.Proofish, ledgerV9.Bindingish>>(
-              handle,
-            ),
-            verifyingKey,
-          );
+    const ownInputs: readonly { intentHash: string; outputNo: number }[] = Match.value(
+      ledgerAt(handle.protocolVersion, this.#forks),
+    ).pipe(
+      Match.when('v10', () =>
+        V3UnshieldedTransactionOps.extractOwnInputs(
+          this.#carried<ledgerV10.Transaction<ledgerV10.SignatureEnabled, ledgerV10.Proofish, ledgerV10.Bindingish>>(
+            handle,
+          ),
+          verifyingKey,
+        ),
+      ),
+      Match.when('v9', () =>
+        V2UnshieldedTransactionOps.extractOwnInputs(
+          this.#carried<ledgerV9.Transaction<ledgerV9.SignatureEnabled, ledgerV9.Proofish, ledgerV9.Bindingish>>(
+            handle,
+          ),
+          verifyingKey,
+        ),
+      ),
+      Match.when('v8', () =>
+        V1UnshieldedTransactionOps.extractOwnInputs(
+          this.#carried<ledgerV8.Transaction<ledgerV8.SignatureEnabled, ledgerV8.Proofish, ledgerV8.Bindingish>>(
+            handle,
+          ),
+          Either.getOrThrowWith(Signatures.lowerSignatureVerifyingKey(verifyingKey), (error) => error),
+        ),
+      ),
+      Match.exhaustive,
+    );
 
     return coinIdsOf(ownInputs);
   }
@@ -1760,7 +1820,7 @@ export class WalletFacade {
   async #recordBalanced(recipe: BalancingRecipe): Promise<void> {
     const unfinalizedParts =
       recipe.type === 'FINALIZED_TRANSACTION' ? [recipe.balancingTransaction] : BalancingRecipe.getTransactions(recipe);
-    const parts = unfinalizedParts.map((part) => erasedOf(part, this.#forkVersion));
+    const parts = unfinalizedParts.map((part) => erasedOf(part, this.#forks));
     if (Arr.isNonEmptyReadonlyArray(parts)) {
       await this.transactionLifecycleService.balanced(this.#factsOf(mergedLifecycleTxs(parts)));
     }
@@ -1771,7 +1831,7 @@ export class WalletFacade {
    * transaction, and a part finalized on its own beforehand has a record of its own.
    */
   async #recordFinalized(finalizedTx: FinalizedTx): Promise<void> {
-    await this.transactionLifecycleService.finalized(this.#factsOf(lifecycleTxOf(finalizedTx, this.#forkVersion)));
+    await this.transactionLifecycleService.finalized(this.#factsOf(lifecycleTxOf(finalizedTx, this.#forks)));
   }
 
   /**
@@ -1918,10 +1978,7 @@ export class WalletFacade {
     // which is then refused rather than checked against. The transaction is read at its own epoch for the same reason.
     return this.validationService.validateTx(
       Either.getOrThrowWith(
-        WalletTransaction.unwrapWithin<AnyVersionValidatableTransaction>(
-          tx,
-          ProtocolVersion.epochOf(tx.protocolVersion, this.#forkVersion),
-        ),
+        WalletTransaction.unwrapWithin<AnyVersionValidatableTransaction>(tx, this.epochOf(tx.protocolVersion)),
         (error: WalletTransactionUnwrapError) => error,
       ),
       tx.protocolVersion,
@@ -2055,7 +2112,7 @@ export class WalletFacade {
     ]).pipe(
       map(
         ([shieldedState, unshieldedState, dustState, lifecycle]) =>
-          new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forkVersion),
+          new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forks),
       ),
     );
   }
@@ -2068,7 +2125,7 @@ export class WalletFacade {
       firstValueFrom(this.transactionLifecycleService.state()),
     ]);
 
-    return new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forkVersion);
+    return new FacadeState(shieldedState, unshieldedState, dustState, lifecycle, this.#forks);
   }
 
   /**
@@ -2104,7 +2161,7 @@ export class WalletFacade {
     try {
       // The bytes' own version, never the wallets' reading: a crossing can land between building and submitting.
       // Recorded before it is sent, like the history entry: an inclusion can be reported before submission returns.
-      await this.transactionLifecycleService.submitted(this.#factsOf(lifecycleTxOf(tx, this.#forkVersion)));
+      await this.transactionLifecycleService.submitted(this.#factsOf(lifecycleTxOf(tx, this.#forks)));
       // Insert before awaiting submission so the entry exists while the tx is in flight — the per-wallet sync
       // handlers' gotFinalized call clears the pending entry on confirmation.
       const key = submitTxHistoryKey(carried);
@@ -2160,7 +2217,7 @@ export class WalletFacade {
    */
   async #endExcludedAttempt(tx: FinalizedTx, attemptKey: string, error: unknown): Promise<never> {
     const onlySend = this.#endAttempt(attemptKey);
-    const ttlPassed = this.#factsOf(lifecycleTxOf(tx, this.#forkVersion)).ttl.getTime() <= this.clock.now().getTime();
+    const ttlPassed = this.#factsOf(lifecycleTxOf(tx, this.#forks)).ttl.getTime() <= this.clock.now().getTime();
     if (!onlySend || ttlPassed) {
       throw error;
     }
@@ -3092,16 +3149,16 @@ export class WalletFacade {
    *   follow the chain across a fork, and one started from key objects of a single ledger version cannot. Derive them
    *   once with `WalletSeeds.fromMasterSeed` and hand them over.
    *
-   *   {@link FacadeKeysByEpoch} is the escape hatch for a caller that will not part with a seed. It requires **both**
-   *   ledger versions' key objects, because a wallet holding one side could not read the other side of the chain, and
-   *   it costs the caller an import of both ledger packages and the same derivation performed twice. A seed costs
-   *   neither.
+   *   {@link FacadeKeysByEpoch} is the escape hatch for a caller that will not part with a seed. It requires **every**
+   *   ledger version's key objects, because a wallet missing one version's could not read that version's part of the
+   *   chain, and it costs the caller an import of every ledger package and the same derivation performed once per
+   *   version. A seed costs neither.
    * @example
    *   ```typescript
    *   await facade.start(WalletSeeds.fromMasterSeed(masterSeed));
    *   ```;
    *
-   * @param material The three wallets' seeds, or both ledger versions' key objects.
+   * @param material The three wallets' seeds, or every ledger version's key objects.
    * @param options `manualSync` leaves the dust wallet unstarted in the background; drive it explicitly with
    *   {@link doSync} instead (requires a dust wallet built with the projections sync service, see
    *   `makeEventLessSyncService`).
@@ -3129,10 +3186,10 @@ export class WalletFacade {
    */
   async #refuseManualSyncBelowFork(): Promise<void> {
     const { protocolVersion } = await firstValueFrom(this.dust.state);
-    if (protocolVersion < this.#forkVersion) {
+    if (protocolVersion < this.#forks.v9) {
       throw new ManualSyncUnsupportedError({
         message:
-          `The dust wallet is at protocol version ${protocolVersion}, below forks.v9 (${this.#forkVersion}), where it ` +
+          `The dust wallet is at protocol version ${protocolVersion}, below forks.v9 (${this.#forks.v9}), where it ` +
           `cannot be synchronized by hand: its V1 variant has no stepped synchronization, whatever sync service it ` +
           `was built with. Start the facade without manualSync, and the dust wallet synchronizes in the background.`,
         protocolVersion,

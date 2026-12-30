@@ -525,9 +525,9 @@ export const readEvent = (event: { readonly raw: string }): LedgerEvent => Schem
  * @remarks
  *   For sources that over-deliver by design rather than by accident — the nullifier lookup matches on a nullifier
  *   _prefix_ and searches from block zero, so it returns other parties' transactions and, on a chain that has forked,
- *   the previous ledger version's. An event this version cannot read is by construction not one of this wallet's own
- *   spends, so it is skipped rather than raised. Use {@link readEvent} wherever the variant has already claimed the
- *   event.
+ *   the previous ledger version's. An event this version cannot read is not one of this wallet's own spends — the v9
+ *   fork wiped dust state, so no ledger-v8 event spends dust this wallet can hold — and is skipped rather than raised.
+ *   Use {@link readEvent} wherever the variant has already claimed the event.
  * @param event The event-carrying item to read.
  * @returns The event, or `Option.none()` when these bytes are not an event this ledger version reads.
  */
@@ -628,6 +628,8 @@ export const DustUtxoMap = {
 
 export type DustProjectionsUpdate = Data.TaggedEnum<{
   ProgressUpdate: { readonly appliedIndex?: number; readonly highestRelevantIndex?: number };
+  /** The version of the chain's newest block, when it is one this variant's ledger-parameter codecs do not claim. */
+  VersionSignal: { readonly version: number };
   StateUpdate: {
     readonly dustGenerations: DustGenerationsSyncUpdate;
     readonly newUtxos: DustUtxoMap;
@@ -638,7 +640,8 @@ export type DustProjectionsUpdate = Data.TaggedEnum<{
 }>;
 const DustProjectionsUpdate = Data.taggedEnum<DustProjectionsUpdate>();
 export const isProgressUpdate = DustProjectionsUpdate.$is('ProgressUpdate');
-export const { $match: match, StateUpdate, ProgressUpdate } = DustProjectionsUpdate;
+export const isVersionSignal = DustProjectionsUpdate.$is('VersionSignal');
+export const { $match: match, StateUpdate, ProgressUpdate, VersionSignal } = DustProjectionsUpdate;
 
 /**
  * The block as the indexer sends it: `ledgerParameters` is still hex, and `protocolVersion` says which ledger version

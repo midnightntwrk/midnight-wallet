@@ -190,7 +190,7 @@ describe('the shielded snapshot envelope’s writer', () => {
     const capability = makeDefaultV2SerializationCapability();
     const fromALaterVariant = JSON.stringify({
       ...(JSON.parse(capability.serialize(v2Wallet())) as Record<string, unknown>),
-      writtenBy: 'v3',
+      writtenBy: 'v4',
     });
 
     // The relabelled snapshot restores to the very wallet the untouched one does: same state, keys, cursor and version,

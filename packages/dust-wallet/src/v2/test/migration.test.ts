@@ -22,8 +22,8 @@
 
 import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import * as ledger from '@midnightntwrk/ledger-v9';
-import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
-import { Effect } from 'effect';
+import { InMemoryTransactionHistoryStorage, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { Cause, Effect, Exit, Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { CoreWallet, PublicKey } from '../CoreWallet.js';
 import {
@@ -34,6 +34,8 @@ import {
 } from '../Migration.js';
 import { makeDefaultV2SerializationCapability } from '../Serialization.js';
 import { historyOwedBy, historyChangeTrait } from '../HistoryDrain.js';
+import { DustTransactionHistoryEntrySchema } from '../TransactionHistory.js';
+import { type DefaultV2Configuration, V2Builder } from '../V2Builder.js';
 
 const networkId = NetworkId.NetworkId.Undeployed;
 const seed = Buffer.alloc(32, 7);
@@ -209,5 +211,44 @@ describe('the cross-ledger migration', () => {
     const wallet = await Effect.runPromise(migration().migrate(previousWallet()));
 
     expect('unknownFields' in wallet).toBe(false);
+  });
+});
+
+/** A migration that hands over a wallet whose position a projections sync wrote, as a composition's own may. */
+const projectionsSyncedMigration = {
+  migrate: () =>
+    Effect.succeed({
+      ...CoreWallet.initEmpty(dustParameters(), secretKey(), networkId),
+      syncKind: 'projections' as const,
+    }),
+};
+
+/**
+ * The migration as a built variant runs it, against the position its sync resumes from.
+ *
+ * @remarks
+ *   A restored snapshot is refused when this variant's sync cannot resume from the position it carries; a migrated state
+ *   is the same position arriving by another door, so it is held to the same rule.
+ */
+describe('a migrated wallet whose position a projections sync wrote', () => {
+  const configuration: DefaultV2Configuration = {
+    networkId,
+    costParameters: { feeBlocksMargin: 5 },
+    indexerClientConnection: { indexerHttpUrl: 'http://unused:0' },
+    txHistoryStorage: new InMemoryTransactionHistoryStorage(DustTransactionHistoryEntrySchema),
+  };
+
+  it('should be refused by a variant that replays dust events, because it would read a block height as an event id', async () => {
+    const variant = new V2Builder()
+      .withDefaults()
+      .withMigration(() => projectionsSyncedMigration)
+      .build(configuration);
+
+    const exit = await Effect.runPromiseExit(variant.migrateState(null));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    const failure = Exit.isFailure(exit) ? Option.getOrThrow(Cause.failureOption(exit.cause)) : undefined;
+    // Reported as the runtime reports any failed migration, carrying the same refusal a restore would have met.
+    expect(failure).toHaveProperty('cause._tag', 'Wallet.SnapshotSyncMismatch');
   });
 });

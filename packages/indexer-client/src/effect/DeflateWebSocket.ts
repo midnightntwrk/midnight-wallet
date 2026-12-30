@@ -109,8 +109,15 @@ const inflate = (event: MessageEvent): MessageEvent => {
     // Type cast required because: the `instanceof ArrayBuffer` check at the call site narrows
     // `event.data`, but the narrowing does not survive extraction into this helper.
     const data = strFromU8(unzlibSync(new Uint8Array(event.data as ArrayBuffer)));
-    return new MessageEvent('message', { data });
+    return textMessage(data);
   } catch {
     return event;
   }
 };
+
+const textMessage = (data: string): MessageEvent =>
+  typeof MessageEvent === 'undefined'
+    ? // Type cast required because: React Native has no `MessageEvent` to construct, and `data` is the only member
+      // `graphql-ws` reads.
+      ({ data } as MessageEvent)
+    : new MessageEvent('message', { data });

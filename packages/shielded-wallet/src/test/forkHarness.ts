@@ -26,11 +26,17 @@
  *   — so it reaches its variant as an effect awaited at the first sync, carried in that variant's own configuration.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
-import { type NetworkId, type ProtocolState, type ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
+import { type NetworkId, type ProtocolState, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
-import { type LedgerTranslationError, type V8, type V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
+import {
+  type LedgerTranslationError,
+  type V10,
+  type V8,
+  type V9,
+} from '@midnightntwrk/wallet-sdk-capabilities/simulation';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { Deferred, Effect, FiberId, Option, Stream, pipe } from 'effect';
 import {
@@ -40,6 +46,7 @@ import {
 } from '../ShieldedWallet.js';
 import * as V1 from '../v1/index.js';
 import * as V2 from '../v2/index.js';
+import * as V3 from '../v3/index.js';
 
 // =============================================================================
 // Observation channels
@@ -87,7 +94,10 @@ export type CapturedMigration = Readonly<{
   }>;
 }>;
 
-const captureInput = (previousState: V2.Migration.PreviousLedgerWallet): CapturedMigration['from'] => ({
+/** What a migration was handed, whichever variant's migration it is. */
+export const captureInput = (
+  previousState: V2.Migration.PreviousLedgerWallet | V3.Migration.PreviousLedgerWallet,
+): CapturedMigration['from'] => ({
   coinPublicKey: previousState.publicKeys.coinPublicKey,
   encryptionPublicKey: previousState.publicKeys.encryptionPublicKey,
   networkId: previousState.networkId,
@@ -95,7 +105,8 @@ const captureInput = (previousState: V2.Migration.PreviousLedgerWallet): Capture
   appliedIndex: previousState.progress.appliedIndex,
 });
 
-const captureOutput = (migrated: V2.CoreWallet): CapturedMigration['to'] => ({
+/** What a migration produced, whichever variant it migrated into. */
+export const captureOutput = (migrated: V2.CoreWallet | V3.CoreWallet): CapturedMigration['to'] => ({
   coinPublicKey: migrated.publicKeys.coinPublicKey,
   encryptionPublicKey: migrated.publicKeys.encryptionPublicKey,
   networkId: migrated.networkId,
@@ -153,6 +164,18 @@ export const noOpV2History: V2.TransactionHistory.TransactionHistoryService = {
   getTransactionDetails: (hash) => Effect.succeed(transactionDetails(hash)),
 };
 
+export const noOpV3History: V3.TransactionHistory.TransactionHistoryService = {
+  put: () => Effect.void,
+  getTransactionDetails: (hash) => Effect.succeed(transactionDetails(hash)),
+};
+
+/** The sync updates of the wallet the harness builds, one per variant. */
+export type SimulatorSyncUpdates = Readonly<{
+  v1: V1.Sync.SimulatorSyncUpdate;
+  v2: V2.Sync.SimulatorSyncUpdate;
+  v3: V3.Sync.SimulatorSyncUpdate;
+}>;
+
 /** What the V2 variant is configured with: a source that does not exist yet. */
 type DeferredSourceConfiguration = Readonly<{
   networkId: NetworkId.NetworkId;
@@ -180,6 +203,32 @@ const v2SyncService = (
     ),
 });
 
+/** What the V3 variant is configured with: a source that does not exist yet, and may never. */
+type DeferredV10SourceConfiguration = Readonly<{
+  networkId: NetworkId.NetworkId;
+  v10: Effect.Effect<V10.Simulator, LedgerTranslationError>;
+}>;
+
+/**
+ * The ledger-v10 sync source, deferred until the chain crosses `forks.v10`.
+ *
+ * @remarks
+ *   Failures are defects for the reason {@link v2SyncService} gives. On a chain that never reaches `forks.v10` the source
+ *   never arrives, so a V3 variant started there waits rather than invent a chain.
+ */
+const v3SyncService = (
+  configuration: DeferredV10SourceConfiguration,
+): V3.Sync.SyncService<V3.CoreWallet, ledgerV10.ZswapSecretKeys, V3.Sync.SimulatorSyncUpdate> => ({
+  updates: (state, secretKeys) =>
+    Stream.unwrap(
+      pipe(
+        configuration.v10,
+        Effect.orDie,
+        Effect.map((chain) => V3.Sync.makeSimulatorSyncService({ simulator: chain }).updates(state, secretKeys)),
+      ),
+    ),
+});
+
 // =============================================================================
 // The wallet
 // =============================================================================
@@ -195,6 +244,13 @@ export type ForkWalletConfig = Readonly<{
    * holds, which is why a crossing wallet has to arrive holding its own state.
    */
   v9: Effect.Effect<V9.Simulator, LedgerTranslationError>;
+  /**
+   * The ledger-v10 source, which only exists once the chain has crossed `forks.v10`.
+   *
+   * Absent for proofs about the v9 fork alone, whose chain never reaches `forks.v10`: the V3 variant is registered
+   * because the wallet registers every variant, but its source never arrives.
+   */
+  v10?: Effect.Effect<V10.Simulator, LedgerTranslationError>;
   networkId: NetworkId.NetworkId;
   /**
    * The version at which the V2 variant is registered.
@@ -204,7 +260,14 @@ export type ForkWalletConfig = Readonly<{
    * final.
    */
   forkVersion: ProtocolVersion.ProtocolVersion;
-  /** The seed both variants derive their keys from. */
+  /**
+   * The version at which the V3 variant is registered, the wallet's `forks.v10`.
+   *
+   * Absent means {@link ProtocolVersion.V10NativeForkVersion}, which no chain in the proofs about the v9 fork alone
+   * reaches.
+   */
+  v10ForkVersion?: ProtocolVersion.ProtocolVersion;
+  /** The seed every variant derives its keys from. */
   seed: Uint8Array;
   /**
    * Which class-level start the wallet is built through.
@@ -236,12 +299,12 @@ export type ForkWalletConfig = Readonly<{
 }>;
 
 /** A state emission, whichever variant produced it. */
-export type ForkedState = ProtocolState.ProtocolState<V1.CoreWallet | V2.CoreWallet>;
+export type ForkedState = ProtocolState.ProtocolState<V1.CoreWallet | V2.CoreWallet | V3.CoreWallet>;
 
 /** A running forking shielded wallet, plus the channels a fork proof needs to observe it. */
 export type ForkWallet = Readonly<{
   /** The wallet itself, exactly as an application would hold it. */
-  shielded: ForkingShieldedWallet<V1.Sync.SimulatorSyncUpdate, V2.Sync.SimulatorSyncUpdate>;
+  shielded: ForkingShieldedWallet<SimulatorSyncUpdates>;
   /**
    * The class the wallet was started from, so a snapshot can be restored through the same registration that wrote it.
    *
@@ -249,9 +312,9 @@ export type ForkWallet = Readonly<{
    *   Restoring is a class-level entry point, not an instance one — it is how an application gets a wallet in the first
    *   place — so a proof about restoring needs the class and not merely the running wallet.
    */
-  walletClass: ForkingShieldedWalletClass<V1.Sync.SimulatorSyncUpdate, V2.Sync.SimulatorSyncUpdate>;
+  walletClass: ForkingShieldedWalletClass<SimulatorSyncUpdates>;
   /** Keys of each ledger version, derived from the same seed. */
-  keys: Readonly<{ v8: ledgerV8.ZswapSecretKeys; v9: ledgerV9.ZswapSecretKeys }>;
+  keys: Readonly<{ v8: ledgerV8.ZswapSecretKeys; v9: ledgerV9.ZswapSecretKeys; v10: ledgerV10.ZswapSecretKeys }>;
   /** Starts background sync through the wallet's own API, which resolves the key material each variant can use. */
   start: Effect.Effect<void>;
   /** Resolves when the hand-over happens, with both ends of it. */
@@ -287,8 +350,10 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
   const {
     v8,
     v9,
+    v10 = Effect.never,
     networkId,
     forkVersion,
+    v10ForkVersion = ProtocolVersion.V10NativeForkVersion,
     seed,
     startFrom,
     chainVersionProbe,
@@ -298,6 +363,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
 
   const v8Keys = ledgerV8.ZswapSecretKeys.fromSeed(seed);
   const v9Keys = ledgerV9.ZswapSecretKeys.fromSeed(seed);
+  const v10Keys = ledgerV10.ZswapSecretKeys.fromSeed(seed);
 
   const captured = Deferred.unsafeMake<CapturedMigration>(FiberId.none);
 
@@ -324,14 +390,36 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     .withCoinSelectionDefaults()
     .withMigration(() => capturingCrossLedgerMigration(captured));
 
+  // Registered from `forks.v10`, which only a chain given a ledger-v10 source reaches.
+  const v3Builder = new V3.V3Builder()
+    .withDefaultTransactionType()
+    .withSync(v3SyncService, V3.Sync.makeSimulatorSyncCapability)
+    .withSerializationDefaults()
+    .withTransactingDefaults()
+    .withCoinsAndBalancesDefaults()
+    .withTransactionHistory(() => noOpV3History)
+    .withKeysDefaults()
+    .withStartAuxDefaults()
+    .withCoinSelectionDefaults()
+    .withMigration(() => V3.Migration.makeCrossLedgerMigration());
+
   const WalletClass = CustomForkingShieldedWallet(
-    { networkId, forks: { v9: forkVersion }, ...(chainVersionProbe !== undefined ? { chainVersionProbe } : {}) },
-    { builder: v1Builder, configuration: { networkId, simulator: v8 } },
-    { builder: v2Builder, configuration: { networkId, v9 } },
+    {
+      networkId,
+      forks: { v9: forkVersion, v10: v10ForkVersion },
+      ...(chainVersionProbe !== undefined ? { chainVersionProbe } : {}),
+    },
+    {
+      v1: { builder: v1Builder, configuration: { networkId, simulator: v8 } },
+      v2: { builder: v2Builder, configuration: { networkId, v9 } },
+      v3: { builder: v3Builder, configuration: { networkId, v10 } },
+    },
   );
 
+  const keys = { v8: v8Keys, v9: v9Keys, v10: v10Keys };
+
   return Effect.promise(() =>
-    startFrom === 'keys' ? WalletClass.startWithKeys({ v8: v8Keys, v9: v9Keys }) : WalletClass.startWithSeed(seed),
+    startFrom === 'keys' ? WalletClass.startWithKeys(keys) : WalletClass.startWithSeed(seed),
   ).pipe(
     Effect.map((wallet) => {
       const runtime = wallet.runtime;
@@ -343,11 +431,11 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
 
         walletClass: WalletClass,
 
-        keys: { v8: v8Keys, v9: v9Keys },
+        keys,
 
         // One ledger version's keys per side: the variant running now takes its own, and the other is kept for the
         // hand-over — the seam a wallet crossing a boundary rests on.
-        start: Effect.promise(() => wallet.start({ v8: v8Keys, v9: v9Keys })),
+        start: Effect.promise(() => wallet.start(keys)),
 
         awaitMigration: Deferred.await(captured),
 

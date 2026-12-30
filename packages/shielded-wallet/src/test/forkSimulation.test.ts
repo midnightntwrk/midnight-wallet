@@ -79,6 +79,7 @@ import {
   v9Payment,
   v8Payment,
   simulatedChainRoot,
+  crossingV9Only,
   translationStub,
 } from './translationStub.js';
 import {
@@ -178,13 +179,15 @@ const chainCoins = (): readonly MintedCoin[] => {
 const forkingChain = (coins: readonly MintedCoin[]): Effect.Effect<ForkSimulator, never, Scope.Scope> =>
   ForkSimulator.init({
     networkId,
-    forkBlock,
-    forkVersion,
     // Genesis strictness throughout: these payments mint from nothing and the transfer below pays no fees, both of
     // which a fee-enforcing chain would reject for reasons that have nothing to do with the fork.
     v8BlockProducer: v8Producer(),
     v9BlockProducer: v9Producer(),
-    translator: translationStub({ networkId, coins }),
+    forks: crossingV9Only({
+      block: forkBlock,
+      version: forkVersion,
+      translator: translationStub({ networkId, coins }),
+    }),
   });
 
 /** Produces empty blocks until the chain stands at `height`, which is where a scheduled version change bites. */
@@ -278,7 +281,7 @@ const crossTheFork = (
     const v8State = yield* wallet.currentState;
 
     // --- the chain reaches the boundary and its ledger is translated ---------------------------------------------
-    const v9 = yield* fork.advanceToFork();
+    const v9 = yield* fork.advanceToFork('v9');
     const migration = yield* wallet.awaitMigration;
 
     return {
@@ -463,7 +466,7 @@ describe('a shielded wallet crossing a hard fork', () => {
       yield* Effect.forEach(coins, (coin) => fork.v8.submitTransaction(v8Payment(networkId, coin)), {
         discard: true,
       });
-      const v9 = yield* fork.advanceToFork();
+      const v9 = yield* fork.advanceToFork('v9');
 
       const wallet = yield* makeForkWallet({
         v8: fork.v8,
@@ -503,7 +506,7 @@ describe('a shielded wallet crossing a hard fork', () => {
       yield* Effect.forEach(coins, (coin) => fork.v8.submitTransaction(v8Payment(networkId, coin)), {
         discard: true,
       });
-      const v9 = yield* fork.advanceToFork();
+      const v9 = yield* fork.advanceToFork('v9');
       // The premise: the ledger-v8 chain stands at the fork before the wallet starts, and the simulator sync's first
       // update is the chain's latest state, so that one update carries the whole ledger-v8 history and the fork.
       expect(yield* fork.v8.query(V8.getCurrentBlockNumber)).toBeGreaterThanOrEqual(forkBlock);
@@ -592,7 +595,7 @@ describe('a shielded wallet crossing a hard fork', () => {
         yield* eventuallyNoted(timeline, (events) => events.filter(isV1WriteStart).length >= walletValues.length),
       ).toHaveLength(walletValues.length);
 
-      yield* fork.advanceToFork();
+      yield* fork.advanceToFork('v9');
       // The V1 variant has met the boundary: its state records the version that hands over, so the runtime has what
       // it needs to hand over. Time to do so is given, bounded, before the storage answers.
       yield* wallet.awaitState((state) => state.state.protocolVersion >= forkVersion);
@@ -677,7 +680,7 @@ describe('a hand-over while history writes are still running', () => {
       yield* wallet.awaitState((state) => totalValue(state.state) === walletTotal);
       // The premise: the V1 variant is looking up each payment when the chain reaches the boundary.
       expect(yield* startedAtLeast(lookUps.started, walletValues.length)).toHaveLength(walletValues.length);
-      yield* fork.advanceToFork();
+      yield* fork.advanceToFork('v9');
 
       const served = yield* pipe(
         Effect.gen(function* () {
@@ -860,7 +863,7 @@ describe('a migration that leaves the wallet’s state behind', () => {
       yield* Effect.forEach(coins, (coin) => fork.v8.submitTransaction(v8Payment(networkId, coin)), {
         discard: true,
       });
-      const v9 = yield* fork.advanceToFork();
+      const v9 = yield* fork.advanceToFork('v9');
 
       // A wallet arriving with identity, a parked cursor, and an empty tree. Hand-built rather than obtained by
       // disabling the crossing, which stays exactly as it ships.

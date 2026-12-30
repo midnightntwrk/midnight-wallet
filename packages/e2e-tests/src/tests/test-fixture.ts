@@ -186,9 +186,9 @@ export class TestContainersFixture {
       relayURL: new URL(this.getNodeUri()),
       networkId: this.getNetworkId(),
       txHistoryStorage: new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries),
-      // Every environment these suites run against is on the ledger-v9-native node line, so the wallet reaches its V2
-      // variant; the final mainnet fork constant is still an open question.
-      forks: ProtocolVersion.V9NativeForkSchedule,
+      // The local stacks run the ledger-v10 node line from genesis, so the wallet reaches its V3 variant there; a
+      // deployed network reports its own version. The final mainnet fork constants are still an open question.
+      forks: ProtocolVersion.NativeForkSchedule,
     };
   }
 
@@ -196,8 +196,8 @@ export class TestContainersFixture {
     Required<Pick<DefaultDustConfiguration, 'skipLedgerV8DustHistory'>> {
     return {
       // A fresh wallet on a remote network that crossed the v9 fork starts its Dust at the boundary, when the search
-      // finds it, instead of replaying the ledger-v8 history; on a chain that runs ledger-v9 from its first block there
-      // is nothing to skip.
+      // finds it, instead of replaying the ledger-v8 history; on a chain that runs ledger-v9 or later from its first
+      // block there is nothing to skip.
       // The fork lane's fixture turns this off, because the replay is what it checks.
       skipLedgerV8DustHistory: true,
       networkId: this.getNetworkId(),

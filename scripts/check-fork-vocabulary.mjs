@@ -17,9 +17,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Each side of a protocol boundary is named by ledger version (v8/v9) or by wallet variant (V1/V2), never by where
-// it sits relative to a fork — see "Naming the two sides of a fork" in CLAUDE.md. This walks every tracked
-// file and fails on the words that decision retires, in identifiers and prose alike, because both drift the same way.
+// Each epoch of the fork schedule is named by ledger version (v8/v9/v10) or by wallet variant (V1/V2/V3), never by
+// where it sits relative to a fork — see "Naming the epochs of the fork schedule" in CLAUDE.md. This walks every
+// tracked file and fails on the words that decision retires, in identifiers and prose alike, because both drift the
+// same way.
 //
 // Waivers, for the few places that have to quote a retired name (the CLAUDE.md section, a changeset's before/after table):
 //   - a line containing `fork-vocabulary: allow` is skipped;
@@ -117,6 +118,7 @@ hits.forEach(({ file, line, column, text, instead }) =>
 );
 console.error(
   `\n${hits.length} retired fork-relative name(s) in ${new Set(hits.map((hit) => hit.file)).size} file(s). ` +
-    'Name the side by ledger version (v8/v9) or by variant (V1/V2); see "Naming the two sides of a fork" in CLAUDE.md.',
+    'Name the epoch by ledger version (v8/v9/v10) or by variant (V1/V2/V3); see "Naming the epochs of the fork ' +
+    'schedule" in CLAUDE.md.',
 );
 process.exit(1);

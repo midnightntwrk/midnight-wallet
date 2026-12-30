@@ -183,7 +183,7 @@ describe('A pending transaction the fork left behind', () => {
     );
     expect(rejected[0].identifiers).toStrictEqual(
       Option.getOrThrow(
-        ProtocolVersion.select(finalizedTransactionTraits(configuration.forks.v9), finalized.protocolVersion),
+        ProtocolVersion.select(finalizedTransactionTraits(configuration.forks), finalized.protocolVersion),
       ).ids(finalized),
     );
   });

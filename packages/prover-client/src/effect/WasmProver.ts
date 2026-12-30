@@ -15,7 +15,13 @@ import { type Context, Effect, Layer, Schema, pipe } from 'effect';
 import { type InvalidProtocolSchemeError, ClientError } from '@midnightntwrk/wallet-sdk-utilities/networking';
 import type * as ledger from '@midnightntwrk/ledger-v9';
 import { type KeyMaterialProvider, type ProvingKeyMaterial } from '@midnightntwrk/zkir-v2';
-import { DefaultKeyMaterialSource, makeKeyMaterialProvider, V8KeyMaterial, V9KeyMaterial } from './KeyMaterial.js';
+import {
+  DefaultKeyMaterialSource,
+  makeKeyMaterialProvider,
+  V10KeyMaterial,
+  V8KeyMaterial,
+  V9KeyMaterial,
+} from './KeyMaterial.js';
 import { ProverClient } from './ProverClient.js';
 
 /**
@@ -86,21 +92,30 @@ const MessageDataSchema = Schema.Union(LookupKeyRequestSchema, GetParamsRequestS
 type MessageData = Schema.Schema.Type<typeof MessageDataSchema>;
 
 /** The ZKIR version a circuit was compiled to, which decides the runtime that can read it. */
-type ZkirVersion = 'v2' | 'v3';
+type ZkirVersion = 'v2' | 'v3' | 'v4';
 
 /** The header a serialized ZKIR v3 circuit begins with; a ZKIR v2 circuit's header names `ir-source[v2]` instead. */
 const zkirV3Header = new TextEncoder().encode('midnight:ir-source[v3-generic]:');
 
+/** The header a serialized ZKIR v4 circuit begins with, as ledger-v10's own circuits do. */
+const zkirV4Header = new TextEncoder().encode('midnight:ir-source[v4-generic]:');
+
+/** Whether a serialized circuit begins with the given header. */
+const beginsWith = (ir: Uint8Array, header: Uint8Array): boolean =>
+  ir.length >= header.length && header.every((byte, index) => ir[index] === byte);
+
 /**
  * Reads which ZKIR version a circuit was compiled to from the header of its serialization. Anything that is not a ZKIR
- * v3 circuit, including no circuit at all, goes to the ZKIR v2 runtime, whose refusal names what it was given.
+ * v3 or v4 circuit, including no circuit at all, goes to the ZKIR v2 runtime, whose refusal names what it was given.
  */
 const zkirVersionOf = (keyMaterial: ProvingKeyMaterial | undefined): ZkirVersion =>
-  keyMaterial !== undefined &&
-  keyMaterial.ir.length >= zkirV3Header.length &&
-  zkirV3Header.every((byte, index) => keyMaterial.ir[index] === byte)
-    ? 'v3'
-    : 'v2';
+  keyMaterial === undefined
+    ? 'v2'
+    : beginsWith(keyMaterial.ir, zkirV4Header)
+      ? 'v4'
+      : beginsWith(keyMaterial.ir, zkirV3Header)
+        ? 'v3'
+        : 'v2';
 
 type CallProverWorker = {
   kmProvider: KeyMaterialProvider;
@@ -126,9 +141,11 @@ const callProverWorker = <RResponse>({
   return new Promise((resolve, reject) => {
     const currentFile = import.meta.url;
     const worker =
-      zkir === 'v3'
-        ? new Worker(new URL(`../../dist/proof-worker-zkir-v3.js`, currentFile), { type: 'module' })
-        : new Worker(new URL(`../../dist/proof-worker.js`, currentFile), { type: 'module' });
+      zkir === 'v4'
+        ? new Worker(new URL(`../../dist/proof-worker-zkir-v4.js`, currentFile), { type: 'module' })
+        : zkir === 'v3'
+          ? new Worker(new URL(`../../dist/proof-worker-zkir-v3.js`, currentFile), { type: 'module' })
+          : new Worker(new URL(`../../dist/proof-worker.js`, currentFile), { type: 'module' });
 
     // initialize worker
     worker.postMessage(
@@ -282,16 +299,27 @@ class WasmProverImpl implements Context.Tag.Service<ProverClient> {
    *
    * @remarks
    *   The in-process prover drives a zkir runtime over bytes and never looks at a ledger version, so the provider is the
-   *   same under both names — but the key material it proves with is not interchangeable. Each ledger version's
+   *   same under every name — but the key material it proves with is not interchangeable. Each ledger version's
    *   circuits were generated as their own generation, and a node rejects a proof made with another's, so a prover
-   *   proves for the ledger version whose key material it was created with: {@link makeV9KeyMaterialProvider} for
-   *   ledger-v9, {@link makeV8KeyMaterialProvider} for ledger-v8.
+   *   proves for the ledger version whose key material it was created with: {@link makeV10KeyMaterialProvider} for
+   *   ledger-v10, {@link makeV9KeyMaterialProvider} for ledger-v9, {@link makeV8KeyMaterialProvider} for ledger-v8.
    */
   asV9ProvingProvider() {
     return this.wasmProverProvider();
   }
 
   asV8ProvingProvider() {
+    return this.wasmProverProvider();
+  }
+
+  /**
+   * The same provider {@link asProvingProvider} returns.
+   *
+   * @remarks
+   *   Proves ledger-v10 transactions when the prover was created with {@link makeV10KeyMaterialProvider}: ledger-v10's
+   *   circuits are ZKIR v4, which this prover hands to a runtime of their own.
+   */
+  asV10ProvingProvider() {
     return this.wasmProverProvider();
   }
 }
@@ -362,6 +390,28 @@ export const makeV9KeyMaterialProvider = (config?: KeyMaterialConfig): KeyMateri
  */
 export const makeV8KeyMaterialProvider = (config?: KeyMaterialConfig): KeyMaterialProvider =>
   makeKeyMaterialProvider(V8KeyMaterial, { source: config?.source ?? DefaultKeyMaterialSource });
+
+/**
+ * The key material ledger-v10's circuits were generated with: circuit generation 11.
+ *
+ * @remarks
+ *   The ledger-v10 twin of {@link makeV9KeyMaterialProvider}, read and checked the same way. A prover created with it
+ *   proves ledger-v10 transactions, through `asV10ProvingProvider()`. Generation 11 changed every circuit, zswap's as
+ *   well as Dust's, and compiled them to ZKIR v4.
+ * @example
+ *   ```typescript
+ *   const prover = yield* WasmProver.create({ keyMaterialProvider: WasmProver.makeV10KeyMaterialProvider() });
+ *   const proven = yield* Effect.promise(() =>
+ *     unprovenV10Transaction.prove(prover.asV10ProvingProvider(), ledgerV10.CostModel.initialCostModel()),
+ *   );
+ *   ```;
+ *
+ * @param config Where to read from; the default host when left out.
+ * @returns A provider for {@link create} whose prover proves ledger-v10 transactions.
+ * @throws TypeError if `config.source` is not a URL.
+ */
+export const makeV10KeyMaterialProvider = (config?: KeyMaterialConfig): KeyMaterialProvider =>
+  makeKeyMaterialProvider(V10KeyMaterial, { source: config?.source ?? DefaultKeyMaterialSource });
 
 /**
  * The same provider as {@link makeV9KeyMaterialProvider}.

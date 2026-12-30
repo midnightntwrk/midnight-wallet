@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import type * as ledgerV8 from '@midnightntwrk/ledger-v8';
+import type * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import type * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { type UnshieldedUtxo } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type Equal, type Expect } from '@midnightntwrk/wallet-sdk-utilities/types';
@@ -42,5 +43,13 @@ describe("the dust API's types", () => {
     type _3 = Expect<Equal<ledgerV9.DustInitialNonce, DustInitialNonce>>;
     type _4 = Expect<Equal<ledgerV9.Utxo, UnshieldedUtxo>>;
     type _5 = Expect<Equal<ledgerV9.DustGenerationInfo, DustGenerationInfo>>;
+  });
+
+  it("are exactly ledger-v10's, which the V3 variant reports", () => {
+    type _1 = Expect<Equal<ledgerV10.DustPublicKey, DustPublicKey>>;
+    type _2 = Expect<Equal<ledgerV10.DustNonce, DustNonce>>;
+    type _3 = Expect<Equal<ledgerV10.DustInitialNonce, DustInitialNonce>>;
+    type _4 = Expect<Equal<ledgerV10.Utxo, UnshieldedUtxo>>;
+    type _5 = Expect<Equal<ledgerV10.DustGenerationInfo, DustGenerationInfo>>;
   });
 });

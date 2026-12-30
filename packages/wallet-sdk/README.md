@@ -27,13 +27,15 @@ re-exports the core wallet types, while dedicated sub-path exports give access t
 | `@midnightntwrk/wallet-sdk/capabilities/submission`           | `@midnightntwrk/wallet-sdk-capabilities/submission`                                                                                                                                                                                               |
 | `@midnightntwrk/wallet-sdk/dust`                              | `@midnightntwrk/wallet-sdk-dust-wallet`                                                                                                                                                                                                           |
 | `@midnightntwrk/wallet-sdk/dust/v1`                           | `@midnightntwrk/wallet-sdk-dust-wallet/v1` (ledger-v8, the V1 variant)                                                                                                                                                                            |
-| `@midnightntwrk/wallet-sdk/dust/v2`                           | `@midnightntwrk/wallet-sdk-dust-wallet/v2` (current, ledger-v9 variant)                                                                                                                                                                           |
+| `@midnightntwrk/wallet-sdk/dust/v2`                           | `@midnightntwrk/wallet-sdk-dust-wallet/v2` (ledger-v9, the V2 variant)                                                                                                                                                                            |
+| `@midnightntwrk/wallet-sdk/dust/v3`                           | `@midnightntwrk/wallet-sdk-dust-wallet/v3` (ledger-v10, the V3 variant)                                                                                                                                                                           |
 | `@midnightntwrk/wallet-sdk/facade`                            | `@midnightntwrk/wallet-sdk-facade`                                                                                                                                                                                                                |
 | `@midnightntwrk/wallet-sdk/hd`                                | `@midnightntwrk/wallet-sdk-hd`                                                                                                                                                                                                                    |
 | `@midnightntwrk/wallet-sdk/indexer-client`                    | `@midnightntwrk/wallet-sdk-indexer-client`                                                                                                                                                                                                        |
 | `@midnightntwrk/wallet-sdk/indexer-client/effect`             | `@midnightntwrk/wallet-sdk-indexer-client/effect`                                                                                                                                                                                                 |
 | `@midnightntwrk/wallet-sdk/ledger/v8`                         | `@midnightntwrk/ledger-v8` (ledger-v8, for authors — see [Authoring transactions](#authoring-transactions))                                                                                                                                       |
 | `@midnightntwrk/wallet-sdk/ledger/v9`                         | `@midnightntwrk/ledger-v9` (ledger-v9, for authors — see [Authoring transactions](#authoring-transactions))                                                                                                                                       |
+| `@midnightntwrk/wallet-sdk/ledger/v10`                        | `@midnightntwrk/ledger-v10` (ledger-v10, for authors — see [Authoring transactions](#authoring-transactions))                                                                                                                                     |
 | `@midnightntwrk/wallet-sdk/node-client`                       | `@midnightntwrk/wallet-sdk-node-client`                                                                                                                                                                                                           |
 | `@midnightntwrk/wallet-sdk/node-client/effect`                | `@midnightntwrk/wallet-sdk-node-client/effect`                                                                                                                                                                                                    |
 | `@midnightntwrk/wallet-sdk/node-client/testing`               | `@midnightntwrk/wallet-sdk-node-client/testing`                                                                                                                                                                                                   |
@@ -44,11 +46,13 @@ re-exports the core wallet types, while dedicated sub-path exports give access t
 | `@midnightntwrk/wallet-sdk/runtime/abstractions`              | `@midnightntwrk/wallet-sdk-runtime/abstractions`                                                                                                                                                                                                  |
 | `@midnightntwrk/wallet-sdk/shielded`                          | `@midnightntwrk/wallet-sdk-shielded`                                                                                                                                                                                                              |
 | `@midnightntwrk/wallet-sdk/shielded/v1`                       | `@midnightntwrk/wallet-sdk-shielded/v1` (ledger-v8, the V1 variant)                                                                                                                                                                               |
-| `@midnightntwrk/wallet-sdk/shielded/v2`                       | `@midnightntwrk/wallet-sdk-shielded/v2` (current, ledger-v9 variant)                                                                                                                                                                              |
+| `@midnightntwrk/wallet-sdk/shielded/v2`                       | `@midnightntwrk/wallet-sdk-shielded/v2` (ledger-v9, the V2 variant)                                                                                                                                                                               |
+| `@midnightntwrk/wallet-sdk/shielded/v3`                       | `@midnightntwrk/wallet-sdk-shielded/v3` (ledger-v10, the V3 variant)                                                                                                                                                                              |
 | `@midnightntwrk/wallet-sdk/testing`                           | Legacy alias for `@midnightntwrk/wallet-sdk/utilities/testing`                                                                                                                                                                                    |
 | `@midnightntwrk/wallet-sdk/unshielded`                        | `@midnightntwrk/wallet-sdk-unshielded-wallet`                                                                                                                                                                                                     |
 | `@midnightntwrk/wallet-sdk/unshielded/v1`                     | `@midnightntwrk/wallet-sdk-unshielded-wallet/v1` (ledger-v8, the V1 variant)                                                                                                                                                                      |
-| `@midnightntwrk/wallet-sdk/unshielded/v2`                     | `@midnightntwrk/wallet-sdk-unshielded-wallet/v2` (current, ledger-v9 variant)                                                                                                                                                                     |
+| `@midnightntwrk/wallet-sdk/unshielded/v2`                     | `@midnightntwrk/wallet-sdk-unshielded-wallet/v2` (ledger-v9, the V2 variant)                                                                                                                                                                      |
+| `@midnightntwrk/wallet-sdk/unshielded/v3`                     | `@midnightntwrk/wallet-sdk-unshielded-wallet/v3` (ledger-v10, the V3 variant)                                                                                                                                                                     |
 | `@midnightntwrk/wallet-sdk/utilities`                         | `@midnightntwrk/wallet-sdk-utilities`                                                                                                                                                                                                             |
 | `@midnightntwrk/wallet-sdk/utilities/networking`              | `@midnightntwrk/wallet-sdk-utilities/networking`                                                                                                                                                                                                  |
 | `@midnightntwrk/wallet-sdk/utilities/testing`                 | `@midnightntwrk/wallet-sdk-utilities/testing`                                                                                                                                                                                                     |
@@ -155,8 +159,8 @@ const { fee, dustGenerationEstimations } = await facade.estimateRegistration(nig
 
 Most applications never build a transaction themselves: they ask the wallet for a transfer or a swap and carry what
 comes back. An application that _does_ build one — reaching for `Intent.new` or `Transaction.fromParts` — has to choose
-which ledger version's rules the bytes follow, and both are shipped here so that choice is made in the import line
-rather than by reaching past this package for a ledger of your own:
+which ledger version's rules the bytes follow, and every one the SDK runs is shipped here so that choice is made in the
+import line rather than by reaching past this package for a ledger of your own:
 
 ```typescript
 import * as ledger from '@midnightntwrk/wallet-sdk/ledger/v9';
@@ -167,17 +171,17 @@ const handle = WalletTransaction.adopt('Unproven', authored, state.activeProtoco
 ```
 
 `adopt` seals what you built into the same handle the wallet's own methods return, stamped with the protocol version you
-claim it was built for. The SDK holds you to that claim: a transaction stamped for one side of the protocol boundary is
-refused by a wallet acting on the other, with a typed `ProtocolVersionMismatchError`.
+claim it was built for. The SDK holds you to that claim: a transaction stamped for one ledger version's epoch is refused
+by a wallet acting in another, with a typed `ProtocolVersionMismatchError`.
 
-**Which subpath to import is a property of the chain, not of this release.** A chain is on ledger-v8 until it forks, and
-mainnet is on ledger-v8 until then — so an authoring path that only ever imports `./ledger/v9` compiles cleanly and
-**fails at run time on every chain that has not yet crossed**. Read `state.activeProtocolVersion` and author against the
-version the chain is actually on; the check is a run-time one by design, because the compiler cannot know which chain
-the application will be pointed at.
+**Which subpath to import is a property of the chain, not of this release.** A chain is on ledger-v8 below `forks.v9`,
+on ledger-v9 from it and on ledger-v10 from `forks.v10` — so an authoring path that only ever imports `./ledger/v9`
+compiles cleanly and **fails at run time on every chain outside the ledger-v9 epoch**. Read
+`state.activeProtocolVersion` and author against the version the chain is actually on; the check is a run-time one by
+design, because the compiler cannot know which chain the application will be pointed at.
 
-Neither subpath is re-exported from the package root. They are WebAssembly modules, and an application that only carries
-transactions should not pay for a ledger it never names.
+No ledger subpath is re-exported from the package root. They are WebAssembly modules, and an application that only
+carries transactions should not pay for a ledger it never names.
 
 ## Types
 

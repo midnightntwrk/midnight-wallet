@@ -124,7 +124,7 @@ describe('skipLedgerV8DustHistory', () => {
     indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
     txHistoryStorage: new InMemoryTransactionHistoryStorage(TransactionHistory.DustTransactionHistoryEntrySchema),
     costParameters: { feeBlocksMargin: 0 },
-    forks: { v9: ProtocolVersion.ProtocolVersion(7n) },
+    forks: { v9: ProtocolVersion.ProtocolVersion(7n), v10: ProtocolVersion.V10NativeForkVersion },
     ...(skipLedgerV8DustHistory === undefined ? {} : { skipLedgerV8DustHistory }),
   });
 

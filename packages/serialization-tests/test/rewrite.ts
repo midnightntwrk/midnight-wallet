@@ -15,6 +15,7 @@ import { HistoryBacklog } from '@midnightntwrk/wallet-sdk-capabilities';
 import { Lifecycle } from '@midnightntwrk/wallet-sdk-capabilities/transactionLifecycle';
 import { Serialization as DustV1Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v1';
 import { Serialization as DustV2Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v2';
+import { Serialization as DustV3Serialization } from '@midnightntwrk/wallet-sdk-dust-wallet/v3';
 import {
   DefaultForkSchedule,
   WalletEntrySchema,
@@ -29,8 +30,13 @@ import {
   CoreWallet as ShieldedV2CoreWallet,
   Serialization as ShieldedV2Serialization,
 } from '@midnightntwrk/wallet-sdk-shielded/v2';
+import {
+  CoreWallet as ShieldedV3CoreWallet,
+  Serialization as ShieldedV3Serialization,
+} from '@midnightntwrk/wallet-sdk-shielded/v3';
 import { Serialization as UnshieldedV1Serialization } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
 import { Serialization as UnshieldedV2Serialization } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v2';
+import { Serialization as UnshieldedV3Serialization } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v3';
 import { EitherOps } from '@midnightntwrk/wallet-sdk-utilities';
 import { fixturesFor, type Fixture, type Surface, type Writer } from './fixtures.js';
 
@@ -38,7 +44,7 @@ import { fixturesFor, type Fixture, type Surface, type Writer } from './fixtures
  * The registry the facade itself keeps its lifecycle records with, built from the fork schedule it presets, so a
  * payload is rewritten here exactly as it would be by a wallet an application hands it back to.
  */
-const lifecycleTraits = lifecycleTransactionTraits(DefaultForkSchedule.v9);
+const lifecycleTraits = lifecycleTransactionTraits(DefaultForkSchedule);
 
 type Rewriter = (serialized: string) => Promise<string> | string;
 
@@ -51,6 +57,7 @@ const singleWriterRewriters: Pick<Record<Surface, Rewriter>, 'tx-history' | 'tra
 
 const shieldedV1 = ShieldedV1Serialization.makeDefaultV1SerializationCapability();
 const shieldedV2 = ShieldedV2Serialization.makeDefaultV2SerializationCapability();
+const shieldedV3 = ShieldedV3Serialization.makeDefaultV3SerializationCapability();
 /**
  * A fixed instant for the unshielded readers. A booking stored without an expiry is dated a lifetime ahead of the
  * moment it is read back, so without a pinned clock the rewritten payload would differ on every run and the baseline
@@ -59,16 +66,18 @@ const shieldedV2 = ShieldedV2Serialization.makeDefaultV2SerializationCapability(
 const frozenClock = { now: () => new Date('2026-03-01T12:00:00.000Z') };
 const unshieldedV1 = UnshieldedV1Serialization.makeDefaultV1SerializationCapability({ clock: frozenClock });
 const unshieldedV2 = UnshieldedV2Serialization.makeDefaultV2SerializationCapability({ clock: frozenClock });
+const unshieldedV3 = UnshieldedV3Serialization.makeDefaultV3SerializationCapability({ clock: frozenClock });
 const dustV1 = DustV1Serialization.makeDefaultV1SerializationCapability();
 const dustV2 = DustV2Serialization.makeDefaultV2SerializationCapability();
+const dustV3 = DustV3Serialization.makeDefaultV3SerializationCapability();
 
 /**
  * Restore a stored payload with the current code and write it straight back out, per writer and surface.
  *
  * Used by the drift test to compare against the recorded baseline, and by the same test in capture mode to record a new
- * one. One implementation for both, so the thing being recorded and the thing being checked can never diverge. Both
- * variants are here because both are writers of these surfaces: what the V2 variant writes from `forks.v9` is as much a
- * persisted format as what the V1 variant writes below it.
+ * one. One implementation for both, so the thing being recorded and the thing being checked can never diverge. Every
+ * variant is here because each is a writer of these surfaces: what the V2 variant writes from `forks.v9`, and the V3
+ * variant from `forks.v10`, is as much a persisted format as what the V1 variant writes below `forks.v9`.
  */
 const rewriters: Record<Writer, Record<Surface, Rewriter>> = {
   v1: {
@@ -81,6 +90,12 @@ const rewriters: Record<Writer, Record<Surface, Rewriter>> = {
     shielded: (s) => shieldedV2.serialize(EitherOps.getOrThrowLeft(shieldedV2.deserialize(null, s))),
     unshielded: (s) => unshieldedV2.serialize(EitherOps.getOrThrowLeft(unshieldedV2.deserialize(s))),
     dust: (s) => dustV2.serialize(EitherOps.getOrThrowLeft(dustV2.deserialize(null, s))),
+    ...singleWriterRewriters,
+  },
+  v3: {
+    shielded: (s) => shieldedV3.serialize(EitherOps.getOrThrowLeft(shieldedV3.deserialize(null, s))),
+    unshielded: (s) => unshieldedV3.serialize(EitherOps.getOrThrowLeft(unshieldedV3.deserialize(s))),
+    dust: (s) => dustV3.serialize(EitherOps.getOrThrowLeft(dustV3.deserialize(null, s))),
     ...singleWriterRewriters,
   },
 };
@@ -349,6 +364,31 @@ const derivedSteps: Record<Writer, Record<string, (serialized: string) => string
     'unshielded-owing': (s) =>
       unshieldedV2.serialize({
         ...EitherOps.getOrThrowLeft(unshieldedV2.deserialize(s)),
+        historyBacklog: owing((owed) => owed.transaction.hash, owedUnshieldedHistory),
+      }),
+  },
+  v3: {
+    'shielded-booked': (s) =>
+      shieldedV3.serialize(
+        ShieldedV3CoreWallet.expireBookings(
+          EitherOps.getOrThrowLeft(shieldedV3.deserialize(null, s)),
+          undefined,
+          frozenClock.now(),
+        ),
+      ),
+    'shielded-owing': (s) =>
+      shieldedV3.serialize({
+        ...EitherOps.getOrThrowLeft(shieldedV3.deserialize(null, s)),
+        historyBacklog: owing((owed) => owed.hash, owedShieldedHistory),
+      }),
+    'dust-owing': (s) =>
+      dustV3.serialize({
+        ...EitherOps.getOrThrowLeft(dustV3.deserialize(null, s)),
+        historyBacklog: owing((owed) => owed.hash, owedDustHistory),
+      }),
+    'unshielded-owing': (s) =>
+      unshieldedV3.serialize({
+        ...EitherOps.getOrThrowLeft(unshieldedV3.deserialize(s)),
         historyBacklog: owing((owed) => owed.transaction.hash, owedUnshieldedHistory),
       }),
   },

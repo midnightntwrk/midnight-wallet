@@ -72,12 +72,15 @@ describe('DefaultConfiguration', () => {
 });
 
 describe('DefaultForkSchedule', () => {
-  it('has ledger-v9 begin at the version a 2.x node reports, and says nothing else', () => {
-    expect(DefaultForkSchedule).toStrictEqual({ v9: ProtocolVersion.V9NativeForkVersion });
+  it('has ledger-v9 begin at the version a 2.x node reports and ledger-v10 at the version a 3.x node reports', () => {
+    expect(DefaultForkSchedule).toStrictEqual({
+      v9: ProtocolVersion.V9NativeForkVersion,
+      v10: ProtocolVersion.V10NativeForkVersion,
+    });
   });
 
-  it('is the schedule of a chain born on ledger-v9, as the abstractions package names it', () => {
-    expect(DefaultForkSchedule).toBe(ProtocolVersion.V9NativeForkSchedule);
+  it('is the schedule the node lines report, as the abstractions package names it', () => {
+    expect(DefaultForkSchedule).toBe(ProtocolVersion.NativeForkSchedule);
   });
 });
 
@@ -107,7 +110,10 @@ describe('WalletFacade.resolveConfiguration', () => {
   });
 
   it('leaves the `forks` a configuration does name untouched', () => {
-    const forks: ProtocolVersion.ForkSchedule = { v9: ProtocolVersion.ProtocolVersion(7n) };
+    const forks: ProtocolVersion.ForkSchedule = {
+      v9: ProtocolVersion.ProtocolVersion(7n),
+      v10: ProtocolVersion.V10NativeForkVersion,
+    };
 
     const resolved = WalletFacade.resolveConfiguration({ ...configuration, forks });
 
@@ -238,7 +244,10 @@ describe('WalletFacade.init', () => {
   });
 
   it('hands every factory the `forks` a configuration does name, untouched', async () => {
-    const forks: ProtocolVersion.ForkSchedule = { v9: ProtocolVersion.ProtocolVersion(7n) };
+    const forks: ProtocolVersion.ForkSchedule = {
+      v9: ProtocolVersion.ProtocolVersion(7n),
+      v10: ProtocolVersion.V10NativeForkVersion,
+    };
 
     const { wallets, services } = await initRecording({ ...configuration, forks });
     const handed = [...wallets, ...services];

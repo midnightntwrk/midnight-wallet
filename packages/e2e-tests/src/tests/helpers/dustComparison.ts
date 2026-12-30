@@ -12,13 +12,12 @@
 // limitations under the License.
 //
 // Comparing one wallet's dust against another's. Two suites need it — the projections-vs-events comparison on a
-// ledger-v9 chain, and the hard-fork lane's crossing from event sync into projections sync — and a wallet that
+// ledger-v10 chain, and the hard-fork lane's crossing from event sync into projections sync — and a wallet that
 // disagreed with its twin in only one of them would be a finding either suite could miss, so the comparison lives in
 // one place rather than in each.
 import { Buffer } from 'node:buffer';
 import { ScaleBigInt } from '@midnightntwrk/wallet-sdk-address-format';
-import { eitherCoreStateOf } from '@midnightntwrk/wallet-sdk-utilities/testing/variants';
-import { Array as Arr } from 'effect';
+import { Array as Arr, Option, pipe } from 'effect';
 import { type FacadeState } from '@midnightntwrk/wallet-sdk-facade';
 import {
   type CoreWallet as V1DustCoreWallet,
@@ -28,12 +27,16 @@ import {
   type CoreWallet as V2DustCoreWallet,
   coreStateOf as v2DustCoreStateOf,
 } from '@midnightntwrk/wallet-sdk-dust-wallet/v2';
+import {
+  type CoreWallet as V3DustCoreWallet,
+  coreStateOf as v3DustCoreStateOf,
+} from '@midnightntwrk/wallet-sdk-dust-wallet/v3';
 
 /**
- * The dust state a facade emission carries is whichever variant produced it, so this reads the union rather than
- * ledger-v9's class by name. Both versions declare everything compared here.
+ * The dust state a facade emission carries is whichever variant produced it, so this reads the union rather than one
+ * ledger's class by name. All three versions declare everything compared here.
  */
-export type SyncedDustState = V1DustCoreWallet['state'] | V2DustCoreWallet['state'];
+export type SyncedDustState = V1DustCoreWallet['state'] | V2DustCoreWallet['state'] | V3DustCoreWallet['state'];
 
 /**
  * A dust wallet state's ledger-level dust state, read back by whichever variant produced it.
@@ -43,7 +46,12 @@ export type SyncedDustState = V1DustCoreWallet['state'] | V2DustCoreWallet['stat
  *   trees is exactly the ledger-level detail that only the producing variant's subpath hands over.
  */
 export const dustLocalStateOf = (dust: FacadeState['dust']): SyncedDustState =>
-  eitherCoreStateOf(dust, v2DustCoreStateOf, v1DustCoreStateOf).state;
+  pipe(
+    v3DustCoreStateOf(dust),
+    Option.orElse(() => v2DustCoreStateOf(dust)),
+    Option.orElse(() => v1DustCoreStateOf(dust)),
+    Option.getOrThrow,
+  ).state;
 
 /** One dust UTxO as its wallet's ledger version reports it. */
 export type SyncedDustUtxo = SyncedDustState['utxos'][number];
@@ -105,10 +113,19 @@ export const dustCoinIdentity = (
   ctime: utxo.ctime,
 });
 
-/** Two wallets hold the same dust coins, whatever route each took to them. */
-export const sameDustCoins = (state1: SyncedDustState, state2: SyncedDustState): boolean =>
+/**
+ * Two wallets hold the same dust coins at `at`, whatever route each took to them.
+ *
+ * @remarks
+ *   Both states are first put through the ledger's own expiry pass at `at`, because a wallet drops a coin that has
+ *   decayed to nothing only when it runs that pass, and wallets run it at different moments: a wallet that syncs by
+ *   events runs it when events arrive, one that syncs by projections on every pass. Without it, a coin worth nothing
+ *   that one wallet has already dropped and the other still lists reads as a difference between them. Every coin with
+ *   any value left at `at` still has to be held by both.
+ */
+export const sameDustCoins = (state1: SyncedDustState, state2: SyncedDustState, at: Date): boolean =>
   sameItems(
-    state1.utxos,
-    state2.utxos,
+    state1.processTtls(at).utxos,
+    state2.processTtls(at).utxos,
     (utxo1, utxo2) => stringifyWithBigInts(dustCoinIdentity(utxo1)) === stringifyWithBigInts(dustCoinIdentity(utxo2)),
   );

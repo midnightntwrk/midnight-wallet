@@ -12,7 +12,7 @@
 // limitations under the License.
 import { strToU8, zlibSync } from 'fflate';
 import { GRAPHQL_TRANSPORT_WS_PROTOCOL } from 'graphql-ws';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GRAPHQL_TRANSPORT_WS_DEFLATE, makeDeflateWebSocket } from '../DeflateWebSocket.js';
 
 /**
@@ -117,6 +117,10 @@ describe('makeDeflateWebSocket', () => {
   });
 
   describe('inbound frames', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
     it('should inflate a zlib binary frame into the text message graphql-ws expects', () => {
       const { socket, fake } = connect();
       const payload = JSON.stringify({ type: 'next', id: '1', payload: { data: { blocks: [1, 2, 3] } } });
@@ -127,6 +131,19 @@ describe('makeDeflateWebSocket', () => {
 
       expect(received).toHaveLength(1);
       expect(received[0].data).toBe(payload);
+    });
+
+    it('should inflate a binary frame in a runtime without a MessageEvent global, because React Native has none', () => {
+      const { socket, fake } = connect();
+      const payload = JSON.stringify({ type: 'next', id: '1', payload: { data: { blocks: [1, 2, 3] } } });
+      const frame = binaryFrame(deflated(payload));
+      const received: MessageEvent[] = [];
+      socket.onmessage = (event) => received.push(event);
+      vi.stubGlobal('MessageEvent', undefined);
+
+      fake.onmessage?.(frame);
+
+      expect(received.map(({ data }): unknown => data)).toEqual([payload]);
     });
 
     it('should pass a corrupt binary frame through untouched, leaving graphql-ws to reject it', () => {

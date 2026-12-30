@@ -493,7 +493,7 @@ export type TransactionLifecycleService<TTransaction> = {
  *
  * @example
  *   const initParams: TransactionLifecycleServiceInitParams<LifecycleTx> = {
- *     txTraits: lifecycleTransactionTraits(configuration.forks.v9),
+ *     txTraits: lifecycleTransactionTraits(configuration.forks),
  *     configuration: { indexerClientConnection: { indexerHttpUrl } },
  *     clock,
  *   };

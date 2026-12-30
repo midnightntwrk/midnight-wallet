@@ -5,8 +5,10 @@
 # reporting a later protocol version at startup), so the node it ran with is frozen alongside it:
 # the override pins the whole pre-deflate stack, not just the indexer. Delete this file (and the
 # fallback test it serves) only when support for pre-deflate indexers is deliberately dropped.
+#
+# The indexer is pulled from the legacy `midnight-ntwrk` registry, the one ghcr registry that still carries 4.3.2.
 services:
   indexer:
     image: 'ghcr.io/midnight-ntwrk/indexer-standalone:4.3.2'
   node:
-    image: 'ghcr.io/midnight-ntwrk/midnight-node:1.0.0'
+    image: 'ghcr.io/midnightntwrk/midnight-node:1.0.0'

@@ -71,7 +71,7 @@ export type CustomWallets = {
    * @remarks
    *   `DustWalletFactory` is typed by what a start actually owes the facade rather than by `DustWalletClass`, so a
    *   single-variant composition is acceptable here — which is how the projections fast-sync is reached directly on a
-   *   chain that runs ledger-v9 from its first block. See the type's own documentation in the testkit.
+   *   chain that runs ledger-v9 or later from its first block. See the type's own documentation in the testkit.
    */
   dustWallet?: DustWalletFactory;
   manualSync?: boolean;

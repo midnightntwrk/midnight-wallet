@@ -80,7 +80,7 @@ export class DrivenLifecycle implements TransactionLifecycleService<LifecycleTx>
   /** Writes the records as the real service does, with the facade's own traits at the default v9 fork. */
   serializeState(): Promise<string> {
     return Promise.resolve(
-      Lifecycle.serialize(this.states.value, lifecycleTransactionTraits(ProtocolVersion.V9NativeForkVersion)),
+      Lifecycle.serialize(this.states.value, lifecycleTransactionTraits(ProtocolVersion.NativeForkSchedule)),
     );
   }
 

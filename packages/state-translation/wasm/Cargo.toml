@@ -11,12 +11,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# WASM bindings for the ledger's v8-to-v9 ledger state translation.
+# WASM bindings for the ledger's state translations, from ledger-v8 to ledger-v9 and from ledger-v9 to ledger-v10.
 #
 # A member of the workspace defined by the repository-root Cargo.toml, which is also where the `[patch.crates-io]` block
 # and the `wasm` profile this crate depends on live — Cargo only honours those in a workspace root. See ./README.md.
 [package]
-name = "v8-to-v9-state-translation-wasm"
+name = "state-translation-wasm"
 version = "0.0.1"
 edition = "2024"
 license = "Apache-2.0"
@@ -26,20 +26,27 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# The translation itself, consumed as a crate. Pinned to a commit on the branch it currently lives on
-# (`tkerber/state-translation/v8-to-v9`), so the pin is explicit and survives a lockfile regeneration; swap to a plain
-# `version = "0.1.0"` once it is released to crates.io. To iterate against a local checkout instead, see the
-# `.cargo/config.toml` note in ./README.md rather than editing this line.
-v8-to-v9-state-translation = { git = "https://github.com/midnightntwrk/midnight-ledger", rev = "e2136df78d80ff795ac80a5e8d08640c4c4eaf75" }
+# The translations themselves, consumed as crates. Neither is published, so each is pinned to the commit node 3.0.0-beta.1
+# builds: the v8-to-v9 table at the `state-translation-v8-v9-node-2.1.101` tag, the one node 2.1.101 ran at the v9 fork,
+# and the v9-to-v10 table at its isolated commit, whose ledger-v10 side resolves through the root `[patch.crates-io]`.
+# They share one graph because node 3.0 builds them in one: both read ledger-v9 on midnight-storage 3, and every
+# ledger's storage builds on one midnight-storage-core. To iterate against a local checkout instead, see the
+# `.cargo/config.toml` note in ./README.md rather than editing these lines.
+v8-to-v9-state-translation = { git = "https://github.com/midnightntwrk/midnight-ledger", rev = "39cfd0531524b87e53198ce136777530c29646aa" }
+v9-to-v10-state-translation = { git = "https://github.com/midnightntwrk/midnight-ledger", rev = "7ab0f1077d1347fd4fcc364c28088c103acff39b" }
 
-# Both ledgers, for the two `LedgerState` types the translation goes between. Feature sets mirror the translation
-# crate's own, so Cargo's feature unification does not silently widen either side.
-ledger-v8 = { version = "8.1.0", package = "midnight-ledger", features = ["proving"] }
-ledger-v9 = { version = "1.0.0", package = "midnight-ledger-v9", features = ["proving"] }
+# The three ledgers, for the `LedgerState` types the translations go between. Feature sets mirror the translation
+# crates' own, so Cargo's feature unification does not silently widen any side.
+ledger-v8 = { version = "8.1.3", package = "midnight-ledger" }
+ledger-v9 = { version = "1.0.1", package = "midnight-ledger-v9" }
+ledger-v10 = { version = "1.0.0", package = "midnight-ledger-v10", default-features = false }
 
-storage = { version = "2.0.1", package = "midnight-storage", features = ["state-translation"] }
-serialize = { version = "1.1.0", package = "midnight-serialize" }
-base-crypto = { version = "1.0.0", package = "midnight-base-crypto" }
+# Each translation's machinery lives in the storage of the ledger it translates into: midnight-storage 3 for ledger-v9,
+# 4 for ledger-v10.
+storage-v9 = { version = "3.0.0", package = "midnight-storage", features = ["state-translation"] }
+storage-v10 = { version = "4.0.0", package = "midnight-storage", features = ["state-translation"] }
+serialize = { version = "1.2.1", package = "midnight-serialize" }
+base-crypto = { version = "1.1.1", package = "midnight-base-crypto" }
 
 wasm-bindgen = "=0.2.108"
 js-sys = "^0.3.77"

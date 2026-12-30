@@ -1,14 +1,14 @@
---- a/Cargo.toml	2026-11-05 22:55:58
-+++ b/Cargo.toml	2026-11-05 22:55:58
-@@ -177,3 +177,6 @@
+--- a/Cargo.toml	2026-12-18 16:17:31
++++ b/Cargo.toml	2026-12-18 16:17:31
+@@ -187,3 +187,6 @@
  
  [dev-dependencies.rayon]
  version = "^1.10.0"
 +
 +[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 +web-time = "^1.1.0"
---- a/src/state_translation.rs	2026-11-05 22:55:58
-+++ b/src/state_translation.rs	2026-11-05 22:55:58
+--- a/src/state_translation.rs	2026-12-18 16:17:31
++++ b/src/state_translation.rs	2026-12-18 16:17:31
 @@ -26,7 +26,12 @@
  use std::io;
  use std::marker::PhantomData;

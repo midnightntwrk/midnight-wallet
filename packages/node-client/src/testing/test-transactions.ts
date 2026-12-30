@@ -11,10 +11,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { type Error, FileSystem } from '@effect/platform';
-import * as ledger from '@midnightntwrk/ledger-v9';
+import * as ledger from '@midnightntwrk/ledger-v10';
 import { SerializedTransaction } from '@midnightntwrk/wallet-sdk-abstractions';
 import { HttpProverClient, ProverClient } from '@midnightntwrk/wallet-sdk-prover-client/effect';
-import { type ClientError, type ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
+import { ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
 import { TestContainers } from '@midnightntwrk/wallet-sdk-utilities/testing';
 import { Duration, Effect, Encoding, DateTime, ParseResult, pipe, Random, Schema, Stream, Option } from 'effect';
 import { type Scope } from 'effect/Scope';
@@ -131,7 +131,15 @@ export const genUnbalancedTx = (): Effect.Effect<
     Effect.flatMap(({ unprovenTx }) =>
       Effect.gen(function* () {
         const proverClient = yield* ProverClient.ProverClient;
-        const provenTx = yield* proverClient.proveTransaction(unprovenTx, ledger.CostModel.initialCostModel());
+        // Framed with ledger-v10, which built the transaction: the proof server the test containers start proves
+        // nothing else.
+        const provenTx = yield* Effect.tryPromise({
+          try: () => unprovenTx.prove(proverClient.asV10ProvingProvider(), ledger.CostModel.initialCostModel()),
+          catch: (error) =>
+            error instanceof ClientError || error instanceof ServerError
+              ? error
+              : new ClientError({ message: 'Failed to prove transaction', cause: error }),
+        });
 
         return SerializedTransaction.from(provenTx.bind());
       }),

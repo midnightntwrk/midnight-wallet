@@ -49,6 +49,7 @@ import {
   mintable,
   v9Payment,
   v8Payment,
+  crossingV9Only,
   translationStub,
 } from './translationStub.js';
 import { awaitingCoinHashes, coinIndices, coinValues, totalValue, treeSize } from './forkWalletAssertions.js';
@@ -149,12 +150,14 @@ const snapshotBelowTheBoundary = (coins: readonly MintedCoin[]): Effect.Effect<S
   Effect.gen(function* () {
     const fork = yield* ForkSimulator.init({
       networkId,
-      forkBlock,
-      forkVersion,
       v8Version: v8Version,
       v8BlockProducer: V8.immediateBlockProducer(undefined, V8.genesisStrictness),
       v9BlockProducer: V9.immediateBlockProducer(undefined, V9.genesisStrictness),
-      translator: translationStub({ networkId, coins }),
+      forks: crossingV9Only({
+        block: forkBlock,
+        version: forkVersion,
+        translator: translationStub({ networkId, coins }),
+      }),
     });
 
     const wallet = yield* makeForkWallet({
@@ -205,7 +208,7 @@ const finishesTheV8StretchAndCrosses = (
 
     // And across. The ledger-v9 chain contains no transaction at all, so everything the wallet has on the far side it
     // brought with it — half of that read before the snapshot, half after it.
-    const v9 = yield* fork.advanceToFork();
+    const v9 = yield* fork.advanceToFork('v9');
     const crossed = yield* restoredStates(
       restored,
       (state) =>
@@ -319,12 +322,14 @@ describe('a shielded wallet restored from a snapshot the V2 variant wrote before
       const coins = crossingCoins();
       const fork = yield* ForkSimulator.init({
         networkId,
-        forkBlock,
-        forkVersion,
         v8Version: v8Version,
         v8BlockProducer: V8.immediateBlockProducer(undefined, V8.genesisStrictness),
         v9BlockProducer: V9.immediateBlockProducer(undefined, V9.genesisStrictness),
-        translator: translationStub({ networkId, coins }),
+        forks: crossingV9Only({
+          block: forkBlock,
+          version: forkVersion,
+          translator: translationStub({ networkId, coins }),
+        }),
       });
       const host = yield* makeForkWallet({ v8: fork.v8, v9: fork.awaitV9(), networkId, forkVersion, seed });
       yield* Effect.addFinalizer(() => host.stop);

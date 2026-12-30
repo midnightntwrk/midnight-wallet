@@ -21,6 +21,7 @@
  *   needs keys the facade does not derive is refused there.
  */
 
+import type * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import type * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
   type CustomizedDustWallet,
@@ -36,7 +37,7 @@ import {
 } from '@midnightntwrk/wallet-sdk-shielded';
 import { type CanAssign, type Equal, type Expect } from '@midnightntwrk/wallet-sdk-utilities/types';
 import { describe, it } from 'vitest';
-import { type DefaultConfiguration, type InitParams } from '../src/index.js';
+import { type DefaultConfiguration, type FacadeKeysByEpoch, type InitParams } from '../src/index.js';
 
 /** What a facade takes from its `shielded` factory. */
 type ShieldedSlot = Awaited<ReturnType<InitParams<DefaultConfiguration>['shielded']>>;
@@ -63,15 +64,24 @@ describe('the wallets a facade can be handed', () => {
     // method's parameter accepts and a function-typed property does not: declared as a method, a wallet like this
     // would be handed keys without the side it reads with.
     type _1 = Expect<
-      Equal<CanAssign<ShieldedWalletAPI<ShieldedKeysByEpoch & Readonly<{ v10: LaterLedgerKeys }>>, ShieldedSlot>, false>
+      Equal<CanAssign<ShieldedWalletAPI<ShieldedKeysByEpoch & Readonly<{ v11: LaterLedgerKeys }>>, ShieldedSlot>, false>
     >;
     type _2 = Expect<
-      Equal<CanAssign<DustWalletAPI<DustKeysByEpoch & Readonly<{ v10: LaterLedgerKeys }>>, DustSlot>, false>
+      Equal<CanAssign<DustWalletAPI<DustKeysByEpoch & Readonly<{ v11: LaterLedgerKeys }>>, DustSlot>, false>
     >;
   });
 
   it('should refuse a wallet started from a single ledger-v9 key, because the facade hands every wallet its keys by ledger version', () => {
     type _1 = Expect<Equal<CanAssign<ShieldedWalletAPI<ledgerV9.ZswapSecretKeys>, ShieldedSlot>, false>>;
     type _2 = Expect<Equal<CanAssign<DustWalletAPI<ledgerV9.DustSecretKey>, DustSlot>, false>>;
+  });
+});
+
+describe('the key objects a facade can be started from', () => {
+  it('should take ledger-v10’s alongside ledger-v8’s and ledger-v9’s, because a wallet on its V3 variant runs on them', () => {
+    type _1 = Expect<Equal<keyof FacadeKeysByEpoch, 'v8' | 'v9' | 'v10'>>;
+    type _2 = Expect<
+      Equal<FacadeKeysByEpoch['v10'], Readonly<{ shielded: ledgerV10.ZswapSecretKeys; dust: ledgerV10.DustSecretKey }>>
+    >;
   });
 });

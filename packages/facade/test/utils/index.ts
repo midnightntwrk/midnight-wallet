@@ -13,6 +13,7 @@
 export * from './helpers.js';
 export * from './drivenStates.js';
 export * from './forkingFacade.js';
+export * from './restoredWallets.js';
 export * from './unbound.js';
 export * from './drivenLifecycle.js';
 export * from './lifecycleRecords.js';

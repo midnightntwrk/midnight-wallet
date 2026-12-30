@@ -22,15 +22,17 @@
  *   the facade is acting at. It is adopted at both stages a dApp hands one over at, because the two are signed through
  *   different calls: an unproven recipe's transaction, and an unbound recipe's base transaction.
  *
- *   Both sides of the boundary are covered, because the unshielded wallet signs through a different variant on each: a
- *   Schnorr identity starts on the V1 variant and stays there while nothing hands it over, and an ECDSA identity, which
- *   only ledger-v9 can express, starts on the V2 variant. The wallets are never started against an indexer; their state
- *   streams are driven, as in `adoptTransaction.test.ts`, so the version the facade acts at is chosen by the suite.
+ *   Every epoch is covered, because the facade reads the handed bytes with that epoch's ledger, and the unshielded wallet
+ *   signs through the variant that owns the epoch: a Schnorr identity below `forks.v9` starts on the V1 variant, and an
+ *   ECDSA identity, which ledger-v8 cannot express, on the V2 variant from `forks.v9` and the V3 variant from
+ *   `forks.v10`. The wallets are never started against an indexer; their state streams are driven, as in
+ *   `adoptTransaction.test.ts`, so the version the facade acts at is chosen by the suite.
  *
- *   The versions are deliberately not the floor of either epoch: a version equal to the floor would let a re-stamp at the
+ *   The versions are deliberately not the floor of any epoch: a version equal to the floor would let a re-stamp at the
  *   floor pass as the stamp being kept.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import { InMemoryTransactionHistoryStorage, NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
@@ -56,6 +58,7 @@ import {
   getUnshieldedSeed,
   shieldedAt,
   unshieldedAt,
+  v10UnboundOf,
   v8UnboundOf,
   v9UnboundOf,
 } from './utils/index.js';
@@ -66,9 +69,10 @@ const forkVersion = ProtocolVersion.V9NativeForkVersion;
 
 const seed = '0000000000000000000000000000000000000000000000000000000000000002';
 
-/** A version on each side of the boundary, neither of them the floor of its epoch. */
+/** A version in each epoch, none of them the floor of its epoch. */
 const belowFork = ProtocolVersion.ProtocolVersion(1_234_001n);
 const fromFork = ProtocolVersion.ProtocolVersion(forkVersion + 1_000n);
+const fromV10Fork = ProtocolVersion.ProtocolVersion(ProtocolVersion.V10NativeForkVersion + 1_000n);
 
 /**
  * A transaction with nothing to sign. Every intent is a signable segment, so it has none — the shape the e2e suite's
@@ -78,12 +82,17 @@ const v8Bytes = (): Uint8Array => ledgerV8.Transaction.fromParts(NETWORK_ID).ser
 
 const v9Bytes = (): Uint8Array => ledgerV9.Transaction.fromParts(NETWORK_ID).serialize();
 
+const v10Bytes = (): Uint8Array => ledgerV10.Transaction.fromParts(NETWORK_ID).serialize();
+
 /** The same transaction at the unbound stage: proved, which is how a dApp hands one over, and not yet bound. */
 const v8UnboundBytes = async (): Promise<Uint8Array> =>
   (await v8UnboundOf(ledgerV8.Transaction.fromParts(NETWORK_ID))).serialize();
 
 const v9UnboundBytes = async (): Promise<Uint8Array> =>
   (await v9UnboundOf(ledgerV9.Transaction.fromParts(NETWORK_ID))).serialize();
+
+const v10UnboundBytes = async (): Promise<Uint8Array> =>
+  (await v10UnboundOf(ledgerV10.Transaction.fromParts(NETWORK_ID))).serialize();
 
 const noSignatureExpected = (): never => {
   throw new Error('No signature segment should be requested for a transaction with no intents');
@@ -93,7 +102,7 @@ const noSignatureExpected = (): never => {
 const facadeAt = async (kind: 'schnorr' | 'ecdsa', version: ProtocolVersion.ProtocolVersion): Promise<WalletFacade> => {
   const configuration: ResolvedConfiguration = {
     networkId: NETWORK_ID,
-    forks: { v9: forkVersion },
+    forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
     relayURL: new URL('http://localhost:9944'),
     indexerClientConnection: { indexerHttpUrl: 'http://localhost:8080' },
     provingServerUrl: new URL('http://localhost:6300'),
@@ -103,7 +112,11 @@ const facadeAt = async (kind: 'schnorr' | 'ecdsa', version: ProtocolVersion.Prot
   const keystore = createKeystore({ kind, secret: getUnshieldedSeed(seed) }, configuration.networkId);
 
   const shielded = await ShieldedWallet(configuration).startWithSeed(getShieldedSeed(seed));
-  const unshielded = await UnshieldedWallet(configuration).startWithPublicKey(PublicKey.fromKeyStore(keystore));
+  // Asked where the chain is, the unshielded wallet starts on the variant that owns `version`, and signs with it.
+  const unshielded = await UnshieldedWallet({
+    ...configuration,
+    chainVersionProbe: () => Promise.resolve(version),
+  }).startWithPublicKey(PublicKey.fromKeyStore(keystore));
   const dust = await DustWallet(configuration).startWithSeed(
     getDustSeed(seed),
     ledgerV9.LedgerParameters.initialParameters().dust,
@@ -146,6 +159,13 @@ describe('WalletFacade.signRecipe keeps the stamp of the transaction it signs', 
       version: fromFork,
       unprovenBytes: v9Bytes,
       unboundBytes: v9UnboundBytes,
+    },
+    {
+      side: 'from forks.v10 (V3 variant, ECDSA identity)',
+      kind: 'ecdsa',
+      version: fromV10Fork,
+      unprovenBytes: v10Bytes,
+      unboundBytes: v10UnboundBytes,
     },
   ] as const;
 

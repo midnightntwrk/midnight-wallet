@@ -43,11 +43,11 @@ exports[`Snippet outputs > with network > should output the correct result for '
       token: {
         initialValue: 0n,
         owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 24034453359289059849897357334564325073097009103426486395115878951231362120630n,
+        nonce: 9134500272042439704064682467141371716885575820857415185915972986504389711191n,
         seq: 0,
         ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: '10ba51819808fc09897af46574aa37b3fee89f7dc0dde00cae2924d09d3c33b5',
-        mtIndex: 1n
+        backingNight: '5a3d3972fec6996314742627e71f5be90fab3369506b202999cc4e506e431f63',
+        mtIndex: 3n
       },
       dtime: undefined,
       maxCap: 250000000000000000000000n,
@@ -59,26 +59,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
       token: {
         initialValue: 0n,
         owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 31442200660458619681158617659182332215873696935192568222776955722661365985367n,
+        nonce: 47824720364872653220040637345072883697642616857513511027207247650874295852576n,
         seq: 0,
         ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: 'adde850d59eb29dfe814ef592dcbdb5589841a219d37d9adbfccef7049323761',
-        mtIndex: 4n
-      },
-      dtime: undefined,
-      maxCap: 250000000000000000000000n,
-      maxCapReachedAt: 2025-08-12T12:00:15.000Z,
-      generatedNow: 250000000000000000000000n,
-      rate: 413350000000000000n
-    },
-    {
-      token: {
-        initialValue: 0n,
-        owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 32085853901361226275975148233968772158240692306844594632853942642512958619094n,
-        seq: 0,
-        ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: 'adf6979ee2caf3662dabe4588eb2311de04e97293c6f96e366bd4a67034d87e7',
+        backingNight: 'efb8f5849ef7a8ac9c855ba1941a8d0ff953525c1ae8f7afeb1ffba7e99ee5a2',
         mtIndex: 0n
       },
       dtime: undefined,
@@ -91,10 +75,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
       token: {
         initialValue: 0n,
         owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 50586679687627173730485799926282314706847051589385752828012176203617501615946n,
+        nonce: 47212327480886990097838995422569115107078721269830596297797590476763389210067n,
         seq: 0,
         ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: '35c11fc00b7f242d172ebade4edbb1d123134b444f6562ecfa80feb76eda126a',
+        backingNight: '8b418ebed40e0caf43e9100506292a543fcacdd159889e60e27f474a332aa47a',
         mtIndex: 2n
       },
       dtime: undefined,
@@ -107,11 +91,27 @@ exports[`Snippet outputs > with network > should output the correct result for '
       token: {
         initialValue: 0n,
         owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 39236833992364654568272956423128803082965139162007277965439978026566466488297n,
+        nonce: 1736823673612351932891288010709506403066338032989913182562378427660194788673n,
         seq: 0,
         ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: '15b3234d60a4ed3adefcc87dd4673c738a40455848a52787079dabddc072cbde',
-        mtIndex: 3n
+        backingNight: '1b8c282ee968f442a730954c92c4123a7ce96025b892888d75a6cecc002f9fe0',
+        mtIndex: 4n
+      },
+      dtime: undefined,
+      maxCap: 250000000000000000000000n,
+      maxCapReachedAt: 2025-08-12T12:00:15.000Z,
+      generatedNow: 250000000000000000000000n,
+      rate: 413350000000000000n
+    },
+    {
+      token: {
+        initialValue: 0n,
+        owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
+        nonce: 32295094932920815470439519403214743831543923207910516381981446085347131265239n,
+        seq: 0,
+        ctime: 2025-08-05T12:00:00.000Z,
+        backingNight: '1b9958511e47700ad826dc41deb61575a5eccd1dd3f1a0d35483abbc8a69312b',
+        mtIndex: 1n
       },
       dtime: undefined,
       maxCap: 250000000000000000000000n,
@@ -125,11 +125,11 @@ exports[`Snippet outputs > with network > should output the correct result for '
       token: {
         initialValue: 0n,
         owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 24034453359289059849897357334564325073097009103426486395115878951231362120630n,
+        nonce: 9134500272042439704064682467141371716885575820857415185915972986504389711191n,
         seq: 0,
         ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: '10ba51819808fc09897af46574aa37b3fee89f7dc0dde00cae2924d09d3c33b5',
-        mtIndex: 1n
+        backingNight: '5a3d3972fec6996314742627e71f5be90fab3369506b202999cc4e506e431f63',
+        mtIndex: 3n
       },
       dtime: undefined,
       maxCap: 250000000000000000000000n,
@@ -141,26 +141,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
       token: {
         initialValue: 0n,
         owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 31442200660458619681158617659182332215873696935192568222776955722661365985367n,
+        nonce: 47824720364872653220040637345072883697642616857513511027207247650874295852576n,
         seq: 0,
         ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: 'adde850d59eb29dfe814ef592dcbdb5589841a219d37d9adbfccef7049323761',
-        mtIndex: 4n
-      },
-      dtime: undefined,
-      maxCap: 250000000000000000000000n,
-      maxCapReachedAt: 2025-08-12T12:00:15.000Z,
-      generatedNow: 250000000000000000000000n,
-      rate: 413350000000000000n
-    },
-    {
-      token: {
-        initialValue: 0n,
-        owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 32085853901361226275975148233968772158240692306844594632853942642512958619094n,
-        seq: 0,
-        ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: 'adf6979ee2caf3662dabe4588eb2311de04e97293c6f96e366bd4a67034d87e7',
+        backingNight: 'efb8f5849ef7a8ac9c855ba1941a8d0ff953525c1ae8f7afeb1ffba7e99ee5a2',
         mtIndex: 0n
       },
       dtime: undefined,
@@ -173,10 +157,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
       token: {
         initialValue: 0n,
         owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 50586679687627173730485799926282314706847051589385752828012176203617501615946n,
+        nonce: 47212327480886990097838995422569115107078721269830596297797590476763389210067n,
         seq: 0,
         ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: '35c11fc00b7f242d172ebade4edbb1d123134b444f6562ecfa80feb76eda126a',
+        backingNight: '8b418ebed40e0caf43e9100506292a543fcacdd159889e60e27f474a332aa47a',
         mtIndex: 2n
       },
       dtime: undefined,
@@ -189,11 +173,27 @@ exports[`Snippet outputs > with network > should output the correct result for '
       token: {
         initialValue: 0n,
         owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-        nonce: 39236833992364654568272956423128803082965139162007277965439978026566466488297n,
+        nonce: 1736823673612351932891288010709506403066338032989913182562378427660194788673n,
         seq: 0,
         ctime: 2025-08-05T12:00:00.000Z,
-        backingNight: '15b3234d60a4ed3adefcc87dd4673c738a40455848a52787079dabddc072cbde',
-        mtIndex: 3n
+        backingNight: '1b8c282ee968f442a730954c92c4123a7ce96025b892888d75a6cecc002f9fe0',
+        mtIndex: 4n
+      },
+      dtime: undefined,
+      maxCap: 250000000000000000000000n,
+      maxCapReachedAt: 2025-08-12T12:00:15.000Z,
+      generatedNow: 250000000000000000000000n,
+      rate: 413350000000000000n
+    },
+    {
+      token: {
+        initialValue: 0n,
+        owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
+        nonce: 32295094932920815470439519403214743831543923207910516381981446085347131265239n,
+        seq: 0,
+        ctime: 2025-08-05T12:00:00.000Z,
+        backingNight: '1b9958511e47700ad826dc41deb61575a5eccd1dd3f1a0d35483abbc8a69312b',
+        mtIndex: 1n
       },
       dtime: undefined,
       maxCap: 250000000000000000000000n,
@@ -204,8 +204,8 @@ exports[`Snippet outputs > with network > should output the correct result for '
   ],
   pendingCoins: [],
   progress: {
-    appliedIndex: 133n,
-    highestRelevantWalletIndex: 133n,
+    appliedIndex: 693n,
+    highestRelevantWalletIndex: 693n,
     highestIndex: 1n,
     highestRelevantIndex: 0n,
     isConnected: true,
@@ -293,79 +293,79 @@ exports[`Snippet outputs > with network > should output the correct result for '
   shielded: {
     balances: {
       '0000000000000000000000000000000000000000000000000000000000000000': 250000000000000n,
-      '0000000000000000000000000000000000000000000000000000000000000001': 50000000000000n,
-      '0000000000000000000000000000000000000000000000000000000000000002': 50000000000000n
+      '0000000000000000000000000000000000000000000000000000000000000002': 50000000000000n,
+      '0000000000000000000000000000000000000000000000000000000000000001': 50000000000000n
     },
     availableCoins: [
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: 'fa3a6316f5f1467106460093649f736a24dad01bd82dc652ce209269bcfa15cb',
+          nonce: 'f98e055f2bce7bfd5e038e73f8f31657e77c71d1ebb10095aa218d8e7a58c33a',
           value: 50000000000000n,
-          mt_index: 8n
+          mt_index: 51n
         },
-        commitment: '66b30e8fbd5b7ae69b288883e15359777f416f16be7de09f9248375d022c196e',
-        nullifier: '050d27d9b42dd59baa0515c0890de8b3766b152ffc2eeaab7596739515bce070'
+        commitment: '4897a4b1b6f692724203167d327d1f91436d13c625a6d85afc9520303585f5de',
+        nullifier: '33f24fb8c1fd07bbdac3cdfb00ce76c0accd051f6d7452be5f8bef24e36d1bde'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '1798ac8ed7e701e1f01a083ba4375ae2d9ac50c12f15c01358dc56ad38a95303',
+          nonce: '42a1ba43a911ddc909e2411ad64a31a5607ec47ddcf145ac5340c72a858b7810',
           value: 50000000000000n,
-          mt_index: 27n
+          mt_index: 90n
         },
-        commitment: 'ff09f7f2ac37c1503f165ce691cb09013f1ed6aaa52ec62a6bb59cc0a6a1f021',
-        nullifier: '07e561009ed6b90c2d731ae3f967463a3e491a9a8903e0d7b9e3b578d1dfc7d5'
-      },
-      {
-        coin: {
-          type: '0000000000000000000000000000000000000000000000000000000000000001',
-          nonce: '25bae4bf1f5348d9f18bd67de5a7ed1850a7bc9643d09911ed19c2fe9188b56f',
-          value: 50000000000000n,
-          mt_index: 3n
-        },
-        commitment: '3ca36e69242e4d3532feb43a60199360ac93584814d816d7c28c4d074bbed53e',
-        nullifier: '1de26a3d7837cb13901abddbe10098243420b657600ca41cb991514d7923ce3c'
+        commitment: 'a427c431e8613920b7d1c1c0fe0f1d2ad2929cfe75bee5b6161fece71977e9a1',
+        nullifier: '6d92816b9b6b53989f82a6e99327d3a81cb9530b7615d42b537d05d438d99839'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '06014a5577a0e6332600d5d2e8aa8c39a2ea87be69c8f397ac3bb2cacb9f1126',
+          nonce: 'dfef5615d0aa0fa24380d7e12d5c1700edd0c8df9616a3acf71c4046d9f1f3ab',
           value: 50000000000000n,
-          mt_index: 25n
+          mt_index: 62n
         },
-        commitment: 'f195e897edc667a373ad295a2fce6385fb64a34614ec7ad2a68a6d1b87e6f213',
-        nullifier: '255f1c8b32665c3ef69286798331063077b5f55dd6a600422a10d9a058a87332'
+        commitment: '59e0681afb84ecf035b46399138f9d9721f99c2f8421d6defd0e21d53cdf6f08',
+        nullifier: '7fc61f8df73ddaca8e4e50911c4f93d469e068ebcbf0f7ca37621e402c408f9b'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '5e5943683d95c237825538e20f287975fbf25020f21a7ef0fae8bef8517fbbff',
+          nonce: 'df38bd35d3625e91cc4da6df4027dd28ebd8c795f95eb57b2105e61313569078',
           value: 50000000000000n,
-          mt_index: 22n
+          mt_index: 124n
         },
-        commitment: 'e6be0c916d69830644c1699291c9a661d7692c48d029bda3590be1047a725cb5',
-        nullifier: '32bd9ecfb9df1c184c72b975c52803a2903aa486946533bcdc650c95f3cc829f'
+        commitment: 'e5f588c59ec70e885a6c82980812505720643fb2d4d29e753f906c073113a358',
+        nullifier: '951ad04c48d143e167a11f2b100f6499032b87306dc28d8650234b68b5e28138'
+      },
+      {
+        coin: {
+          type: '0000000000000000000000000000000000000000000000000000000000000000',
+          nonce: '767a8403bb78ccef5d1f546c4d45ba2531a6895ab265167610705e27bd539e79',
+          value: 50000000000000n,
+          mt_index: 82n
+        },
+        commitment: '8bbdc330b8a09809dfa2e7f429cf3c40dba7982ad5025470d977e844299de22b',
+        nullifier: 'b09b57ad05212120b5028977a4301ab160503f7c112205d6e5e77cf763c51c52'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000002',
-          nonce: 'cdec51cff753c64b32fc4f566c113497af9d9330e98200a48e3ed01f955be071',
+          nonce: '0a74a310d97b097dc223537d15288c23c371a6ef5f3d2fac304223fea83dc813',
           value: 50000000000000n,
-          mt_index: 21n
+          mt_index: 18n
         },
-        commitment: 'e5c4e4f73aa045543e7726112eac7844b23c9bbdcb3bf00c2688647d1cb82d61',
-        nullifier: '932474f34a4ea244cf4f05bb49b66c33bc6252ea6cddb124bcac10a09ba035a3'
+        commitment: '1d1c774234fd1acf34f2434d824bf55ff04e7e1005c332443d2040c488eeef46',
+        nullifier: 'cb7e118c6b1be4ac6c764e39441484c95bd85542c4c85bd750d1f82bb0035ff8'
       },
       {
         coin: {
-          type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: 'dc5d3f068d5e57fe4482ec9f18206db4701f761c80d2ab1cd627eecb4cefcbac',
+          type: '0000000000000000000000000000000000000000000000000000000000000001',
+          nonce: '3afcb90dc45748eafdda6df8ba47c2cbacd9a1fa76d04542f375427ae63603a6',
           value: 50000000000000n,
-          mt_index: 7n
+          mt_index: 74n
         },
-        commitment: '66485e616f48ac487a0b89e1f508f10a2fd8669775c719172b1b87c586f7b083',
-        nullifier: 'f10812363f45b4e69972d2f01fca22af4f15fa272e8bc6923d98a598f7046944'
+        commitment: '79609ca7a318a5f1b933989a0f44899fd3a5ea373e9f997fae5d898b8e106af9',
+        nullifier: 'e95b3d3c383064dfdde2afccf7654505b53df970614d26f6619d455ec84a793d'
       }
     ],
     pendingCoins: [],
@@ -373,77 +373,77 @@ exports[`Snippet outputs > with network > should output the correct result for '
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: 'fa3a6316f5f1467106460093649f736a24dad01bd82dc652ce209269bcfa15cb',
+          nonce: 'f98e055f2bce7bfd5e038e73f8f31657e77c71d1ebb10095aa218d8e7a58c33a',
           value: 50000000000000n,
-          mt_index: 8n
+          mt_index: 51n
         },
-        commitment: '66b30e8fbd5b7ae69b288883e15359777f416f16be7de09f9248375d022c196e',
-        nullifier: '050d27d9b42dd59baa0515c0890de8b3766b152ffc2eeaab7596739515bce070'
+        commitment: '4897a4b1b6f692724203167d327d1f91436d13c625a6d85afc9520303585f5de',
+        nullifier: '33f24fb8c1fd07bbdac3cdfb00ce76c0accd051f6d7452be5f8bef24e36d1bde'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '1798ac8ed7e701e1f01a083ba4375ae2d9ac50c12f15c01358dc56ad38a95303',
+          nonce: '42a1ba43a911ddc909e2411ad64a31a5607ec47ddcf145ac5340c72a858b7810',
           value: 50000000000000n,
-          mt_index: 27n
+          mt_index: 90n
         },
-        commitment: 'ff09f7f2ac37c1503f165ce691cb09013f1ed6aaa52ec62a6bb59cc0a6a1f021',
-        nullifier: '07e561009ed6b90c2d731ae3f967463a3e491a9a8903e0d7b9e3b578d1dfc7d5'
-      },
-      {
-        coin: {
-          type: '0000000000000000000000000000000000000000000000000000000000000001',
-          nonce: '25bae4bf1f5348d9f18bd67de5a7ed1850a7bc9643d09911ed19c2fe9188b56f',
-          value: 50000000000000n,
-          mt_index: 3n
-        },
-        commitment: '3ca36e69242e4d3532feb43a60199360ac93584814d816d7c28c4d074bbed53e',
-        nullifier: '1de26a3d7837cb13901abddbe10098243420b657600ca41cb991514d7923ce3c'
+        commitment: 'a427c431e8613920b7d1c1c0fe0f1d2ad2929cfe75bee5b6161fece71977e9a1',
+        nullifier: '6d92816b9b6b53989f82a6e99327d3a81cb9530b7615d42b537d05d438d99839'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '06014a5577a0e6332600d5d2e8aa8c39a2ea87be69c8f397ac3bb2cacb9f1126',
+          nonce: 'dfef5615d0aa0fa24380d7e12d5c1700edd0c8df9616a3acf71c4046d9f1f3ab',
           value: 50000000000000n,
-          mt_index: 25n
+          mt_index: 62n
         },
-        commitment: 'f195e897edc667a373ad295a2fce6385fb64a34614ec7ad2a68a6d1b87e6f213',
-        nullifier: '255f1c8b32665c3ef69286798331063077b5f55dd6a600422a10d9a058a87332'
+        commitment: '59e0681afb84ecf035b46399138f9d9721f99c2f8421d6defd0e21d53cdf6f08',
+        nullifier: '7fc61f8df73ddaca8e4e50911c4f93d469e068ebcbf0f7ca37621e402c408f9b'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '5e5943683d95c237825538e20f287975fbf25020f21a7ef0fae8bef8517fbbff',
+          nonce: 'df38bd35d3625e91cc4da6df4027dd28ebd8c795f95eb57b2105e61313569078',
           value: 50000000000000n,
-          mt_index: 22n
+          mt_index: 124n
         },
-        commitment: 'e6be0c916d69830644c1699291c9a661d7692c48d029bda3590be1047a725cb5',
-        nullifier: '32bd9ecfb9df1c184c72b975c52803a2903aa486946533bcdc650c95f3cc829f'
+        commitment: 'e5f588c59ec70e885a6c82980812505720643fb2d4d29e753f906c073113a358',
+        nullifier: '951ad04c48d143e167a11f2b100f6499032b87306dc28d8650234b68b5e28138'
+      },
+      {
+        coin: {
+          type: '0000000000000000000000000000000000000000000000000000000000000000',
+          nonce: '767a8403bb78ccef5d1f546c4d45ba2531a6895ab265167610705e27bd539e79',
+          value: 50000000000000n,
+          mt_index: 82n
+        },
+        commitment: '8bbdc330b8a09809dfa2e7f429cf3c40dba7982ad5025470d977e844299de22b',
+        nullifier: 'b09b57ad05212120b5028977a4301ab160503f7c112205d6e5e77cf763c51c52'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000002',
-          nonce: 'cdec51cff753c64b32fc4f566c113497af9d9330e98200a48e3ed01f955be071',
+          nonce: '0a74a310d97b097dc223537d15288c23c371a6ef5f3d2fac304223fea83dc813',
           value: 50000000000000n,
-          mt_index: 21n
+          mt_index: 18n
         },
-        commitment: 'e5c4e4f73aa045543e7726112eac7844b23c9bbdcb3bf00c2688647d1cb82d61',
-        nullifier: '932474f34a4ea244cf4f05bb49b66c33bc6252ea6cddb124bcac10a09ba035a3'
+        commitment: '1d1c774234fd1acf34f2434d824bf55ff04e7e1005c332443d2040c488eeef46',
+        nullifier: 'cb7e118c6b1be4ac6c764e39441484c95bd85542c4c85bd750d1f82bb0035ff8'
       },
       {
         coin: {
-          type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: 'dc5d3f068d5e57fe4482ec9f18206db4701f761c80d2ab1cd627eecb4cefcbac',
+          type: '0000000000000000000000000000000000000000000000000000000000000001',
+          nonce: '3afcb90dc45748eafdda6df8ba47c2cbacd9a1fa76d04542f375427ae63603a6',
           value: 50000000000000n,
-          mt_index: 7n
+          mt_index: 74n
         },
-        commitment: '66485e616f48ac487a0b89e1f508f10a2fd8669775c719172b1b87c586f7b083',
-        nullifier: 'f10812363f45b4e69972d2f01fca22af4f15fa272e8bc6923d98a598f7046944'
+        commitment: '79609ca7a318a5f1b933989a0f44899fd3a5ea373e9f997fae5d898b8e106af9',
+        nullifier: 'e95b3d3c383064dfdde2afccf7654505b53df970614d26f6619d455ec84a793d'
       }
     ],
     progress: {
-      appliedIndex: 29n,
-      highestRelevantWalletIndex: 29n,
+      appliedIndex: 141n,
+      highestRelevantWalletIndex: 141n,
       highestIndex: 0n,
       highestRelevantIndex: 0n,
       isConnected: true,
@@ -500,7 +500,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '712928a30857eaf9156d6586cfd4da630857890204141095a06abf35ddc1a45f',
+          intentHash: 'e548bb9a5cb815da8a2f0ba0ed9aa0a5809cd1e69add8f83b8c37a3b8bc7ed2f',
           outputNo: 0
         },
         meta: {
@@ -513,7 +513,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '60a18d41c9c5bf3eabe7af5c76bd1f51a2a2a3be7b39d252a624bbaa40f1ab64',
+          intentHash: '94a8ef8054a17af4e74f6ee5af90066f0c51bf6385074aaa8e38d188c323a5cc',
           outputNo: 0
         },
         meta: {
@@ -526,7 +526,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '25fe03f8906c9bd2a9db4f2690d2e9e4f17b4194cc41b79458076d8ae486afaf',
+          intentHash: '5bad509df7cbb4c04b2e12bf5f2426d17964559919351aa7a51c36cfef336189',
           outputNo: 0
         },
         meta: {
@@ -539,7 +539,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: 'f66718af2c6a3d4f217f605194408c13563121e936f0015f22a2a405598e60f6',
+          intentHash: 'd33a1adcc6fc3d1d8365fde00c9bd0dd85231acf792cf1ae79e18fc2ad08a3da',
           outputNo: 0
         },
         meta: {
@@ -552,7 +552,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '8333a6a659b0000423af1448f1621662ebb8335bfaa0947b295c301483ab882f',
+          intentHash: '98e20e3ebfa7b90cf9e6ea522c36097813b719e72d46140bdf5da08330678b58',
           outputNo: 0
         },
         meta: {
@@ -568,7 +568,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '712928a30857eaf9156d6586cfd4da630857890204141095a06abf35ddc1a45f',
+          intentHash: 'e548bb9a5cb815da8a2f0ba0ed9aa0a5809cd1e69add8f83b8c37a3b8bc7ed2f',
           outputNo: 0
         },
         meta: {
@@ -581,7 +581,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '60a18d41c9c5bf3eabe7af5c76bd1f51a2a2a3be7b39d252a624bbaa40f1ab64',
+          intentHash: '94a8ef8054a17af4e74f6ee5af90066f0c51bf6385074aaa8e38d188c323a5cc',
           outputNo: 0
         },
         meta: {
@@ -594,7 +594,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '25fe03f8906c9bd2a9db4f2690d2e9e4f17b4194cc41b79458076d8ae486afaf',
+          intentHash: '5bad509df7cbb4c04b2e12bf5f2426d17964559919351aa7a51c36cfef336189',
           outputNo: 0
         },
         meta: {
@@ -607,7 +607,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: 'f66718af2c6a3d4f217f605194408c13563121e936f0015f22a2a405598e60f6',
+          intentHash: 'd33a1adcc6fc3d1d8365fde00c9bd0dd85231acf792cf1ae79e18fc2ad08a3da',
           outputNo: 0
         },
         meta: {
@@ -620,7 +620,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '8333a6a659b0000423af1448f1621662ebb8335bfaa0947b295c301483ab882f',
+          intentHash: '98e20e3ebfa7b90cf9e6ea522c36097813b719e72d46140bdf5da08330678b58',
           outputNo: 0
         },
         meta: {
@@ -657,11 +657,11 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 24034453359289059849897357334564325073097009103426486395115878951231362120630n,
+          nonce: 9134500272042439704064682467141371716885575820857415185915972986504389711191n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '10ba51819808fc09897af46574aa37b3fee89f7dc0dde00cae2924d09d3c33b5',
-          mtIndex: 1n
+          backingNight: '5a3d3972fec6996314742627e71f5be90fab3369506b202999cc4e506e431f63',
+          mtIndex: 3n
         },
         dtime: undefined,
         maxCap: 250000000000000000000000n,
@@ -673,26 +673,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 31442200660458619681158617659182332215873696935192568222776955722661365985367n,
+          nonce: 47824720364872653220040637345072883697642616857513511027207247650874295852576n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: 'adde850d59eb29dfe814ef592dcbdb5589841a219d37d9adbfccef7049323761',
-          mtIndex: 4n
-        },
-        dtime: undefined,
-        maxCap: 250000000000000000000000n,
-        maxCapReachedAt: 2025-08-12T12:00:15.000Z,
-        generatedNow: 0n,
-        rate: 413350000000000000n
-      },
-      {
-        token: {
-          initialValue: 0n,
-          owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 32085853901361226275975148233968772158240692306844594632853942642512958619094n,
-          seq: 0,
-          ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: 'adf6979ee2caf3662dabe4588eb2311de04e97293c6f96e366bd4a67034d87e7',
+          backingNight: 'efb8f5849ef7a8ac9c855ba1941a8d0ff953525c1ae8f7afeb1ffba7e99ee5a2',
           mtIndex: 0n
         },
         dtime: undefined,
@@ -705,10 +689,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 50586679687627173730485799926282314706847051589385752828012176203617501615946n,
+          nonce: 47212327480886990097838995422569115107078721269830596297797590476763389210067n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '35c11fc00b7f242d172ebade4edbb1d123134b444f6562ecfa80feb76eda126a',
+          backingNight: '8b418ebed40e0caf43e9100506292a543fcacdd159889e60e27f474a332aa47a',
           mtIndex: 2n
         },
         dtime: undefined,
@@ -721,11 +705,27 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 39236833992364654568272956423128803082965139162007277965439978026566466488297n,
+          nonce: 1736823673612351932891288010709506403066338032989913182562378427660194788673n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '15b3234d60a4ed3adefcc87dd4673c738a40455848a52787079dabddc072cbde',
-          mtIndex: 3n
+          backingNight: '1b8c282ee968f442a730954c92c4123a7ce96025b892888d75a6cecc002f9fe0',
+          mtIndex: 4n
+        },
+        dtime: undefined,
+        maxCap: 250000000000000000000000n,
+        maxCapReachedAt: 2025-08-12T12:00:15.000Z,
+        generatedNow: 0n,
+        rate: 413350000000000000n
+      },
+      {
+        token: {
+          initialValue: 0n,
+          owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
+          nonce: 32295094932920815470439519403214743831543923207910516381981446085347131265239n,
+          seq: 0,
+          ctime: 2025-08-05T12:00:00.000Z,
+          backingNight: '1b9958511e47700ad826dc41deb61575a5eccd1dd3f1a0d35483abbc8a69312b',
+          mtIndex: 1n
         },
         dtime: undefined,
         maxCap: 250000000000000000000000n,
@@ -739,11 +739,11 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 24034453359289059849897357334564325073097009103426486395115878951231362120630n,
+          nonce: 9134500272042439704064682467141371716885575820857415185915972986504389711191n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '10ba51819808fc09897af46574aa37b3fee89f7dc0dde00cae2924d09d3c33b5',
-          mtIndex: 1n
+          backingNight: '5a3d3972fec6996314742627e71f5be90fab3369506b202999cc4e506e431f63',
+          mtIndex: 3n
         },
         dtime: undefined,
         maxCap: 250000000000000000000000n,
@@ -755,26 +755,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 31442200660458619681158617659182332215873696935192568222776955722661365985367n,
+          nonce: 47824720364872653220040637345072883697642616857513511027207247650874295852576n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: 'adde850d59eb29dfe814ef592dcbdb5589841a219d37d9adbfccef7049323761',
-          mtIndex: 4n
-        },
-        dtime: undefined,
-        maxCap: 250000000000000000000000n,
-        maxCapReachedAt: 2025-08-12T12:00:15.000Z,
-        generatedNow: 0n,
-        rate: 413350000000000000n
-      },
-      {
-        token: {
-          initialValue: 0n,
-          owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 32085853901361226275975148233968772158240692306844594632853942642512958619094n,
-          seq: 0,
-          ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: 'adf6979ee2caf3662dabe4588eb2311de04e97293c6f96e366bd4a67034d87e7',
+          backingNight: 'efb8f5849ef7a8ac9c855ba1941a8d0ff953525c1ae8f7afeb1ffba7e99ee5a2',
           mtIndex: 0n
         },
         dtime: undefined,
@@ -787,10 +771,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 50586679687627173730485799926282314706847051589385752828012176203617501615946n,
+          nonce: 47212327480886990097838995422569115107078721269830596297797590476763389210067n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '35c11fc00b7f242d172ebade4edbb1d123134b444f6562ecfa80feb76eda126a',
+          backingNight: '8b418ebed40e0caf43e9100506292a543fcacdd159889e60e27f474a332aa47a',
           mtIndex: 2n
         },
         dtime: undefined,
@@ -803,11 +787,27 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 39236833992364654568272956423128803082965139162007277965439978026566466488297n,
+          nonce: 1736823673612351932891288010709506403066338032989913182562378427660194788673n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '15b3234d60a4ed3adefcc87dd4673c738a40455848a52787079dabddc072cbde',
-          mtIndex: 3n
+          backingNight: '1b8c282ee968f442a730954c92c4123a7ce96025b892888d75a6cecc002f9fe0',
+          mtIndex: 4n
+        },
+        dtime: undefined,
+        maxCap: 250000000000000000000000n,
+        maxCapReachedAt: 2025-08-12T12:00:15.000Z,
+        generatedNow: 0n,
+        rate: 413350000000000000n
+      },
+      {
+        token: {
+          initialValue: 0n,
+          owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
+          nonce: 32295094932920815470439519403214743831543923207910516381981446085347131265239n,
+          seq: 0,
+          ctime: 2025-08-05T12:00:00.000Z,
+          backingNight: '1b9958511e47700ad826dc41deb61575a5eccd1dd3f1a0d35483abbc8a69312b',
+          mtIndex: 1n
         },
         dtime: undefined,
         maxCap: 250000000000000000000000n,
@@ -818,8 +818,8 @@ exports[`Snippet outputs > with network > should output the correct result for '
     ],
     pendingCoins: [],
     progress: {
-      appliedIndex: 50n,
-      highestRelevantWalletIndex: 50n,
+      appliedIndex: 242n,
+      highestRelevantWalletIndex: 242n,
       highestIndex: 0n,
       highestRelevantIndex: 0n,
       isConnected: true,
@@ -890,79 +890,79 @@ exports[`Snippet outputs > with network > should output the correct result for '
   shielded: {
     balances: {
       '0000000000000000000000000000000000000000000000000000000000000000': 250000000000000n,
-      '0000000000000000000000000000000000000000000000000000000000000001': 50000000000000n,
-      '0000000000000000000000000000000000000000000000000000000000000002': 50000000000000n
+      '0000000000000000000000000000000000000000000000000000000000000002': 50000000000000n,
+      '0000000000000000000000000000000000000000000000000000000000000001': 50000000000000n
     },
     availableCoins: [
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: 'fa3a6316f5f1467106460093649f736a24dad01bd82dc652ce209269bcfa15cb',
+          nonce: 'f98e055f2bce7bfd5e038e73f8f31657e77c71d1ebb10095aa218d8e7a58c33a',
           value: 50000000000000n,
-          mt_index: 8n
+          mt_index: 51n
         },
-        commitment: '66b30e8fbd5b7ae69b288883e15359777f416f16be7de09f9248375d022c196e',
-        nullifier: '050d27d9b42dd59baa0515c0890de8b3766b152ffc2eeaab7596739515bce070'
+        commitment: '4897a4b1b6f692724203167d327d1f91436d13c625a6d85afc9520303585f5de',
+        nullifier: '33f24fb8c1fd07bbdac3cdfb00ce76c0accd051f6d7452be5f8bef24e36d1bde'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '1798ac8ed7e701e1f01a083ba4375ae2d9ac50c12f15c01358dc56ad38a95303',
+          nonce: '42a1ba43a911ddc909e2411ad64a31a5607ec47ddcf145ac5340c72a858b7810',
           value: 50000000000000n,
-          mt_index: 27n
+          mt_index: 90n
         },
-        commitment: 'ff09f7f2ac37c1503f165ce691cb09013f1ed6aaa52ec62a6bb59cc0a6a1f021',
-        nullifier: '07e561009ed6b90c2d731ae3f967463a3e491a9a8903e0d7b9e3b578d1dfc7d5'
-      },
-      {
-        coin: {
-          type: '0000000000000000000000000000000000000000000000000000000000000001',
-          nonce: '25bae4bf1f5348d9f18bd67de5a7ed1850a7bc9643d09911ed19c2fe9188b56f',
-          value: 50000000000000n,
-          mt_index: 3n
-        },
-        commitment: '3ca36e69242e4d3532feb43a60199360ac93584814d816d7c28c4d074bbed53e',
-        nullifier: '1de26a3d7837cb13901abddbe10098243420b657600ca41cb991514d7923ce3c'
+        commitment: 'a427c431e8613920b7d1c1c0fe0f1d2ad2929cfe75bee5b6161fece71977e9a1',
+        nullifier: '6d92816b9b6b53989f82a6e99327d3a81cb9530b7615d42b537d05d438d99839'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '06014a5577a0e6332600d5d2e8aa8c39a2ea87be69c8f397ac3bb2cacb9f1126',
+          nonce: 'dfef5615d0aa0fa24380d7e12d5c1700edd0c8df9616a3acf71c4046d9f1f3ab',
           value: 50000000000000n,
-          mt_index: 25n
+          mt_index: 62n
         },
-        commitment: 'f195e897edc667a373ad295a2fce6385fb64a34614ec7ad2a68a6d1b87e6f213',
-        nullifier: '255f1c8b32665c3ef69286798331063077b5f55dd6a600422a10d9a058a87332'
+        commitment: '59e0681afb84ecf035b46399138f9d9721f99c2f8421d6defd0e21d53cdf6f08',
+        nullifier: '7fc61f8df73ddaca8e4e50911c4f93d469e068ebcbf0f7ca37621e402c408f9b'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '5e5943683d95c237825538e20f287975fbf25020f21a7ef0fae8bef8517fbbff',
+          nonce: 'df38bd35d3625e91cc4da6df4027dd28ebd8c795f95eb57b2105e61313569078',
           value: 50000000000000n,
-          mt_index: 22n
+          mt_index: 124n
         },
-        commitment: 'e6be0c916d69830644c1699291c9a661d7692c48d029bda3590be1047a725cb5',
-        nullifier: '32bd9ecfb9df1c184c72b975c52803a2903aa486946533bcdc650c95f3cc829f'
+        commitment: 'e5f588c59ec70e885a6c82980812505720643fb2d4d29e753f906c073113a358',
+        nullifier: '951ad04c48d143e167a11f2b100f6499032b87306dc28d8650234b68b5e28138'
+      },
+      {
+        coin: {
+          type: '0000000000000000000000000000000000000000000000000000000000000000',
+          nonce: '767a8403bb78ccef5d1f546c4d45ba2531a6895ab265167610705e27bd539e79',
+          value: 50000000000000n,
+          mt_index: 82n
+        },
+        commitment: '8bbdc330b8a09809dfa2e7f429cf3c40dba7982ad5025470d977e844299de22b',
+        nullifier: 'b09b57ad05212120b5028977a4301ab160503f7c112205d6e5e77cf763c51c52'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000002',
-          nonce: 'cdec51cff753c64b32fc4f566c113497af9d9330e98200a48e3ed01f955be071',
+          nonce: '0a74a310d97b097dc223537d15288c23c371a6ef5f3d2fac304223fea83dc813',
           value: 50000000000000n,
-          mt_index: 21n
+          mt_index: 18n
         },
-        commitment: 'e5c4e4f73aa045543e7726112eac7844b23c9bbdcb3bf00c2688647d1cb82d61',
-        nullifier: '932474f34a4ea244cf4f05bb49b66c33bc6252ea6cddb124bcac10a09ba035a3'
+        commitment: '1d1c774234fd1acf34f2434d824bf55ff04e7e1005c332443d2040c488eeef46',
+        nullifier: 'cb7e118c6b1be4ac6c764e39441484c95bd85542c4c85bd750d1f82bb0035ff8'
       },
       {
         coin: {
-          type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: 'dc5d3f068d5e57fe4482ec9f18206db4701f761c80d2ab1cd627eecb4cefcbac',
+          type: '0000000000000000000000000000000000000000000000000000000000000001',
+          nonce: '3afcb90dc45748eafdda6df8ba47c2cbacd9a1fa76d04542f375427ae63603a6',
           value: 50000000000000n,
-          mt_index: 7n
+          mt_index: 74n
         },
-        commitment: '66485e616f48ac487a0b89e1f508f10a2fd8669775c719172b1b87c586f7b083',
-        nullifier: 'f10812363f45b4e69972d2f01fca22af4f15fa272e8bc6923d98a598f7046944'
+        commitment: '79609ca7a318a5f1b933989a0f44899fd3a5ea373e9f997fae5d898b8e106af9',
+        nullifier: 'e95b3d3c383064dfdde2afccf7654505b53df970614d26f6619d455ec84a793d'
       }
     ],
     pendingCoins: [],
@@ -970,77 +970,77 @@ exports[`Snippet outputs > with network > should output the correct result for '
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: 'fa3a6316f5f1467106460093649f736a24dad01bd82dc652ce209269bcfa15cb',
+          nonce: 'f98e055f2bce7bfd5e038e73f8f31657e77c71d1ebb10095aa218d8e7a58c33a',
           value: 50000000000000n,
-          mt_index: 8n
+          mt_index: 51n
         },
-        commitment: '66b30e8fbd5b7ae69b288883e15359777f416f16be7de09f9248375d022c196e',
-        nullifier: '050d27d9b42dd59baa0515c0890de8b3766b152ffc2eeaab7596739515bce070'
+        commitment: '4897a4b1b6f692724203167d327d1f91436d13c625a6d85afc9520303585f5de',
+        nullifier: '33f24fb8c1fd07bbdac3cdfb00ce76c0accd051f6d7452be5f8bef24e36d1bde'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '1798ac8ed7e701e1f01a083ba4375ae2d9ac50c12f15c01358dc56ad38a95303',
+          nonce: '42a1ba43a911ddc909e2411ad64a31a5607ec47ddcf145ac5340c72a858b7810',
           value: 50000000000000n,
-          mt_index: 27n
+          mt_index: 90n
         },
-        commitment: 'ff09f7f2ac37c1503f165ce691cb09013f1ed6aaa52ec62a6bb59cc0a6a1f021',
-        nullifier: '07e561009ed6b90c2d731ae3f967463a3e491a9a8903e0d7b9e3b578d1dfc7d5'
-      },
-      {
-        coin: {
-          type: '0000000000000000000000000000000000000000000000000000000000000001',
-          nonce: '25bae4bf1f5348d9f18bd67de5a7ed1850a7bc9643d09911ed19c2fe9188b56f',
-          value: 50000000000000n,
-          mt_index: 3n
-        },
-        commitment: '3ca36e69242e4d3532feb43a60199360ac93584814d816d7c28c4d074bbed53e',
-        nullifier: '1de26a3d7837cb13901abddbe10098243420b657600ca41cb991514d7923ce3c'
+        commitment: 'a427c431e8613920b7d1c1c0fe0f1d2ad2929cfe75bee5b6161fece71977e9a1',
+        nullifier: '6d92816b9b6b53989f82a6e99327d3a81cb9530b7615d42b537d05d438d99839'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '06014a5577a0e6332600d5d2e8aa8c39a2ea87be69c8f397ac3bb2cacb9f1126',
+          nonce: 'dfef5615d0aa0fa24380d7e12d5c1700edd0c8df9616a3acf71c4046d9f1f3ab',
           value: 50000000000000n,
-          mt_index: 25n
+          mt_index: 62n
         },
-        commitment: 'f195e897edc667a373ad295a2fce6385fb64a34614ec7ad2a68a6d1b87e6f213',
-        nullifier: '255f1c8b32665c3ef69286798331063077b5f55dd6a600422a10d9a058a87332'
+        commitment: '59e0681afb84ecf035b46399138f9d9721f99c2f8421d6defd0e21d53cdf6f08',
+        nullifier: '7fc61f8df73ddaca8e4e50911c4f93d469e068ebcbf0f7ca37621e402c408f9b'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: '5e5943683d95c237825538e20f287975fbf25020f21a7ef0fae8bef8517fbbff',
+          nonce: 'df38bd35d3625e91cc4da6df4027dd28ebd8c795f95eb57b2105e61313569078',
           value: 50000000000000n,
-          mt_index: 22n
+          mt_index: 124n
         },
-        commitment: 'e6be0c916d69830644c1699291c9a661d7692c48d029bda3590be1047a725cb5',
-        nullifier: '32bd9ecfb9df1c184c72b975c52803a2903aa486946533bcdc650c95f3cc829f'
+        commitment: 'e5f588c59ec70e885a6c82980812505720643fb2d4d29e753f906c073113a358',
+        nullifier: '951ad04c48d143e167a11f2b100f6499032b87306dc28d8650234b68b5e28138'
+      },
+      {
+        coin: {
+          type: '0000000000000000000000000000000000000000000000000000000000000000',
+          nonce: '767a8403bb78ccef5d1f546c4d45ba2531a6895ab265167610705e27bd539e79',
+          value: 50000000000000n,
+          mt_index: 82n
+        },
+        commitment: '8bbdc330b8a09809dfa2e7f429cf3c40dba7982ad5025470d977e844299de22b',
+        nullifier: 'b09b57ad05212120b5028977a4301ab160503f7c112205d6e5e77cf763c51c52'
       },
       {
         coin: {
           type: '0000000000000000000000000000000000000000000000000000000000000002',
-          nonce: 'cdec51cff753c64b32fc4f566c113497af9d9330e98200a48e3ed01f955be071',
+          nonce: '0a74a310d97b097dc223537d15288c23c371a6ef5f3d2fac304223fea83dc813',
           value: 50000000000000n,
-          mt_index: 21n
+          mt_index: 18n
         },
-        commitment: 'e5c4e4f73aa045543e7726112eac7844b23c9bbdcb3bf00c2688647d1cb82d61',
-        nullifier: '932474f34a4ea244cf4f05bb49b66c33bc6252ea6cddb124bcac10a09ba035a3'
+        commitment: '1d1c774234fd1acf34f2434d824bf55ff04e7e1005c332443d2040c488eeef46',
+        nullifier: 'cb7e118c6b1be4ac6c764e39441484c95bd85542c4c85bd750d1f82bb0035ff8'
       },
       {
         coin: {
-          type: '0000000000000000000000000000000000000000000000000000000000000000',
-          nonce: 'dc5d3f068d5e57fe4482ec9f18206db4701f761c80d2ab1cd627eecb4cefcbac',
+          type: '0000000000000000000000000000000000000000000000000000000000000001',
+          nonce: '3afcb90dc45748eafdda6df8ba47c2cbacd9a1fa76d04542f375427ae63603a6',
           value: 50000000000000n,
-          mt_index: 7n
+          mt_index: 74n
         },
-        commitment: '66485e616f48ac487a0b89e1f508f10a2fd8669775c719172b1b87c586f7b083',
-        nullifier: 'f10812363f45b4e69972d2f01fca22af4f15fa272e8bc6923d98a598f7046944'
+        commitment: '79609ca7a318a5f1b933989a0f44899fd3a5ea373e9f997fae5d898b8e106af9',
+        nullifier: 'e95b3d3c383064dfdde2afccf7654505b53df970614d26f6619d455ec84a793d'
       }
     ],
     progress: {
-      appliedIndex: 29n,
-      highestRelevantWalletIndex: 29n,
+      appliedIndex: 141n,
+      highestRelevantWalletIndex: 141n,
       highestIndex: 0n,
       highestRelevantIndex: 0n,
       isConnected: true,
@@ -1097,7 +1097,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '712928a30857eaf9156d6586cfd4da630857890204141095a06abf35ddc1a45f',
+          intentHash: 'e548bb9a5cb815da8a2f0ba0ed9aa0a5809cd1e69add8f83b8c37a3b8bc7ed2f',
           outputNo: 0
         },
         meta: {
@@ -1110,7 +1110,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '60a18d41c9c5bf3eabe7af5c76bd1f51a2a2a3be7b39d252a624bbaa40f1ab64',
+          intentHash: '94a8ef8054a17af4e74f6ee5af90066f0c51bf6385074aaa8e38d188c323a5cc',
           outputNo: 0
         },
         meta: {
@@ -1123,7 +1123,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '25fe03f8906c9bd2a9db4f2690d2e9e4f17b4194cc41b79458076d8ae486afaf',
+          intentHash: '5bad509df7cbb4c04b2e12bf5f2426d17964559919351aa7a51c36cfef336189',
           outputNo: 0
         },
         meta: {
@@ -1136,7 +1136,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: 'f66718af2c6a3d4f217f605194408c13563121e936f0015f22a2a405598e60f6',
+          intentHash: 'd33a1adcc6fc3d1d8365fde00c9bd0dd85231acf792cf1ae79e18fc2ad08a3da',
           outputNo: 0
         },
         meta: {
@@ -1149,7 +1149,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '8333a6a659b0000423af1448f1621662ebb8335bfaa0947b295c301483ab882f',
+          intentHash: '98e20e3ebfa7b90cf9e6ea522c36097813b719e72d46140bdf5da08330678b58',
           outputNo: 0
         },
         meta: {
@@ -1165,7 +1165,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '712928a30857eaf9156d6586cfd4da630857890204141095a06abf35ddc1a45f',
+          intentHash: 'e548bb9a5cb815da8a2f0ba0ed9aa0a5809cd1e69add8f83b8c37a3b8bc7ed2f',
           outputNo: 0
         },
         meta: {
@@ -1178,7 +1178,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '60a18d41c9c5bf3eabe7af5c76bd1f51a2a2a3be7b39d252a624bbaa40f1ab64',
+          intentHash: '94a8ef8054a17af4e74f6ee5af90066f0c51bf6385074aaa8e38d188c323a5cc',
           outputNo: 0
         },
         meta: {
@@ -1191,7 +1191,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '25fe03f8906c9bd2a9db4f2690d2e9e4f17b4194cc41b79458076d8ae486afaf',
+          intentHash: '5bad509df7cbb4c04b2e12bf5f2426d17964559919351aa7a51c36cfef336189',
           outputNo: 0
         },
         meta: {
@@ -1204,7 +1204,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: 'f66718af2c6a3d4f217f605194408c13563121e936f0015f22a2a405598e60f6',
+          intentHash: 'd33a1adcc6fc3d1d8365fde00c9bd0dd85231acf792cf1ae79e18fc2ad08a3da',
           outputNo: 0
         },
         meta: {
@@ -1217,7 +1217,7 @@ exports[`Snippet outputs > with network > should output the correct result for '
           value: 50000000000000n,
           owner: 'mn_addr_undeployed1h3ssm5ru2t6eqy4g3she78zlxn96e36ms6pq996aduvmateh9p9sk96u7s',
           type: '0000000000000000000000000000000000000000000000000000000000000000',
-          intentHash: '8333a6a659b0000423af1448f1621662ebb8335bfaa0947b295c301483ab882f',
+          intentHash: '98e20e3ebfa7b90cf9e6ea522c36097813b719e72d46140bdf5da08330678b58',
           outputNo: 0
         },
         meta: {
@@ -1254,11 +1254,11 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 24034453359289059849897357334564325073097009103426486395115878951231362120630n,
+          nonce: 9134500272042439704064682467141371716885575820857415185915972986504389711191n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '10ba51819808fc09897af46574aa37b3fee89f7dc0dde00cae2924d09d3c33b5',
-          mtIndex: 1n
+          backingNight: '5a3d3972fec6996314742627e71f5be90fab3369506b202999cc4e506e431f63',
+          mtIndex: 3n
         },
         dtime: undefined,
         maxCap: 250000000000000000000000n,
@@ -1270,26 +1270,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 31442200660458619681158617659182332215873696935192568222776955722661365985367n,
+          nonce: 47824720364872653220040637345072883697642616857513511027207247650874295852576n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: 'adde850d59eb29dfe814ef592dcbdb5589841a219d37d9adbfccef7049323761',
-          mtIndex: 4n
-        },
-        dtime: undefined,
-        maxCap: 250000000000000000000000n,
-        maxCapReachedAt: 2025-08-12T12:00:15.000Z,
-        generatedNow: 0n,
-        rate: 413350000000000000n
-      },
-      {
-        token: {
-          initialValue: 0n,
-          owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 32085853901361226275975148233968772158240692306844594632853942642512958619094n,
-          seq: 0,
-          ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: 'adf6979ee2caf3662dabe4588eb2311de04e97293c6f96e366bd4a67034d87e7',
+          backingNight: 'efb8f5849ef7a8ac9c855ba1941a8d0ff953525c1ae8f7afeb1ffba7e99ee5a2',
           mtIndex: 0n
         },
         dtime: undefined,
@@ -1302,10 +1286,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 50586679687627173730485799926282314706847051589385752828012176203617501615946n,
+          nonce: 47212327480886990097838995422569115107078721269830596297797590476763389210067n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '35c11fc00b7f242d172ebade4edbb1d123134b444f6562ecfa80feb76eda126a',
+          backingNight: '8b418ebed40e0caf43e9100506292a543fcacdd159889e60e27f474a332aa47a',
           mtIndex: 2n
         },
         dtime: undefined,
@@ -1318,11 +1302,27 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 39236833992364654568272956423128803082965139162007277965439978026566466488297n,
+          nonce: 1736823673612351932891288010709506403066338032989913182562378427660194788673n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '15b3234d60a4ed3adefcc87dd4673c738a40455848a52787079dabddc072cbde',
-          mtIndex: 3n
+          backingNight: '1b8c282ee968f442a730954c92c4123a7ce96025b892888d75a6cecc002f9fe0',
+          mtIndex: 4n
+        },
+        dtime: undefined,
+        maxCap: 250000000000000000000000n,
+        maxCapReachedAt: 2025-08-12T12:00:15.000Z,
+        generatedNow: 0n,
+        rate: 413350000000000000n
+      },
+      {
+        token: {
+          initialValue: 0n,
+          owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
+          nonce: 32295094932920815470439519403214743831543923207910516381981446085347131265239n,
+          seq: 0,
+          ctime: 2025-08-05T12:00:00.000Z,
+          backingNight: '1b9958511e47700ad826dc41deb61575a5eccd1dd3f1a0d35483abbc8a69312b',
+          mtIndex: 1n
         },
         dtime: undefined,
         maxCap: 250000000000000000000000n,
@@ -1336,11 +1336,11 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 24034453359289059849897357334564325073097009103426486395115878951231362120630n,
+          nonce: 9134500272042439704064682467141371716885575820857415185915972986504389711191n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '10ba51819808fc09897af46574aa37b3fee89f7dc0dde00cae2924d09d3c33b5',
-          mtIndex: 1n
+          backingNight: '5a3d3972fec6996314742627e71f5be90fab3369506b202999cc4e506e431f63',
+          mtIndex: 3n
         },
         dtime: undefined,
         maxCap: 250000000000000000000000n,
@@ -1352,26 +1352,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 31442200660458619681158617659182332215873696935192568222776955722661365985367n,
+          nonce: 47824720364872653220040637345072883697642616857513511027207247650874295852576n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: 'adde850d59eb29dfe814ef592dcbdb5589841a219d37d9adbfccef7049323761',
-          mtIndex: 4n
-        },
-        dtime: undefined,
-        maxCap: 250000000000000000000000n,
-        maxCapReachedAt: 2025-08-12T12:00:15.000Z,
-        generatedNow: 0n,
-        rate: 413350000000000000n
-      },
-      {
-        token: {
-          initialValue: 0n,
-          owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 32085853901361226275975148233968772158240692306844594632853942642512958619094n,
-          seq: 0,
-          ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: 'adf6979ee2caf3662dabe4588eb2311de04e97293c6f96e366bd4a67034d87e7',
+          backingNight: 'efb8f5849ef7a8ac9c855ba1941a8d0ff953525c1ae8f7afeb1ffba7e99ee5a2',
           mtIndex: 0n
         },
         dtime: undefined,
@@ -1384,10 +1368,10 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 50586679687627173730485799926282314706847051589385752828012176203617501615946n,
+          nonce: 47212327480886990097838995422569115107078721269830596297797590476763389210067n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '35c11fc00b7f242d172ebade4edbb1d123134b444f6562ecfa80feb76eda126a',
+          backingNight: '8b418ebed40e0caf43e9100506292a543fcacdd159889e60e27f474a332aa47a',
           mtIndex: 2n
         },
         dtime: undefined,
@@ -1400,11 +1384,27 @@ exports[`Snippet outputs > with network > should output the correct result for '
         token: {
           initialValue: 0n,
           owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
-          nonce: 39236833992364654568272956423128803082965139162007277965439978026566466488297n,
+          nonce: 1736823673612351932891288010709506403066338032989913182562378427660194788673n,
           seq: 0,
           ctime: 2025-08-05T12:00:00.000Z,
-          backingNight: '15b3234d60a4ed3adefcc87dd4673c738a40455848a52787079dabddc072cbde',
-          mtIndex: 3n
+          backingNight: '1b8c282ee968f442a730954c92c4123a7ce96025b892888d75a6cecc002f9fe0',
+          mtIndex: 4n
+        },
+        dtime: undefined,
+        maxCap: 250000000000000000000000n,
+        maxCapReachedAt: 2025-08-12T12:00:15.000Z,
+        generatedNow: 0n,
+        rate: 413350000000000000n
+      },
+      {
+        token: {
+          initialValue: 0n,
+          owner: 11886380015789543296729785856017363359697744265386149017101029008360306658047n,
+          nonce: 32295094932920815470439519403214743831543923207910516381981446085347131265239n,
+          seq: 0,
+          ctime: 2025-08-05T12:00:00.000Z,
+          backingNight: '1b9958511e47700ad826dc41deb61575a5eccd1dd3f1a0d35483abbc8a69312b',
+          mtIndex: 1n
         },
         dtime: undefined,
         maxCap: 250000000000000000000000n,
@@ -1415,8 +1415,8 @@ exports[`Snippet outputs > with network > should output the correct result for '
     ],
     pendingCoins: [],
     progress: {
-      appliedIndex: 50n,
-      highestRelevantWalletIndex: 50n,
+      appliedIndex: 242n,
+      highestRelevantWalletIndex: 242n,
       highestIndex: 0n,
       highestRelevantIndex: 0n,
       isConnected: true,

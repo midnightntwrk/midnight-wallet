@@ -22,6 +22,7 @@
 
 import { DustSecretKey as V8SecretKey } from '@midnightntwrk/ledger-v8';
 import { DustSecretKey as V9SecretKey } from '@midnightntwrk/ledger-v9';
+import { DustSecretKey as V10SecretKey } from '@midnightntwrk/ledger-v10';
 import { NetworkId, ProtocolVersion } from '@midnightntwrk/wallet-sdk-abstractions';
 import { Effect, Option, type Scope, Stream, pipe } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
@@ -43,10 +44,11 @@ const networkId = NetworkId.NetworkId.Undeployed;
 /** The version the timeline is reported at: any, since the one variant answers for all of them. */
 const chainVersion = ProtocolVersion.ProtocolVersion(9n);
 
-/** One ledger version's dust key per side of the boundary, as a facade derives them from the dust seed. */
+/** One ledger version's dust key per epoch, as a facade derives them from the dust seed. */
 const keysByEpoch = (): DustKeysByEpoch => ({
   v8: V8SecretKey.fromSeed(dustSeed()),
   v9: V9SecretKey.fromSeed(dustSeed()),
+  v10: V10SecretKey.fromSeed(dustSeed()),
 });
 
 /** The single-variant wallet over a timeline that is already there, never started. */

@@ -16,6 +16,7 @@ import {
   SNAPSHOT_WRITERS,
   V1_SNAPSHOT_WRITER,
   V2_SNAPSHOT_WRITER,
+  V3_SNAPSHOT_WRITER,
   isSnapshotWriter,
   versionField,
   writtenByField,
@@ -58,28 +59,31 @@ describe('the version field of a snapshot', () => {
 describe('the writtenBy field of a snapshot', () => {
   const Snapshot = Schema.Struct({ writtenBy: writtenByField() });
 
-  it('names the two variants by their ordinals', () => {
-    expect(SNAPSHOT_WRITERS).toEqual(['v1', 'v2']);
+  it('names the three variants by their ordinals', () => {
+    expect(SNAPSHOT_WRITERS).toEqual(['v1', 'v2', 'v3']);
     expect(V1_SNAPSHOT_WRITER).toBe('v1');
     expect(V2_SNAPSHOT_WRITER).toBe('v2');
+    expect(V3_SNAPSHOT_WRITER).toBe('v3');
   });
 
-  it('accepts either writer and a snapshot that names none', () => {
+  it('accepts any writer and a snapshot that names none', () => {
     expect(decode(Snapshot, { writtenBy: 'v1' })).toEqual(Either.right({ writtenBy: 'v1' }));
     expect(decode(Snapshot, { writtenBy: 'v2' })).toEqual(Either.right({ writtenBy: 'v2' }));
+    expect(decode(Snapshot, { writtenBy: 'v3' })).toEqual(Either.right({ writtenBy: 'v3' }));
     expect(decode(Snapshot, {})).toEqual(Either.right({}));
   });
 
   // The writer is a routing hint, not part of the shape: a later variant naming itself must not turn a format this
   // build reads into one it refuses, or adding a variant would be a de-facto format bump for every older reader.
   it('carries a writer it does not know through, for routing to decide', () => {
-    expect(decode(Snapshot, { writtenBy: 'v3' })).toEqual(Either.right({ writtenBy: 'v3' }));
+    expect(decode(Snapshot, { writtenBy: 'v4' })).toEqual(Either.right({ writtenBy: 'v4' }));
   });
 
   it('tells the writers this build knows apart from any other value', () => {
     expect(isSnapshotWriter('v1')).toBe(true);
     expect(isSnapshotWriter('v2')).toBe(true);
-    expect(isSnapshotWriter('v3')).toBe(false);
+    expect(isSnapshotWriter('v3')).toBe(true);
+    expect(isSnapshotWriter('v4')).toBe(false);
     expect(isSnapshotWriter('')).toBe(false);
     expect(isSnapshotWriter(1)).toBe(false);
     expect(isSnapshotWriter(undefined)).toBe(false);

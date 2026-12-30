@@ -188,6 +188,29 @@ describe('the specification test vectors', () => {
   });
 });
 
+// Hermes, the engine React Native runs on, ignores a typed array's species: `subarray` on a Buffer gives back a plain
+// Uint8Array there, whose `toString('hex')` silently lists decimal numbers.
+const withPlainSubarray = (payload: Buffer): Buffer =>
+  Object.defineProperty(Buffer.from(payload), 'subarray', {
+    value: (start?: number, end?: number) => new Uint8Array(payload).subarray(start, end),
+  });
+
+describe('a runtime where subarray on a Buffer gives back a plain Uint8Array', () => {
+  it('should decode a shielded address to the specified keys, because a garbled key would not be reported as an error', () => {
+    const { hex } = testnetVector.shieldedAddress;
+
+    const address = withPayload('shield-addr', 'testnet', withPlainSubarray(bytes(hex))).decode(
+      ShieldedAddress,
+      'testnet',
+    );
+
+    expect({
+      coinPublicKey: address.coinPublicKeyString(),
+      encryptionPublicKey: address.encryptionPublicKeyString(),
+    }).toEqual({ coinPublicKey: hex.slice(0, 64), encryptionPublicKey: hex.slice(64) });
+  });
+});
+
 describe('the mainnet network id', () => {
   it('should treat the string "mainnet" as the mainnet symbol, so a mainnet address carries no network segment', () => {
     const address = new DustAddress(ScaleBigInt.decode(bytes(mainnetVector.dustAddress.hex)));

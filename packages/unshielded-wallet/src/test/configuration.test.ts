@@ -21,6 +21,7 @@ import {
   type Sync as V2Sync,
   type TransactionHistory as V2TransactionHistory,
 } from '../v2/index.js';
+import { type DefaultV3Configuration } from '../v3/index.js';
 
 describe('DefaultUnshieldedConfiguration', () => {
   it('is a configuration the package declares itself, not the head variant s', () => {
@@ -41,23 +42,26 @@ describe('DefaultUnshieldedConfiguration', () => {
     >;
   });
 
-  it('builds either variant, being a superset of what each is built from', () => {
-    // One direction only, and deliberately so. The wallet's configuration now says something no single variant does —
-    // where the boundary between them lies — so it is strictly larger than either variant's. What must keep holding is
-    // that it can still build both: a variant asking for something this type does not carry would be a wallet that
-    // cannot be built for one of its own variants.
+  it('builds every variant, being a superset of what each is built from', () => {
+    // One direction only, and deliberately so. The wallet's configuration says something no single variant does —
+    // where the forks between them lie — so it is strictly larger than any variant's. What must keep holding is that it
+    // can still build each: a variant asking for something this type does not carry would be a wallet that cannot be
+    // built for one of its own variants.
     type _1 = Expect<CanAssign<DefaultUnshieldedConfiguration, DefaultV2Configuration>>;
-    // The two variants ask for exactly the same things, which is what lets one configuration serve both — asserted
+    // The variants ask for exactly the same things, which is what lets one configuration serve them all — asserted
     // here so a divergence shows up as a compile error rather than as a wallet that cannot be built for one of them.
     type _2 = Expect<CanAssign<DefaultUnshieldedConfiguration, DefaultV1Configuration>>;
+    type _3 = Expect<CanAssign<DefaultUnshieldedConfiguration, DefaultV3Configuration>>;
 
-    // `forks` is the wallet layer's alone: neither variant knows there is another one.
-    type _3 = Expect<Equal<'forks' extends keyof DefaultV1Configuration ? true : false, false>>;
-    type _4 = Expect<Equal<'forks' extends keyof DefaultV2Configuration ? true : false, false>>;
+    // `forks` is the wallet layer's alone: no variant knows there is another one.
+    type _4 = Expect<Equal<'forks' extends keyof DefaultV1Configuration ? true : false, false>>;
+    type _5 = Expect<Equal<'forks' extends keyof DefaultV2Configuration ? true : false, false>>;
+    type _6 = Expect<Equal<'forks' extends keyof DefaultV3Configuration ? true : false, false>>;
 
     // And so is the question of where to start, for the same reason: a variant that does not know there is another
     // one has no use for the answer.
-    type _5 = Expect<Equal<'chainVersionProbe' extends keyof DefaultV1Configuration ? true : false, false>>;
-    type _6 = Expect<Equal<'chainVersionProbe' extends keyof DefaultV2Configuration ? true : false, false>>;
+    type _7 = Expect<Equal<'chainVersionProbe' extends keyof DefaultV1Configuration ? true : false, false>>;
+    type _8 = Expect<Equal<'chainVersionProbe' extends keyof DefaultV2Configuration ? true : false, false>>;
+    type _9 = Expect<Equal<'chainVersionProbe' extends keyof DefaultV3Configuration ? true : false, false>>;
   });
 });

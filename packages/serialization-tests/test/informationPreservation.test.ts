@@ -117,8 +117,8 @@ describe('reading a stored payload and writing it back keeps everything it carri
   });
 
   // One rewrite per writer and fixture, checked several times over: rewriting is the expensive part, and every question
-  // is about the same written-back payload. The V2 reader takes every frozen fixture, because a build that registers
-  // only the V2 variant still has to open what a V1 wallet stored; the V1 reader takes the ones routing would hand it,
+  // is about the same written-back payload. The V2 and V3 readers take every frozen fixture, because a build that
+  // registers only one of those variants still has to open what a V1 wallet stored; the V1 reader takes the ones routing would hand it,
   // which `isHandedTo` decides. Running the V1 reader over a payload written past the fork would hold it to a shape it
   // is never given — see that function for why the distinction only starts to matter once a v9 fixture is captured.
   it.each(cases)(
@@ -152,7 +152,8 @@ describe('reading a stored payload and writing it back keeps everything it carri
         expect(fieldsOf(written).txHistory).toEqual(fieldsOf(stored).txHistory);
       }
       if (surface === 'unshielded') {
-        // The V1 writer keeps the bare string and the V2 writer tags it; read both through the tag so one assertion holds.
+        // The V1 writer keeps the bare string and the V2 and V3 writers tag it; read both through the tag so one
+        // assertion holds.
         const tagged = (key: unknown): unknown => (typeof key === 'string' ? { tag: 'schnorr', value: key } : key);
         expect(tagged(fieldsOf(written).publicKey?.publicKey)).toEqual(tagged(fieldsOf(stored).publicKey?.publicKey));
         expect(fieldsOf(written).publicKey?.address).toEqual(fieldsOf(stored).publicKey?.address);

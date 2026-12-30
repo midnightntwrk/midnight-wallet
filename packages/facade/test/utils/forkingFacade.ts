@@ -12,21 +12,22 @@
 // limitations under the License.
 
 /**
- * A fork-aware facade over a simulated chain on either side of `forks.v9`, holding Night.
+ * A fork-aware facade over a simulated chain in any ledger version's epoch, holding Night.
  *
  * @remarks
  *   The simulator facade (`makeSimulatorFacade`) runs ledger-v9 from the bottom of the timeline over single-variant
  *   wallets, so it never reaches ledger-v8. This one builds the shipped forking unshielded wallet with each variant
- *   syncing a simulated chain of its own ledger version, at the real boundary, and pays this wallet Night on the chain
- *   whose side the requested version is on. The wallet asks the chain which version it is at, so it starts on the
- *   variant that owns that version: the V1 variant below the boundary, the V2 variant from it. Nothing crosses the
- *   boundary: the other chain only has to exist.
+ *   syncing a simulated chain of its own ledger version, at the real boundaries, and pays this wallet Night on the
+ *   chain whose epoch the requested version is in. The wallet asks the chain which version it is at, so it starts on
+ *   the variant that owns that version: the V1 variant below `forks.v9`, the V2 variant from it, the V3 variant from
+ *   `forks.v10`. Nothing crosses a boundary: the other chains only have to exist.
  *
  *   The shielded and dust wallets are real, never started — they would otherwise open indexer subscriptions there is no
  *   indexer for — and driven at the chain's version. A transaction that only moves Night needs nothing from them but
  *   the version they report.
  */
 
+import * as ledgerV10 from '@midnightntwrk/ledger-v10';
 import * as ledgerV8 from '@midnightntwrk/ledger-v8';
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
@@ -35,12 +36,13 @@ import {
   NoOpTransactionHistoryStorage,
   ProtocolVersion,
 } from '@midnightntwrk/wallet-sdk-abstractions';
-import { V8, V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
+import { V10, V8, V9 } from '@midnightntwrk/wallet-sdk-capabilities/simulation';
 import { DustWallet } from '@midnightntwrk/wallet-sdk-dust-wallet';
 import { ShieldedWallet } from '@midnightntwrk/wallet-sdk-shielded';
 import { CustomForkingUnshieldedWallet, createKeystore, PublicKey } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
 import { Migration as V1Migration, Sync as V1Sync, V1Builder } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
 import { Migration as V2Migration, Sync as V2Sync, V2Builder } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v2';
+import { Migration as V3Migration, Sync as V3Sync, V3Builder } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v3';
 import { Effect, type Scope } from 'effect';
 import * as rx from 'rxjs';
 import {
@@ -55,12 +57,15 @@ import { getDustSeed, getShieldedSeed, getUnshieldedSeed, tokenValue } from './h
 
 const NETWORK_ID = NetworkId.NetworkId.Undeployed;
 
-/** The boundary every facade built here is configured with. */
-export const forkingFacadeSchedule: ProtocolVersion.ForkSchedule = { v9: ProtocolVersion.V9NativeForkVersion };
+/** The boundaries every facade built here is configured with. */
+export const forkingFacadeSchedule: ProtocolVersion.ForkSchedule = {
+  v9: ProtocolVersion.V9NativeForkVersion,
+  v10: ProtocolVersion.V10NativeForkVersion,
+};
 
 export type ForkingFacadeOptions = Readonly<{
   seed: string;
-  /** The version the chain runs at, and so the one every wallet reports. Its side of the boundary picks the chain. */
+  /** The version the chain runs at, and so the one every wallet reports. Its epoch picks the chain. */
   chainVersion: ProtocolVersion.ProtocolVersion;
   /**
    * Services to use instead of the defaults, such as a prover for the chain's ledger version. The configuration and the
@@ -88,6 +93,8 @@ export const forkingFacadeAt = ({
     const keystore = createKeystore({ kind: 'schnorr', secret: getUnshieldedSeed(seed) }, NETWORK_ID);
     const publicKey = PublicKey.fromKeyStore(keystore);
     const belowFork = chainVersion < forkingFacadeSchedule.v9;
+    const fromV10 = chainVersion >= forkingFacadeSchedule.v10;
+    const inV9Epoch = !belowFork && !fromV10;
 
     // Ledger-v8 has one signature scheme, so its verifying key is the bare value of ledger-v9's schnorr one.
     const v8VerifyingKey: ledgerV8.SignatureVerifyingKey = publicKey.publicKey.value;
@@ -110,8 +117,8 @@ export const forkingFacadeAt = ({
     });
     const v9Chain = yield* V9.Simulator.init({
       networkId: NETWORK_ID,
-      protocolVersion: belowFork ? forkingFacadeSchedule.v9 : chainVersion,
-      ...(belowFork
+      protocolVersion: inV9Epoch ? chainVersion : forkingFacadeSchedule.v9,
+      ...(!inV9Epoch
         ? {}
         : {
             genesisMints: [
@@ -120,6 +127,23 @@ export const forkingFacadeAt = ({
                 tokenType: ledgerV9.nativeToken().raw,
                 amount: tokenValue(100_000n),
                 recipient: ledgerV9.addressFromKey(publicKey.publicKey),
+                verifyingKey: publicKey.publicKey,
+              },
+            ],
+          }),
+    });
+    const v10Chain = yield* V10.Simulator.init({
+      networkId: NETWORK_ID,
+      protocolVersion: fromV10 ? chainVersion : forkingFacadeSchedule.v10,
+      ...(!fromV10
+        ? {}
+        : {
+            genesisMints: [
+              {
+                type: 'unshielded',
+                tokenType: ledgerV10.nativeToken().raw,
+                amount: tokenValue(100_000n),
+                recipient: ledgerV10.addressFromKey(publicKey.publicKey),
                 verifyingKey: publicKey.publicKey,
               },
             ],
@@ -143,37 +167,56 @@ export const forkingFacadeAt = ({
         chainVersionProbe: () => Promise.resolve(chainVersion),
       },
       {
-        builder: new V1Builder()
-          .withSync(V1Sync.makeSimulatorSyncService, V1Sync.makeSimulatorSyncCapability)
-          .withSerializationDefaults()
-          .withTransactingDefaults()
-          .withSigningDefaults()
-          .withCoinsAndBalancesDefaults()
-          .withKeysDefaults()
-          .withCoinSelectionDefaults()
-          .withTransactionHistoryDefaults()
-          .withMigration(() => V1Migration.makeEmptyWalletMigration({ networkId: NETWORK_ID })),
-        configuration: {
-          networkId: NETWORK_ID,
-          simulator: v8Chain,
-          txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
+        v1: {
+          builder: new V1Builder()
+            .withSync(V1Sync.makeSimulatorSyncService, V1Sync.makeSimulatorSyncCapability)
+            .withSerializationDefaults()
+            .withTransactingDefaults()
+            .withSigningDefaults()
+            .withCoinsAndBalancesDefaults()
+            .withKeysDefaults()
+            .withCoinSelectionDefaults()
+            .withTransactionHistoryDefaults()
+            .withMigration(() => V1Migration.makeEmptyWalletMigration({ networkId: NETWORK_ID })),
+          configuration: {
+            networkId: NETWORK_ID,
+            simulator: v8Chain,
+            txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
+          },
         },
-      },
-      {
-        builder: new V2Builder()
-          .withSync(V2Sync.makeSimulatorSyncService, V2Sync.makeSimulatorSyncCapability)
-          .withSerializationDefaults()
-          .withTransactingDefaults()
-          .withSigningDefaults()
-          .withCoinsAndBalancesDefaults()
-          .withKeysDefaults()
-          .withCoinSelectionDefaults()
-          .withTransactionHistoryDefaults()
-          .withMigration(() => V2Migration.makeCrossLedgerMigration()),
-        configuration: {
-          networkId: NETWORK_ID,
-          simulator: v9Chain,
-          txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
+        v2: {
+          builder: new V2Builder()
+            .withSync(V2Sync.makeSimulatorSyncService, V2Sync.makeSimulatorSyncCapability)
+            .withSerializationDefaults()
+            .withTransactingDefaults()
+            .withSigningDefaults()
+            .withCoinsAndBalancesDefaults()
+            .withKeysDefaults()
+            .withCoinSelectionDefaults()
+            .withTransactionHistoryDefaults()
+            .withMigration(() => V2Migration.makeCrossLedgerMigration()),
+          configuration: {
+            networkId: NETWORK_ID,
+            simulator: v9Chain,
+            txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
+          },
+        },
+        v3: {
+          builder: new V3Builder()
+            .withSync(V3Sync.makeSimulatorSyncService, V3Sync.makeSimulatorSyncCapability)
+            .withSerializationDefaults()
+            .withTransactingDefaults()
+            .withSigningDefaults()
+            .withCoinsAndBalancesDefaults()
+            .withKeysDefaults()
+            .withCoinSelectionDefaults()
+            .withTransactionHistoryDefaults()
+            .withMigration(() => V3Migration.makeCrossLedgerMigration()),
+          configuration: {
+            networkId: NETWORK_ID,
+            simulator: v10Chain,
+            txHistoryStorage: new NoOpTransactionHistoryStorage<WalletEntry>(),
+          },
         },
       },
     );
