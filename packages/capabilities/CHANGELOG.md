@@ -1,5 +1,14 @@
 # @midnightntwrk/wallet-sdk-capabilities
 
+## 5.0.0-rc.1
+
+### Patch Changes
+
+- Updated dependencies [7b20256]
+- Updated dependencies [dccc9f9]
+  - @midnightntwrk/wallet-sdk-indexer-client@2.0.2-rc.1
+  - @midnightntwrk/wallet-sdk-node-client@3.0.0-rc.1
+
 ## 5.0.0-rc.0
 
 ### Major Changes

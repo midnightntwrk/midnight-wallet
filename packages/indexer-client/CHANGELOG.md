@@ -1,5 +1,22 @@
 # @midnightntwrk/wallet-sdk-indexer-client
 
+## 2.0.2-rc.1
+
+### Patch Changes
+
+- 7b20256: fix(indexer-client): sync and query the indexer on React Native
+
+  React Native has no `MessageEvent`, so compressed indexer messages reached the client still compressed and sync never
+  completed. Its `fetch` gives responses no `body` property, so every HTTP query failed. Neither needs a polyfill any
+  more. Nothing changes on Node or in browsers.
+
+- dccc9f9: fix(indexer-client,node-client): add the `main` entry that every other SDK package has
+
+  Both packages offered only an `import` condition in `exports`. React Native's bundler stops seeing an import once
+  Babel has rewritten `export * as`, matches no condition, and falls back to `main`; without one, bundling an app that
+  uses the SDK failed. `main` names the same file as `exports`, so other bundlers and Node resolve the packages as
+  before.
+
 ## 2.0.2-rc.0
 
 ### Patch Changes
