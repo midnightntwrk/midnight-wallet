@@ -12,6 +12,7 @@
 // limitations under the License.
 import { type DustPublicKey, EncryptionSecretKey, type UserAddress } from '@midnightntwrk/ledger-v9';
 import { bech32m } from '@scure/base';
+import { Buffer } from 'buffer';
 
 export const mainnet: unique symbol = Symbol('Mainnet');
 type NetworkId = string | typeof mainnet;

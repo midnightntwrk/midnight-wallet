@@ -27,7 +27,8 @@
   },
   "dependencies": {
     "@midnightntwrk/ledger-v9": "1.0.2",
-    "@scure/base": "^2.4.0"
+    "@scure/base": "^2.4.0",
+    "buffer": "^6.0.3"
   },
   "scripts": {
     "typecheck": "tsc -b ./tsconfig.json --noEmit --force",

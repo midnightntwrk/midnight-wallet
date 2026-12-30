@@ -2344,6 +2344,7 @@ __metadata:
   dependencies:
     "@midnightntwrk/ledger-v9": "npm:1.0.2"
     "@scure/base": "npm:^2.4.0"
+    buffer: "npm:^6.0.3"
   languageName: unknown
   linkType: soft
 
