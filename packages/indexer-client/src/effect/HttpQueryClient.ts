@@ -28,6 +28,23 @@ import {
  */
 const isRefusal = (statusCode: number): boolean => statusCode >= 400 && statusCode < 500 && statusCode !== 429;
 
+/**
+ * Lets `graphql-http` read replies where `fetch` gives responses no `body` property, as on React Native. It refuses any
+ * successful response without one, although it only ever reads the reply through `json()`. An empty reply has a `null`
+ * body and is still refused.
+ *
+ * @param base - The `fetch` to send requests with
+ * @returns A function for the `fetchFn` option of `graphql-http`
+ */
+const withResponseBody =
+  (base: typeof fetch) =>
+  async (...request: Parameters<typeof fetch>) => {
+    const response = await base(...request);
+    return response.ok && response.body === undefined
+      ? { ok: response.ok, headers: response.headers, body: true, json: () => response.json() }
+      : response;
+  };
+
 export const layer: (
   config: QueryClient.ServerConfig,
 ) => Layer.Layer<QueryClient, InvalidProtocolSchemeError, Scope.Scope> = (config) =>
@@ -39,6 +56,7 @@ export const layer: (
           Effect.sync(() =>
             createClient({
               url: url.toString(),
+              fetchFn: withResponseBody(fetch),
               shouldRetry: (error, retries) => {
                 const statusCode = error.response?.status ?? 500;
                 return Promise.resolve(retries < 3 && statusCode >= 502 && statusCode <= 504);
