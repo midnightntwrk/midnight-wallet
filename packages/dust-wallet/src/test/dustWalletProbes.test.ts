@@ -74,6 +74,30 @@ describe('dustWalletProbes', () => {
     expect(asked).toEqual([{ configuration: config, boundary: v9 }]);
   });
 
+  it('should answer with the start the configuration names, without searching for it', async () => {
+    const start: DustTimelineStart = { cursor: 41n, version: v9 };
+    const { asked, search } = recordingSearch(Option.none());
+    const config = configuration({ skipLedgerV8DustHistory: true, dustTimelineStart: start });
+
+    const answer = await dustWalletProbes(config, search).dustTimelineStartProbe?.();
+
+    expect(answer).toEqual(Option.some(start));
+    expect(asked).toEqual([]);
+  });
+
+  it.each([false, undefined])(
+    'should not skip anything for a start the configuration names when skipLedgerV8DustHistory is %s',
+    (skip) => {
+      const dustTimelineStart: DustTimelineStart = { cursor: 41n, version: v9 };
+
+      const probes = dustWalletProbes(
+        configuration({ dustTimelineStart, ...(skip === undefined ? {} : { skipLedgerV8DustHistory: skip }) }),
+      );
+
+      expect(probes).not.toHaveProperty('dustTimelineStartProbe');
+    },
+  );
+
   it('should search only when the start asks, never while the wallet is being configured', () => {
     const { asked, search } = recordingSearch(Option.none());
 

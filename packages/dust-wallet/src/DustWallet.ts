@@ -57,7 +57,7 @@ import {
   type WalletRuntimeError,
 } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
 import { type Clock, EitherOps, HList } from '@midnightntwrk/wallet-sdk-utilities';
-import { Data, Duration, Effect, Either, Match, Option, Ref, type Scope, Stream, pipe } from 'effect';
+import { Cause, Data, Duration, Effect, Either, Match, Option, Ref, type Scope, Stream, pipe } from 'effect';
 import * as rx from 'rxjs';
 import { type UnsupportedSnapshotVersionError, variantForSnapshot } from './Restore.js';
 import {
@@ -79,6 +79,7 @@ import {
 } from './v1/Sync.js';
 import { CoreWallet, Migration, V2Builder, V2Tag, type V2Variant } from './v2/index.js';
 import {
+  type DustTimelineSearchConfig,
   type DustTimelineStart,
   type NightUtxoSplitForDustRegistration,
   type UtxoWithMeta,
@@ -248,9 +249,15 @@ export type ForkingDustConfiguration = {
    *   builds from an empty one with its cursor on the event the answer names: the state the hand-over at the boundary
    *   leaves a wallet in, valued against the same dust parameters. Anything else, whether no answer, a rejection, one
    *   that does not come in time, a version below the boundary or a migration that fails, leaves the start as it would
-   *   be without it.
+   *   be without it. A rejection, a late answer and a version the V2 variant does not own are each logged as a
+   *   warning.
    */
   dustTimelineStartProbe?: DustTimelineStartProbe;
+  /**
+   * How long a fresh start waits for {@link dustTimelineStartProbe}. Only `timeoutMs` is read here; `lookupTimeoutMs` is
+   * for the indexer search a probe may be made of.
+   */
+  dustTimelineSearch?: DustTimelineSearchConfig;
   /**
    * The rates a fresh start values its empty state against when the start names none.
    *
@@ -725,7 +732,7 @@ export function CustomForkingDustWallet<
    *   the timeline rather than asking a single query. A ceiling, not a typical cost: on expiry the start proceeds as
    *   one without the search.
    */
-  const timelineStartTimeout = Duration.seconds(30);
+  const timelineStartTimeout = Duration.millis(configuration.dustTimelineSearch?.timeoutMs ?? 30_000);
 
   /** Where a fresh start begins when the timeline search answered for it: the V2 variant, and where to park it. */
   type TimelineStart = Readonly<{
@@ -739,7 +746,8 @@ export function CustomForkingDustWallet<
    * @remarks
    *   Nothing for every way the search can come back without a start, none of them distinguished: no probe configured, an
    *   answer of nothing, a rejection, one that outlived {@link timelineStartTimeout}, or a version no V2 variant owns.
-   *   Each leaves the start to {@link probedStart}, as if no probe were configured.
+   *   Each leaves the start to {@link probedStart}, as if no probe were configured. All but the first two are logged,
+   *   because what follows is a replay the application asked to be spared, which can take hours.
    */
   const timelineStart: Effect.Effect<Option.Option<TimelineStart>> =
     configuration.dustTimelineStartProbe === undefined
@@ -747,16 +755,33 @@ export function CustomForkingDustWallet<
       : pipe(
           Effect.tryPromise(configuration.dustTimelineStartProbe),
           Effect.timeout(timelineStartTimeout),
-          Effect.map(
-            Option.flatMap((start) =>
-              pipe(
-                BaseWallet.variantFor(start.version),
-                Option.filter((variant) => Variant.getVersionedVariantTag(variant) === V2Tag),
-                Option.map((variant): TimelineStart => ({ start, variant })),
-              ),
+          Effect.tapError((error) =>
+            Effect.logWarning(
+              `A fresh start could not skip the ledger-v8 dust history: ${error.message}`,
+              Cause.fail(error),
             ),
           ),
-          Effect.orElseSucceed(() => Option.none<TimelineStart>()),
+          Effect.orElseSucceed(() => Option.none<DustTimelineStart>()),
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.succeedNone,
+              onSome: (start) =>
+                pipe(
+                  BaseWallet.variantFor(start.version),
+                  Option.filter((variant) => Variant.getVersionedVariantTag(variant) === V2Tag),
+                  Option.map((variant): TimelineStart => ({ start, variant })),
+                  Effect.succeed,
+                  Effect.tap((found) =>
+                    Option.isNone(found)
+                      ? Effect.logWarning(
+                          `A fresh start could not skip the ledger-v8 dust history: it was told to start at protocol ` +
+                            `version ${start.version}, which the V2 variant does not own.`,
+                        )
+                      : Effect.void,
+                  ),
+                ),
+            }),
+          ),
         );
 
   /**
@@ -1445,8 +1470,9 @@ export type DustWalletClass = ForkingDustWalletClass<DustSyncUpdates, DefaultDus
  * @remarks
  *   Exported so that a composition with its own variants, such as one whose V2 variant syncs from projections, starts
  *   from the same place `DustWallet` does without restating how the probes are made. A `chainVersionProbe` already in
- *   the configuration is kept; otherwise the wallet's own indexer is asked. The timeline search is set only when
- *   `skipLedgerV8DustHistory` is `true`, and is best-effort: when it finds nothing, the start is the one without it.
+ *   the configuration is kept; otherwise the wallet's own indexer is asked. The timeline probe is set only when
+ *   `skipLedgerV8DustHistory` is `true`. It answers with the configuration's `dustTimelineStart` when there is one, and
+ *   otherwise searches the indexer, which is best-effort: when it finds nothing, the start is the one without it.
  * @example
  *   ```ts
  *   const wallet = CustomForkingDustWallet(
@@ -1474,7 +1500,12 @@ export const dustWalletProbes = (
 ): Pick<ForkingDustConfiguration, 'chainVersionProbe' | 'dustTimelineStartProbe'> => ({
   chainVersionProbe: configuration.chainVersionProbe ?? makeIndexerChainVersionProbe(configuration),
   ...(configuration.skipLedgerV8DustHistory === true
-    ? { dustTimelineStartProbe: () => Effect.runPromise(findTimelineStart(configuration, configuration.forks.v9)) }
+    ? {
+        dustTimelineStartProbe: () =>
+          configuration.dustTimelineStart !== undefined
+            ? Promise.resolve(Option.some(configuration.dustTimelineStart))
+            : Effect.runPromise(findTimelineStart(configuration, configuration.forks.v9)),
+      }
     : {}),
 });
 

@@ -35,6 +35,7 @@ import {
 } from '../DustWallet.js';
 import { type DefaultDustConfiguration, type DustWalletState } from '../DustWalletAPI.js';
 import { type DustGenerationRates } from '../index.js';
+import { type DustTimelineStart } from '../types/DustWalletTypes.js';
 import { CustomDustWallet } from '../SingleVariantDustWallet.js';
 import { CoreWallet as V1CoreWallet } from '../v1/CoreWallet.js';
 import { coreStateOf as v1CoreStateOf, V1Builder } from '../v1/index.js';
@@ -69,6 +70,8 @@ describe('DefaultDustConfiguration', () => {
           forks: ProtocolVersion.ForkSchedule;
           chainVersionProbe?: ChainVersionProbe;
           skipLedgerV8DustHistory?: boolean;
+          dustTimelineStart?: DustTimelineStart;
+          dustTimelineSearch?: { timeoutMs?: number; lookupTimeoutMs?: number };
         }
       >
     >;
@@ -199,6 +202,28 @@ describe('dustVariantConfigurations', () => {
       false,
       false,
     ]);
+  });
+});
+
+describe('a dust wallet told where the ledger-v9 dust timeline starts', () => {
+  it('starts there on the V2 variant, with no indexer to ask', async () => {
+    const v9 = ProtocolVersion.ProtocolVersion(7n);
+    const Wallet = DustWallet({
+      networkId: Networks.NetworkId.Undeployed,
+      // Nothing listens on the discard port, so a start that asked an indexer would get no answer.
+      indexerClientConnection: { indexerHttpUrl: 'http://127.0.0.1:9/api/v4/graphql' },
+      txHistoryStorage: new InMemoryTransactionHistoryStorage(V2TransactionHistory.DustTransactionHistoryEntrySchema),
+      costParameters: { feeBlocksMargin: 0 },
+      forks: { v9, v10: ProtocolVersion.V10NativeForkVersion },
+      skipLedgerV8DustHistory: true,
+      dustTimelineStart: { cursor: 41n, version: v9 },
+    });
+
+    const wallet = await Wallet.startWithSeed(Buffer.alloc(32, 1));
+    const started = await rx.firstValueFrom(wallet.state);
+    await wallet.stop();
+
+    expect(Option.map(v2CoreStateOf(started), ({ progress }) => progress.appliedIndex)).toEqual(Option.some(41n));
   });
 });
 

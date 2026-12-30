@@ -28,7 +28,7 @@ import {
 } from '@midnightntwrk/wallet-sdk-indexer-client';
 import { type SubscriptionClient } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
 import { type ClientError, ServerError } from '@midnightntwrk/wallet-sdk-utilities/networking';
-import { Duration, Array as EArray, Effect, Fiber, Option, Ref, Stream, TestClock, TestContext } from 'effect';
+import { Duration, Array as EArray, Effect, Fiber, Logger, Option, Ref, Stream, TestClock, TestContext } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { findDustTimelineStart } from '../Sync.js';
 
@@ -183,5 +183,69 @@ describe('finding where the dust event timeline reaches a protocol boundary', ()
     );
 
     expect(found).toEqual(Option.none());
+  });
+
+  it.each([
+    { limit: 'a longer limit configured', dustTimelineSearch: { lookupTimeoutMs: 20_000 }, found: startingAt(4n) },
+    { limit: 'no limit configured', dustTimelineSearch: undefined, found: Option.none() },
+  ])('finds $found._tag when every lookup takes 15 s, with $limit', async ({ dustTimelineSearch, found }) => {
+    const serve = servingTimeline(timeline([1, 2, 4], [7, 9]));
+    const slow: Lookup = (variables) =>
+      Stream.unwrap(
+        Effect.delay(
+          Effect.sync(() => serve(variables)),
+          '15 seconds',
+        ),
+      );
+
+    const answer = await Effect.gen(function* () {
+      const searching = yield* Effect.fork(
+        findDustTimelineStart(
+          { ...configuration, ...(dustTimelineSearch !== undefined ? { dustTimelineSearch } : {}) },
+          boundary,
+        ),
+      );
+      yield* TestClock.adjust(Duration.millis(1));
+      yield* TestClock.adjust(Duration.minutes(5));
+      return yield* Fiber.join(searching);
+    }).pipe(
+      Effect.provideService(DustLedgerEvents.tag, slow),
+      Effect.provide(TestContext.TestContext),
+      Effect.runPromise,
+    );
+
+    expect(answer).toEqual(found);
+  });
+
+  /** The warnings one search logs. */
+  const warningsOf = async (lookup: Lookup): Promise<readonly string[]> => {
+    const logged = recorder<string>();
+    const recordingLogger = Logger.make(({ logLevel, message }) => {
+      if (logLevel.label === 'WARN') {
+        Effect.runSync(Ref.update(logged, (all) => [...all, [message].flat().map(String).join(' ')]));
+      }
+    });
+    await findDustTimelineStart(configuration, boundary).pipe(
+      Effect.provideService(DustLedgerEvents.tag, lookup),
+      Effect.provide(Logger.replace(Logger.defaultLogger, recordingLogger)),
+      Effect.runPromise,
+    );
+    return Effect.runSync(Ref.get(logged));
+  };
+
+  it('warns once, saying which lookup failed, when the indexer fails part-way through', async () => {
+    const events = timeline(EArray.range(1, 600), EArray.range(601, 1_000));
+
+    expect(await warningsOf(failingAfter(2, events))).toEqual([
+      expect.stringContaining('Could not read the dust event at 501'),
+    ]);
+  });
+
+  it.each([
+    { shape: 'the search finds the boundary', events: timeline([1, 2, 3], [5, 6]) },
+    { shape: 'the chain is still below the boundary', events: timeline([1, 2, 3], []) },
+    { shape: 'the chain was born past the boundary', events: timeline([], [1, 2, 3]) },
+  ])('warns about nothing when $shape', async ({ events }) => {
+    expect(await warningsOf(servingTimeline(events))).toEqual([]);
   });
 });
