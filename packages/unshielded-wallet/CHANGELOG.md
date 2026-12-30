@@ -1,5 +1,16 @@
 # @midnightntwrk/wallet-sdk-unshielded-wallet
 
+## 5.0.0-rc.1
+
+### Patch Changes
+
+- Updated dependencies [7b20256]
+- Updated dependencies [dccc9f9]
+- Updated dependencies [b0fdc60]
+  - @midnightntwrk/wallet-sdk-indexer-client@2.0.2-rc.1
+  - @midnightntwrk/wallet-sdk-address-format@4.0.2-rc.1
+  - @midnightntwrk/wallet-sdk-capabilities@5.0.0-rc.1
+
 ## 5.0.0-rc.0
 
 ### Major Changes
