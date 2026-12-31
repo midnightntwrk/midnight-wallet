@@ -45,6 +45,8 @@ import {
   type DustFullInfo,
   type DustHistoryStorage,
   type DustPublicKey,
+  type DustTimelineSearchConfig,
+  type DustTimelineStart,
   type NightUtxoSplitForDustRegistration,
   type TotalCostParameters,
   type UtxoWithFullDustDetails,
@@ -551,8 +553,28 @@ export type DefaultDustConfiguration = {
    *
    *   Specific to the v9 fork rather than a mechanism for later ones: it rests on the chain having re-emitted its dust as
    *   ledger-v9 events when it crossed, which happens once, for that fork. A chain still below `forks.v9`, one born on
-   *   ledger-v9, or an indexer that cannot be searched leaves the start as it is without this option.
+   *   ledger-v9, or an indexer that cannot be searched leaves the start as it is without this option. Finding that
+   *   event takes one indexer lookup per halving of the timeline, and a search that runs out of time leaves the start
+   *   replaying the ledger-v8 history after all, with a warning. {@link dustTimelineStart} avoids the search, and
+   *   {@link dustTimelineSearch} gives it longer.
    * @default false
    */
   skipLedgerV8DustHistory?: boolean;
+  /**
+   * Where the chain's dust event timeline reaches `forks.v9`, for an application that already knows. A fresh start with
+   * {@link skipLedgerV8DustHistory} then begins there without searching the indexer for it.
+   *
+   * @remarks
+   *   Taken as given, so it has to be exact for the chain the wallet is pointed at: a cursor past the boundary skips dust
+   *   the wallet may own, and one before it serves the V2 variant events it cannot read. A chain that is reset and
+   *   crosses the fork again needs a new value. `SyncService.findDustTimelineStart` from `/v2` finds it.
+   *
+   *   Ignored without {@link skipLedgerV8DustHistory}.
+   */
+  dustTimelineStart?: DustTimelineStart;
+  /**
+   * How long a fresh start with {@link skipLedgerV8DustHistory} may search for where the dust timeline reaches
+   * `forks.v9`. Unused when {@link dustTimelineStart} names the place.
+   */
+  dustTimelineSearch?: DustTimelineSearchConfig;
 };

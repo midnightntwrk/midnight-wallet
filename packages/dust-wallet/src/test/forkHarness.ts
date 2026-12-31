@@ -54,6 +54,7 @@ import { Deferred, Effect, FiberId, Option, Stream, pipe } from 'effect';
 import {
   CustomForkingDustWallet,
   type DustTimelineStartProbe,
+  type ForkingDustConfiguration,
   type ForkingDustWallet,
   type ForkingDustWalletClass,
 } from '../DustWallet.js';
@@ -490,6 +491,8 @@ export type ForkWalletConfig = Readonly<{
    * Absent means it is not told, which is every wallet built without `skipLedgerV8DustHistory`.
    */
   dustTimelineStartProbe?: DustTimelineStartProbe;
+  /** How long a fresh start waits for that answer. Absent means the wallet's own limits. */
+  dustTimelineSearch?: ForkingDustConfiguration['dustTimelineSearch'];
   /** The V1 variant's transaction history. Absent means history reduced to nothing. */
   v1History?: V1TransactionHistoryService;
   /** The V2 variant's transaction history. Absent means history reduced to nothing. */
@@ -563,6 +566,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
     syncTime,
     chainVersionProbe,
     dustTimelineStartProbe,
+    dustTimelineSearch,
     v1History,
     v2History,
   } = config;
@@ -600,6 +604,7 @@ export const makeForkWallet = (config: ForkWalletConfig): Effect.Effect<ForkWall
       forks,
       ...(chainVersionProbe !== undefined ? { chainVersionProbe } : {}),
       ...(dustTimelineStartProbe !== undefined ? { dustTimelineStartProbe } : {}),
+      ...(dustTimelineSearch !== undefined ? { dustTimelineSearch } : {}),
     },
     {
       v1: {

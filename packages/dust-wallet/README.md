@@ -61,8 +61,14 @@ the empty state a wallet crossing the boundary is handed. From there it syncs by
 - Fresh starts only: a restored wallet resumes from the cursor its snapshot carries.
 - Its dust is valued against the configured `dustParameters`, as a wallet crossing the boundary values it, and not
   against dust parameters passed to the start.
+- The search takes one indexer lookup per halving of the timeline, so on a long chain or a slow indexer it can outlast
+  its limits: 30 seconds in all, 10 for each lookup. `dustTimelineSearch: { timeoutMs, lookupTimeoutMs }` changes them.
+- An application that knows the place can name it, and nothing is searched:
+  `dustTimelineStart: { cursor: lastDustEventIdBelowV9, version: versionOfTheNextDustEvent }`. The wallet takes it as
+  given, so it has to be exact, and a chain that is reset needs a new one.
 - Best-effort: a chain still below `forks.v9`, one born on ledger-v9, one with no dust event between `forks.v9` and
-  `forks.v10`, or an indexer that cannot be searched leaves the start as it is without the option.
+  `forks.v10`, or an indexer that cannot be searched leaves the start as it is without the option. A search that fails
+  or runs out of time logs a warning, because the replay that follows can take hours.
 - Dust only. The shielded and unshielded wallets have to read ledger-v8 to find the coins they hold from it.
 - A `CustomForkingDustWallet` composition opts in by setting `dustTimelineStartProbe`, for example to
   `() => Effect.runPromise(SyncService.findDustTimelineStart(configuration, configuration.forks.v9))`, with

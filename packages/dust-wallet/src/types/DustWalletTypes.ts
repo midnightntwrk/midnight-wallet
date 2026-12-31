@@ -201,6 +201,23 @@ export type DustTimelineStart = Readonly<{
   version: ProtocolVersion.ProtocolVersion;
 }>;
 
+/** How long a fresh start spends finding a {@link DustTimelineStart}, in milliseconds. */
+export type DustTimelineSearchConfig = {
+  /**
+   * How long the start waits for the whole search before it goes ahead without one.
+   *
+   * @default 30000
+   */
+  timeoutMs?: number;
+  /**
+   * How long the search waits for the indexer to answer one lookup. The search makes one lookup per halving of the
+   * timeline, about twenty on a chain with a million dust events.
+   *
+   * @default 10000
+   */
+  lookupTimeoutMs?: number;
+};
+
 export const DustUtxoInfoSchema = Schema.Struct({
   initialValue: Schema.BigInt,
   nonce: Schema.BigInt,

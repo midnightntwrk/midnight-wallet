@@ -35,6 +35,7 @@ import { LedgerParameters as V8LedgerParameters } from '@midnightntwrk/ledger-v8
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
   type AnyTx,
+  InMemoryTransactionHistoryStorage,
   NetworkId,
   ProtocolVersion,
   ProtocolVersionMismatchError,
@@ -42,15 +43,16 @@ import {
   WalletTransaction,
 } from '@midnightntwrk/wallet-sdk-abstractions';
 import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/chainVersion';
-import { Cause, Deferred, Effect, Option, Queue, Ref, Runtime, type Scope, Stream } from 'effect';
+import { Cause, Deferred, Duration, Effect, Option, Queue, Ref, Runtime, type Scope, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
-import { type DustTimelineStartProbe, asV8DustParameters } from '../DustWallet.js';
+import { type DustTimelineStartProbe, asV8DustParameters, dustWalletProbes } from '../DustWallet.js';
 import { V1Tag } from '../v1/RunningV1Variant.js';
 import * as V1Sync from '../v1/Sync.js';
 import { DUST_EVENT_COUNT, type DustChain, buildDustChain, dustSeed } from '../v1/test/dustEvents.js';
 import { V2Tag } from '../v2/RunningV2Variant.js';
 import * as V2Sync from '../v2/Sync.js';
+import { DustTransactionHistoryEntrySchema } from '../v2/TransactionHistory.js';
 import { dustParameters as v9DustParameters } from '../v2/test/dustEvents.js';
 import { type ForkWallet, type ForkWalletConfig, makeForkWallet } from './forkHarness.js';
 import { type TimelineEvent, numberedFrom } from './forkReplay.js';
@@ -426,6 +428,125 @@ describe('a dust wallet that skips the ledger-v8 dust history', () => {
       const current = yield* restored.runtime.currentVariant;
       expect(current.runningVariant.__polyTag__).toBe(V1Tag);
     }).pipe(Effect.scoped, Effect.runPromise));
+});
+
+describe('how long a fresh dust wallet waits to be told where the ledger-v9 dust timeline starts', () => {
+  /** A wallet that has started, and has been served nothing: what is under test is only where it began. */
+  const startedWallet = (
+    sources: Pick<ForkWalletConfig, 'dustTimelineStartProbe' | 'dustTimelineSearch'>,
+  ): Effect.Effect<ForkWallet, never, Scope.Scope> =>
+    Effect.acquireRelease(
+      makeForkWallet({
+        v8: Stream.never,
+        replayed: Effect.never,
+        networkId,
+        forkVersion,
+        seed: dustSeed(),
+        dustParameters,
+        syncTime: new Date(0),
+        chainVersionProbe: chainReporting(v8Version),
+        ...sources,
+      }),
+      (wallet) => wallet.stop,
+    );
+
+  const neverAnswering: DustTimelineStartProbe = () => new Promise(() => undefined);
+
+  it('gives up after the time the configuration allows, and starts as a wallet without the option would', async () =>
+    Effect.gen(function* () {
+      const [waited, wallet] = yield* Effect.timed(
+        startedWallet({ dustTimelineStartProbe: neverAnswering, dustTimelineSearch: { timeoutMs: 50 } }),
+      );
+
+      expect(Duration.toSeconds(waited)).toBeLessThan(10);
+      expect(yield* wallet.activeTag).toBe(V1Tag);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('stops the search when it gives up, so the indexer is not asked for an answer nobody will read', async () =>
+    Effect.gen(function* () {
+      const stopped = yield* Deferred.make<void>();
+      const endlessSearch = () => Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)));
+      const probes = dustWalletProbes(
+        {
+          networkId,
+          indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
+          txHistoryStorage: new InMemoryTransactionHistoryStorage(DustTransactionHistoryEntrySchema),
+          costParameters: { feeBlocksMargin: 0 },
+          forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
+          chainVersionProbe: chainReporting(v8Version),
+          skipLedgerV8DustHistory: true,
+        },
+        endlessSearch,
+      );
+
+      yield* startedWallet({ ...probes, dustTimelineSearch: { timeoutMs: 50 } });
+
+      const stopping = yield* Deferred.await(stopped).pipe(Effect.timeoutOption('5 seconds'));
+      expect(Option.isSome(stopping)).toBe(true);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it.each<{ limit: string; dustTimelineSearch: ForkWalletConfig['dustTimelineSearch']; tag: symbol }>([
+    { limit: 'a limit above it', dustTimelineSearch: { timeoutMs: 120_000 }, tag: V2Tag },
+    { limit: 'no limit configured', dustTimelineSearch: undefined, tag: V1Tag },
+  ])('starts on $tag.description when the answer takes 108 s, with $limit', async ({ dustTimelineSearch, tag }) => {
+    vi.useFakeTimers();
+    try {
+      const answeringLate: DustTimelineStartProbe = () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(Option.some({ cursor: 41n, version: v9Version })), 108_000);
+        });
+      const activeTag = Effect.gen(function* () {
+        const wallet = yield* startedWallet({ dustTimelineStartProbe: answeringLate, dustTimelineSearch });
+        return yield* wallet.activeTag;
+      }).pipe(Effect.scoped, Effect.runPromise);
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(await activeTag).toBe(tag);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * Every line written to the console for the rest of the scope, while the console itself stays quiet.
+   *
+   * @remarks
+   *   The wallet runs on its own Effect runtime behind a Promise API, so its log lines reach only the global console, not
+   *   a logger the test could provide. The array is mutated by the spy: it is test scaffolding, released with the
+   *   scope.
+   */
+  const capturedConsole: Effect.Effect<readonly string[], never, Scope.Scope> = Effect.acquireRelease(
+    Effect.sync(() => {
+      const lines: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+        lines.push(args.map(String).join(' '));
+      });
+      return { lines, spy };
+    }),
+    ({ spy }) => Effect.sync(() => spy.mockRestore()),
+  ).pipe(Effect.map(({ lines }) => lines));
+
+  const warningsOfStart = (dustTimelineStartProbe: DustTimelineStartProbe): Promise<readonly string[]> =>
+    Effect.gen(function* () {
+      const lines = yield* capturedConsole;
+      yield* startedWallet({ dustTimelineStartProbe, dustTimelineSearch: { timeoutMs: 50 } });
+      return lines.filter((line) => line.includes('level=WARN'));
+    }).pipe(Effect.scoped, Effect.runPromise);
+
+  it.each<{ outcome: string; probe: DustTimelineStartProbe }>([
+    { outcome: 'does not answer in time', probe: neverAnswering },
+    { outcome: 'fails', probe: () => Promise.reject(new Error('the indexer cannot be reached')) },
+    { outcome: 'answers a version below the boundary', probe: timelineReaching(2n, v8Version) },
+  ])('warns that it will replay the ledger-v8 dust history when the search $outcome', async ({ probe }) => {
+    expect(await warningsOfStart(probe)).toEqual([expect.stringContaining('ledger-v8 dust history')]);
+  });
+
+  it.each<{ outcome: string; probe: DustTimelineStartProbe }>([
+    { outcome: 'finds the boundary', probe: timelineReaching(41n, v9Version) },
+    { outcome: 'has nothing to find', probe: () => Promise.resolve(Option.none()) },
+  ])('warns about nothing when the search $outcome', async ({ probe }) => {
+    expect(await warningsOfStart(probe)).toEqual([]);
+  });
 });
 
 describe('a dust wallet starting on a chain that has already forked', () => {

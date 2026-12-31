@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import {
+  Cause,
   Array as Arr,
   Data,
   Effect,
@@ -110,7 +111,7 @@ import {
 } from './Utils.js';
 import { type Dust } from './types/index.js';
 import { type SyncKind } from '../SnapshotFormat.js';
-import { type DustTimelineStart } from '../types/DustWalletTypes.js';
+import { type DustTimelineSearchConfig, type DustTimelineStart } from '../types/DustWalletTypes.js';
 
 /**
  * How often background synchronization runs a sync service's `updates`.
@@ -488,38 +489,43 @@ type DustEventPosition = Readonly<{
   maxId: number;
 }>;
 
+/** Reads the first dust event from `id` on, or the timeline's first for `null`. */
+type DustEventLookup = (id: number | null) => Effect.Effect<DustEventPosition, SyncWalletError, SubscriptionClient>;
+
 /**
- * The first dust event from `id` on, or the timeline's first for `null`.
+ * Looks up the first dust event from an id on, giving the indexer `limit` to answer.
  *
  * @remarks
  *   That is the event at `id` only if a dust event holds it. Dust and zswap ledger events share one id sequence, so an id
  *   may be a zswap event's, and the answer is then the next dust event.
  *
- *   Bounded by {@link EVENT_TIP_PROBE_TIMEOUT}, because the indexer keeps a subscription with nothing from `id` on open
- *   and never writes to it: on a chain with no dust event at all, the bound is what ends the lookup.
+ *   Bounded, because the indexer keeps a subscription with nothing from `id` on open and never writes to it: on a chain
+ *   with no dust event at all, the bound is what ends the lookup.
  */
-const firstDustEventFrom = (id: number | null): Effect.Effect<DustEventPosition, SyncWalletError, SubscriptionClient> =>
-  pipe(
-    DustLedgerEvents.run({ id }),
-    Stream.runHead,
-    Effect.scoped,
-    Effect.timeout(EVENT_TIP_PROBE_TIMEOUT),
-    Effect.mapError(
-      (cause) => new SyncWalletError({ message: `Could not read the dust event at ${id ?? 'the start'}`, cause }),
-    ),
-    Effect.flatMap(
-      Option.match({
-        onNone: () =>
-          Effect.fail(new SyncWalletError({ message: `The indexer closed the dust events at ${id ?? 'the start'}` })),
-        onSome: ({ dustLedgerEvents }) =>
-          Effect.succeed({
-            id: dustLedgerEvents.id,
-            version: ProtocolVersion.ProtocolVersion(BigInt(dustLedgerEvents.protocolVersion)),
-            maxId: dustLedgerEvents.maxId,
-          }),
-      }),
-    ),
-  );
+const firstDustEventWithin =
+  (limit: Duration.Duration): DustEventLookup =>
+  (id) =>
+    pipe(
+      DustLedgerEvents.run({ id }),
+      Stream.runHead,
+      Effect.scoped,
+      Effect.timeout(limit),
+      Effect.mapError(
+        (cause) => new SyncWalletError({ message: `Could not read the dust event at ${id ?? 'the start'}`, cause }),
+      ),
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(new SyncWalletError({ message: `The indexer closed the dust events at ${id ?? 'the start'}` })),
+          onSome: ({ dustLedgerEvents }) =>
+            Effect.succeed({
+              id: dustLedgerEvents.id,
+              version: ProtocolVersion.ProtocolVersion(BigInt(dustLedgerEvents.protocolVersion)),
+              maxId: dustLedgerEvents.maxId,
+            }),
+        }),
+      ),
+    );
 
 /**
  * Narrows ids `[low, high]` down to the one at which the timeline reaches `boundary`.
@@ -532,6 +538,7 @@ const firstDustEventFrom = (id: number | null): Effect.Effect<DustEventPosition,
  *   from it.
  */
 const narrowToBoundary = (
+  firstDustEventFrom: DustEventLookup,
   low: number,
   high: number,
   atHigh: DustEventPosition,
@@ -542,8 +549,8 @@ const narrowToBoundary = (
     ? Effect.succeed({ cursor: BigInt(low - 1), version: atHigh.version })
     : Effect.flatMap(firstDustEventFrom(middle), (probed) =>
         probed.version >= boundary
-          ? narrowToBoundary(low, middle, probed, boundary)
-          : narrowToBoundary(probed.id + 1, high, atHigh, boundary),
+          ? narrowToBoundary(firstDustEventFrom, low, middle, probed, boundary)
+          : narrowToBoundary(firstDustEventFrom, probed.id + 1, high, atHigh, boundary),
       );
 };
 
@@ -557,31 +564,42 @@ const narrowToBoundary = (
  *   boundary skips that event.
  *
  *   Nothing when there is nothing to find or the search cannot finish: a timeline that starts at or beyond the boundary,
- *   one that has not reached it, one with no dust event at all, an indexer that cannot be asked.
+ *   one that has not reached it, one with no dust event at all, an indexer that cannot be asked. A search that cannot
+ *   finish logs a warning, since a caller cannot tell its answer from there being nothing to find.
  *
  *   V2-only, with no V1 twin: only a variant registered from a boundary can start at one, and the V1 variant starts at
  *   the beginning of the timeline.
- * @param config Where to ask.
+ * @param config Where to ask, and how long to wait for each answer.
  * @param boundary The protocol version the variant to start on is registered from.
  * @returns Where the timeline reaches the boundary, or nothing.
  */
 export const findDustTimelineStart = (
-  config: DefaultSyncConfiguration,
+  config: DefaultSyncConfiguration & { dustTimelineSearch?: Pick<DustTimelineSearchConfig, 'lookupTimeoutMs'> },
   boundary: ProtocolVersion.ProtocolVersion,
-): Effect.Effect<Option.Option<DustTimelineStart>> =>
-  pipe(
+): Effect.Effect<Option.Option<DustTimelineStart>> => {
+  const firstDustEventFrom = firstDustEventWithin(
+    Duration.millis(config.dustTimelineSearch?.lookupTimeoutMs ?? Duration.toMillis(EVENT_TIP_PROBE_TIMEOUT)),
+  );
+  return pipe(
     Effect.gen(function* () {
       const first = yield* firstDustEventFrom(null);
       const last = yield* firstDustEventFrom(first.maxId);
       if (first.version >= boundary || last.version < boundary) {
         return Option.none<DustTimelineStart>();
       }
-      return Option.some(yield* narrowToBoundary(first.id + 1, last.id, last, boundary));
+      return Option.some(yield* narrowToBoundary(firstDustEventFrom, first.id + 1, last.id, last, boundary));
     }),
     Effect.provide(makeIndexerSyncService(config).connectionLayer()),
     Effect.scoped,
+    Effect.tapError((error) =>
+      Effect.logWarning(
+        `Could not find where the dust timeline reaches protocol version ${boundary}: ${error.message}`,
+        Cause.fail(error),
+      ),
+    ),
     Effect.orElseSucceed(() => Option.none<DustTimelineStart>()),
   );
+};
 
 export type SimulatorSyncConfiguration = {
   simulator: V9.Simulator;
