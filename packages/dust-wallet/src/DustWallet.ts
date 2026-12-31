@@ -276,8 +276,9 @@ export type ForkingDustConfiguration = {
  * @remarks
  *   Promise-shaped like {@link ChainVersionProbe}, because it is a wallet-configuration field. Nothing is an ordinary
  *   answer, from a chain still below the boundary or one born on ledger-v9.
+ * @param signal Aborted when the start stops waiting, so that a search can stop asking.
  */
-export type DustTimelineStartProbe = () => Promise<Option.Option<DustTimelineStart>>;
+export type DustTimelineStartProbe = (signal?: AbortSignal) => Promise<Option.Option<DustTimelineStart>>;
 
 /**
  * One ledger version's dust secret key per ledger epoch.
@@ -1501,10 +1502,10 @@ export const dustWalletProbes = (
   chainVersionProbe: configuration.chainVersionProbe ?? makeIndexerChainVersionProbe(configuration),
   ...(configuration.skipLedgerV8DustHistory === true
     ? {
-        dustTimelineStartProbe: () =>
+        dustTimelineStartProbe: (signal) =>
           configuration.dustTimelineStart !== undefined
             ? Promise.resolve(Option.some(configuration.dustTimelineStart))
-            : Effect.runPromise(findTimelineStart(configuration, configuration.forks.v9)),
+            : Effect.runPromise(findTimelineStart(configuration, configuration.forks.v9), { signal }),
       }
     : {}),
 });

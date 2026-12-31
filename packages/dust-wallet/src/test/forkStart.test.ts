@@ -35,6 +35,7 @@ import { LedgerParameters as V8LedgerParameters } from '@midnightntwrk/ledger-v8
 import * as ledgerV9 from '@midnightntwrk/ledger-v9';
 import {
   type AnyTx,
+  InMemoryTransactionHistoryStorage,
   NetworkId,
   ProtocolVersion,
   ProtocolVersionMismatchError,
@@ -45,12 +46,13 @@ import { type ChainVersionProbe } from '@midnightntwrk/wallet-sdk-capabilities/c
 import { Cause, Deferred, Duration, Effect, Option, Queue, Ref, Runtime, type Scope, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { type WalletRuntimeError } from '@midnightntwrk/wallet-sdk-runtime/abstractions';
-import { type DustTimelineStartProbe, asV8DustParameters } from '../DustWallet.js';
+import { type DustTimelineStartProbe, asV8DustParameters, dustWalletProbes } from '../DustWallet.js';
 import { V1Tag } from '../v1/RunningV1Variant.js';
 import * as V1Sync from '../v1/Sync.js';
 import { DUST_EVENT_COUNT, type DustChain, buildDustChain, dustSeed } from '../v1/test/dustEvents.js';
 import { V2Tag } from '../v2/RunningV2Variant.js';
 import * as V2Sync from '../v2/Sync.js';
+import { DustTransactionHistoryEntrySchema } from '../v2/TransactionHistory.js';
 import { dustParameters as v9DustParameters } from '../v2/test/dustEvents.js';
 import { type ForkWallet, type ForkWalletConfig, makeForkWallet } from './forkHarness.js';
 import { type TimelineEvent, numberedFrom } from './forkReplay.js';
@@ -458,6 +460,29 @@ describe('how long a fresh dust wallet waits to be told where the ledger-v9 dust
 
       expect(Duration.toSeconds(waited)).toBeLessThan(10);
       expect(yield* wallet.activeTag).toBe(V1Tag);
+    }).pipe(Effect.scoped, Effect.runPromise));
+
+  it('stops the search when it gives up, so the indexer is not asked for an answer nobody will read', async () =>
+    Effect.gen(function* () {
+      const stopped = yield* Deferred.make<void>();
+      const endlessSearch = () => Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)));
+      const probes = dustWalletProbes(
+        {
+          networkId,
+          indexerClientConnection: { indexerHttpUrl: 'http://localhost:8088/api/v4/graphql' },
+          txHistoryStorage: new InMemoryTransactionHistoryStorage(DustTransactionHistoryEntrySchema),
+          costParameters: { feeBlocksMargin: 0 },
+          forks: { v9: forkVersion, v10: ProtocolVersion.V10NativeForkVersion },
+          chainVersionProbe: chainReporting(v8Version),
+          skipLedgerV8DustHistory: true,
+        },
+        endlessSearch,
+      );
+
+      yield* startedWallet({ ...probes, dustTimelineSearch: { timeoutMs: 50 } });
+
+      const stopping = yield* Deferred.await(stopped).pipe(Effect.timeoutOption('5 seconds'));
+      expect(Option.isSome(stopping)).toBe(true);
     }).pipe(Effect.scoped, Effect.runPromise));
 
   it.each<{ limit: string; dustTimelineSearch: ForkWalletConfig['dustTimelineSearch']; tag: symbol }>([

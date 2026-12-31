@@ -13,3 +13,4 @@ dust history without a word.
 - `dustTimelineSearch: { timeoutMs, lookupTimeoutMs }` sets how long the search may take in all and for each lookup. The
   defaults stay 30 and 10 seconds.
 - A search that fails, runs out of time or answers a version the V2 variant does not own is logged as a warning.
+- A search that runs out of time stops, where it used to go on asking the indexer after the wallet had started.
