@@ -19,7 +19,7 @@
     "commander": "^14.0.0"
   },
   "devDependencies": {
-    "tsx": "4.23.15"
+    "tsx": "4.23.16"
   },
   "scripts": {
     "typecheck": "tsc -b ./tsconfig.json --noEmit --force",

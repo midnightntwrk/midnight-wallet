@@ -60,7 +60,7 @@
   },
   "devDependencies": {
     "@midnightntwrk/wallet-sdk-hd": "^4.0.0",
-    "@noble/curves": "1.9.7",
+    "@noble/curves": "1.9.8",
     "@noble/hashes": "1.8.2"
   }
 }
